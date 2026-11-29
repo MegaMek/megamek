@@ -3154,7 +3154,12 @@ public class Princess extends BotClient {
      * @return {@code true} if the turn accepts this unit and the server has not refused it earlier this phase
      */
     private boolean canFireOnTurn(Entity entity, @Nullable GameTurn turn) {
-        return (turn != null) && turn.isValidEntity(entity, game) && !isRefusedThisPhase(entity);
+        if (turn == null) {
+            return false;
+        }
+        boolean isAcceptedByTurn = turn.isValidEntity(entity, game);
+        boolean wasRefusedThisPhase = isRefusedThisPhase(entity);
+        return isAcceptedByTurn && !wasRefusedThisPhase;
     }
 
     /**

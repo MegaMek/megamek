@@ -162,7 +162,7 @@ public class ConfigurableMekViewPanel extends JPanel {
     public void setEntity(@Nullable Entity entity) {
         this.entity = entity;
         mulURL = (entity != null) ? entity.getMulUrlAppendix() : "";
-        mulButton.setEnabled(mulURL != "");
+        mulButton.setEnabled(!mulURL.equals(""));
         copyTextButton.setEnabled(entity != null);
         copyHtmlButton.setEnabled(entity != null);
         copyDiscordButton.setEnabled(entity != null);

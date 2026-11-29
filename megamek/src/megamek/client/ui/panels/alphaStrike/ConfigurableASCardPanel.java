@@ -151,7 +151,7 @@ public class ConfigurableASCardPanel extends JPanel {
         this.element = element;
         cardPanel.setASElement(element);
         mulURL = (element != null) ? element.getMulUrlAppendix(): "";
-        mulButton.setEnabled(mulURL != "");
+        mulButton.setEnabled(!mulURL.equals(""));
         copyStatsButton.setEnabled(element != null);
         copyButton.setEnabled(element != null);
         printButton.setEnabled(element != null);

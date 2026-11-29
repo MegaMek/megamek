@@ -52,6 +52,7 @@ import megamek.server.commands.arguments.CoordYArgument;
 import megamek.server.commands.arguments.IntegerArgument;
 import megamek.server.commands.arguments.OptionalIntegerArgument;
 import megamek.server.nuclear.NuclearBlastProfile;
+import megamek.server.nuclear.NuclearStrikeNotifications;
 import megamek.server.nuclear.ScheduledNuke;
 import megamek.server.totalWarfare.TWGameManager;
 
@@ -75,7 +76,9 @@ public class NuclearStrikeCustomCommand extends ClientServerCommand {
               new IntegerArgument("deg", Messages.getString("Gamemaster.cmd.nukeCommand.deg"), 0, 1_000_000),
               new IntegerArgument("radius", Messages.getString("Gamemaster.cmd.nukeCommand.radius"), 1, 1000),
               new IntegerArgument("depth", Messages.getString("Gamemaster.cmd.nukeCommand.depth"), 0, 9),
-              new OptionalIntegerArgument("playerID", Messages.getString("Gamemaster.cmd.playerID"))
+              new OptionalIntegerArgument("playerID", Messages.getString("Gamemaster.cmd.playerID")),
+              new OptionalIntegerArgument("round", Messages.getString("NuclearStrike.cmd.round"), 0,
+                    Integer.MAX_VALUE)
         );
     }
 
@@ -89,6 +92,7 @@ public class NuclearStrikeCustomCommand extends ClientServerCommand {
             if (!server.getGame().getOptions().booleanOption(OptionsConstants.ALLOWED_NUCLEAR_WEAPONS)) {
                 logger.info("[Nukes] /nsc refused for connection {}: nuclear weapons are off and the sender "
                       + "is not the GM", connId);
+                new NuclearStrikeNotifications(gameManager).announceDisabled(connId);
                 server.sendServerChat(connId, Messages.getString("Gamemaster.cmd.nuke.error.disabled"));
                 return;
             }
@@ -101,13 +105,20 @@ public class NuclearStrikeCustomCommand extends ClientServerCommand {
         }
 
         Coords groundZero = new Coords((int) args.get("x").getValue() - 1, (int) args.get("y").getValue() - 1);
+        var playerID = (Optional<Integer>) args.get("playerID").getValue();
+        int detonationRound = detonationRound(connId, (Optional<Integer>) args.get("round").getValue());
+        if (detonationRound == ROUND_REFUSED) {
+            return;
+        }
         ScheduledNuke nuke = new ScheduledNuke(groundZero,
               NuclearBlastProfile.custom((int) args.get("dmg").getValue(),
                     (int) args.get("deg").getValue(),
                     (int) args.get("radius").getValue(),
-                    (int) args.get("depth").getValue()));
+                    (int) args.get("depth").getValue()),
+              null,
+              firingPlayerId(connId, playerID),
+              detonationRound);
 
-        var playerID = (Optional<Integer>) args.get("playerID").getValue();
         var player = getGameManager().getGame().getPlayer(playerID.orElse(Player.PLAYER_NONE));
         if (player != null) {
             gameManager.getGame().processGameEvent(
@@ -119,5 +130,6 @@ public class NuclearStrikeCustomCommand extends ClientServerCommand {
 
         gameManager.addScheduledNuke(nuke);
         server.sendServerChat(connId, Messages.getString("Gamemaster.cmd.nuke.success"));
+        announceGameMasterStrike(gameManager, connId, getLongName());
     }
 }

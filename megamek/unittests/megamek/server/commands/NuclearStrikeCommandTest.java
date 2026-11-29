@@ -33,10 +33,12 @@
 package megamek.server.commands;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
 
 import megamek.common.Player;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
+import megamek.common.enums.GamePhase;
 import megamek.common.equipment.enums.NuclearWeaponType;
 import megamek.common.game.Game;
 import megamek.common.options.OptionsConstants;
@@ -54,8 +56,10 @@ import org.mockito.Mockito;
  */
 class NuclearStrikeCommandTest {
     private static final int GAME_MASTER_CONNECTION = 1;
+    private static final int STRIKER = 2;
 
     private Server server;
+    private Game game;
     private TWGameManager gameManager;
 
     @BeforeEach
@@ -63,7 +67,7 @@ class NuclearStrikeCommandTest {
         Player gameMaster = new Player(GAME_MASTER_CONNECTION, "Game Master");
         gameMaster.setGameMaster(true);
 
-        Game game = new Game();
+        game = new Game();
         game.addPlayer(GAME_MASTER_CONNECTION, gameMaster);
         game.setBoard(new Board(16, 17));
         game.getOptions().getOption(OptionsConstants.ALLOWED_NUCLEAR_WEAPONS).setValue(true);
@@ -89,6 +93,36 @@ class NuclearStrikeCommandTest {
         ScheduledNuke nuke = scheduledNuke();
         assertEquals(new Coords(9, 11), nuke.groundZero(), "hex 1012");
         assertEquals(NuclearBlastProfile.groundBurst(NuclearWeaponType.SANTA_ANA), nuke.profile());
+        assertEquals(NuclearWeaponType.SANTA_ANA, nuke.weaponType());
+        assertEquals(GAME_MASTER_CONNECTION, nuke.firingPlayerId(), "with no player named, the sender fired it");
+    }
+
+    @Test
+    void nuclearStrikeGoesOffInTheRoundNamed() {
+        new NuclearStrikeCommand(server, gameManager).run(GAME_MASTER_CONNECTION,
+              new String[] { "ns", "x=10", "y=12", "type=ALAMO", "round=5" });
+
+        assertEquals(5, scheduledNuke().detonationRound());
+    }
+
+    @Test
+    void nuclearStrikeForARoundAlreadyPastIsRefused() {
+        game.setRoundCount(4);
+        game.setPhase(GamePhase.END);
+        new NuclearStrikeCommand(server, gameManager).run(GAME_MASTER_CONNECTION,
+              new String[] { "ns", "x=10", "y=12", "type=ALAMO", "round=4" });
+
+        Mockito.verify(gameManager, Mockito.never()).addScheduledNuke(any(ScheduledNuke.class));
+    }
+
+    @Test
+    void nuclearStrikeIsCreditedToTheNamedPlayer() {
+        Player striker = new Player(STRIKER, "Striker");
+        game.addPlayer(STRIKER, striker);
+        new NuclearStrikeCommand(server, gameManager).run(GAME_MASTER_CONNECTION,
+              new String[] { "ns", "x=10", "y=12", "type=ALAMO", "playerID=" + STRIKER });
+
+        assertEquals(STRIKER, scheduledNuke().firingPlayerId());
     }
 
     @Test
@@ -108,5 +142,6 @@ class NuclearStrikeCommandTest {
         ScheduledNuke nuke = scheduledNuke();
         assertEquals(new Coords(9, 11), nuke.groundZero(), "hex 1012");
         assertEquals(NuclearBlastProfile.custom(1000, 23, 85, 1), nuke.profile());
+        assertEquals(null, nuke.weaponType(), "a custom device has no standard weapon");
     }
 }

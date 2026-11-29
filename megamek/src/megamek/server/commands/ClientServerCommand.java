@@ -37,13 +37,17 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import megamek.client.ui.Messages;
+import megamek.common.Player;
+import megamek.common.event.GameToastEvent;
 import megamek.common.options.OptionsConstants;
 import megamek.logging.MMLogger;
 import megamek.server.Server;
 import megamek.server.commands.arguments.Argument;
 import megamek.server.commands.arguments.Arguments;
+import megamek.server.nuclear.ScheduledNuke;
 import megamek.server.totalWarfare.TWGameManager;
 
 /**
@@ -103,6 +107,65 @@ public abstract class ClientServerCommand extends ServerCommand {
     protected boolean preRun(int connId) {
         // Override to add pre-run checks, return false to cancel the command
         return true;
+    }
+
+    /**
+     * The player a strike or attack is credited to: the one named in the command, or else the player who sent it.
+     *
+     * @param connId   the connection that sent the command
+     * @param playerId the player named in the command, if any
+     *
+     * @return the id of the player held responsible
+     */
+    protected int firingPlayerId(int connId, Optional<Integer> playerId) {
+        if (playerId.isPresent() && (server.getGame().getPlayer(playerId.get()) != null)) {
+            return playerId.get();
+        }
+        return connId;
+    }
+
+    /**
+     * Announces a Game Master's strike to every player with a toast in the Game Master's color, as every Game Master
+     * command is announced. A strike by a player who is not the Game Master is not announced this way.
+     *
+     * @param manager  the game manager to send the toast through
+     * @param connId   the connection that ordered the strike
+     * @param longName the command's display name
+     */
+    protected void announceGameMasterStrike(TWGameManager manager, int connId, String longName) {
+        Player sender = server.getPlayer(connId);
+        if ((sender != null) && sender.getGameMaster()) {
+            manager.sendToast(GameToastEvent.Level.GAMEMASTER,
+                  Messages.getString("Gamemaster.toast.command", sender.getName(), longName), null);
+        }
+    }
+
+    /** Returned by {@link #detonationRound} when the round asked for has already passed its weapons phase. */
+    protected static final int ROUND_REFUSED = -1;
+
+    /**
+     * The round a strike detonates in: the one named in the command, or else the next weapons attack phase. A round
+     * whose weapons phase is already over is refused, with a message to the sender.
+     *
+     * @param connId         the connection that sent the command
+     * @param requestedRound the round named in the command, if any
+     *
+     * @return the detonation round, or {@link #ROUND_REFUSED}
+     */
+    protected int detonationRound(int connId, Optional<Integer> requestedRound) {
+        int earliestRound = ScheduledNuke.earliestDetonationRound(gameManager.getGame().getRoundCount(),
+              gameManager.getGame().getPhase());
+        if (requestedRound.isEmpty()) {
+            return earliestRound;
+        }
+        if (requestedRound.get() < earliestRound) {
+            logger.info("[Nukes] /{} from connection {} refused: round {} is before the earliest, round {}",
+                  getName(), connId, requestedRound.get(), earliestRound);
+            server.sendServerChat(connId,
+                  Messages.getString("NuclearStrike.cmd.roundTooEarly", requestedRound.get(), earliestRound));
+            return ROUND_REFUSED;
+        }
+        return requestedRound.get();
     }
 
     protected boolean isGM(int connId) {

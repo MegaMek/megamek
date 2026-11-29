@@ -433,12 +433,11 @@ public class ProtoMek extends Entity {
         if (hasWorkingMisc(MiscType.F_ELECTRIC_DISCHARGE_ARMOR) && !edpCharged) {
             for (Mounted<?> misc : getMisc()) {
                 if (misc.getType().hasFlag(MiscType.F_ELECTRIC_DISCHARGE_ARMOR) && misc.curMode().equals("charging")) {
-                    if (edpChargeTurns == 6) {
+                    edpChargeTurns++;
+                    if (edpChargeTurns >= 6) {
                         setEDPCharged(true);
                         misc.setMode("not charging");
                         edpChargeTurns = 0;
-                    } else {
-                        edpChargeTurns++;
                     }
                 }
             }
@@ -741,6 +740,9 @@ public class ProtoMek extends Entity {
         return false;
     }
 
+    /**
+     * Transferred damage does not trigger a new armor-piercing critical check (TW p.140; Core p.191, errata v0.2).
+     */
     @Override
     public HitData getTransferLocation(HitData hit) {
         return switch (hit.getLocation()) {
@@ -750,7 +752,7 @@ public class ProtoMek extends Entity {
                   hit.getEffect(),
                   hit.hitAimedLocation(),
                   hit.getSpecCritMod(),
-                  hit.getSpecCrit(),
+                  false,
                   hit.isFromFront(),
                   hit.getGeneralDamageType(),
                   hit.glancingMod());
@@ -1277,7 +1279,12 @@ public class ProtoMek extends Entity {
 
     @Override
     public boolean isCrippled() {
-        if ((getCrew() != null) && (getCrew().getHits() >= 4)) {
+        return isCrippled(true);
+    }
+
+    @Override
+    public boolean isCrippled(boolean checkCrew) {
+        if (checkCrew && (getCrew() != null) && (getCrew().getHits() >= 4)) {
             if (PreferenceManager.getClientPreferences().debugOutputOn()) {
                 LOGGER.debug("{} CRIPPLED: Pilot has taken 4+ damage.", getDisplayName());
             }
@@ -1297,17 +1304,17 @@ public class ProtoMek extends Entity {
     }
 
     @Override
-    public boolean isCrippled(boolean checkCrew) {
-        return isCrippled();
+    public boolean isDmgHeavy() {
+        return isDmgHeavy(true);
     }
 
     @Override
-    public boolean isDmgHeavy() {
+    public boolean isDmgHeavy(boolean checkCrew) {
         if (getArmorRemainingPercent() <= 0.25) {
             return true;
         }
 
-        if ((getCrew() != null) && (getCrew().getHits() == 3)) {
+        if (checkCrew && (getCrew() != null) && (getCrew().getHits() == 3)) {
             return true;
         }
 
@@ -1323,11 +1330,16 @@ public class ProtoMek extends Entity {
 
     @Override
     public boolean isDmgModerate() {
+        return isDmgModerate(true);
+    }
+
+    @Override
+    public boolean isDmgModerate(boolean checkCrew) {
         if (getArmorRemainingPercent() <= 0.5) {
             return true;
         }
 
-        if ((getCrew() != null) && (getCrew().getHits() == 2)) {
+        if (checkCrew && (getCrew() != null) && (getCrew().getHits() == 2)) {
             return true;
         }
 
@@ -1343,11 +1355,16 @@ public class ProtoMek extends Entity {
 
     @Override
     public boolean isDmgLight() {
+        return isDmgLight(true);
+    }
+
+    @Override
+    public boolean isDmgLight(boolean checkCrew) {
         if (getArmorRemainingPercent() <= 0.75) {
             return true;
         }
 
-        if ((getCrew() != null) && (getCrew().getHits() == 1)) {
+        if (checkCrew && (getCrew() != null) && (getCrew().getHits() == 1)) {
             return true;
         }
 

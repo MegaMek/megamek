@@ -199,6 +199,47 @@ class BotClientTest {
               "the same refused unit never restarts the turn twice");
     }
 
+    /**
+     * Issue #9811: the server refuses an attack the same way it refuses a move, by handing the same turn back. The bot
+     * used to take that for a duplicate event and never fire again, which stopped the game.
+     */
+    @Test
+    void aRefusedAttackRestartsTheTurnOncePerUnit() {
+        RecordingBotClient bot = new RecordingBotClient();
+        bot.setLocalPlayerNumber(4);
+        Entity refusedUnit = mock(Entity.class);
+        when(refusedUnit.getId()).thenReturn(86);
+        int turnIndex = 14;
+        bot.getGame().setTurnIndex(turnIndex, 0);
+
+        bot.lastCalculatedTurnIndex = turnIndex;
+        bot.sendAttackData(86, new Vector<>());
+
+        assertTrue(bot.isRefusedTurnRestart(turnIndex, 4, false), "the same turn handed back to us is a refusal");
+
+        bot.startRefusedTurnOver();
+
+        assertTrue(bot.shouldSpawnForTest(turnIndex), "a refused turn is calculated again");
+        assertTrue(bot.isRefusedThisPhase(refusedUnit), "the refused unit is left out for the rest of the phase");
+        bot.lastCalculatedTurnIndex = turnIndex;
+        assertFalse(bot.isRefusedTurnRestart(turnIndex, 4, false),
+              "the same refused unit never restarts the turn twice");
+    }
+
+    /** An attack the server accepted moves the game to the next turn, so it never reads as a refusal. */
+    @Test
+    void anAcceptedAttackDoesNotRestart() {
+        RecordingBotClient bot = new RecordingBotClient();
+        bot.setLocalPlayerNumber(4);
+        bot.getGame().setTurnIndex(14, 0);
+        bot.lastCalculatedTurnIndex = 14;
+        bot.sendAttackData(86, new Vector<>());
+
+        bot.getGame().setTurnIndex(15, 4);
+
+        assertFalse(bot.isRefusedTurnRestart(15, 4, false), "the next turn is a new turn, not a refusal");
+    }
+
     private static final int BOT_PLAYER_ID = 4;
     private static final int ENEMY_PLAYER_ID = 5;
     private static final Coords REFUSED_HEX = new Coords(1, 1);

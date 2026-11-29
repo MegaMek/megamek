@@ -40,7 +40,6 @@ import static megamek.client.ui.panels.phaseDisplay.lobby.LobbyUtility.haveSingl
 import static megamek.client.ui.panels.phaseDisplay.lobby.LobbyUtility.isBlindDrop;
 import static megamek.client.ui.panels.phaseDisplay.lobby.LobbyUtility.isRealBlindDrop;
 
-import java.awt.Dimension;
 import java.util.*;
 import java.util.Map.Entry;
 import javax.swing.JFrame;
@@ -362,6 +361,37 @@ public class LobbyActions {
     }
 
     /**
+     * Moves a force to the given place among its siblings (a top-level force among its owner's top-level forces), 0
+     * being the first. Used when a force is dragged between two rows of the force tree.
+     */
+    void forceMoveTo(Force force, int index) {
+        if (!areForcesEditable(List.of(force))) {
+            logger.info("[ForceOrder] Drag of {} refused: the local player may not edit it", force.getName());
+            LobbyErrors.showCannotConfigEnemies(frame());
+            return;
+        }
+        List<Force> changedForces = game().getForces().moveTo(force, index);
+        if (!changedForces.isEmpty()) {
+            client().sendUpdateForce(changedForces);
+        }
+    }
+
+    /**
+     * Moves a unit to the given place among its force's units, 0 being the first. Used when a unit is dragged between
+     * two rows of the force tree.
+     */
+    void forceMoveTo(Entity entity, int index) {
+        if (!validateUpdate(List.of(entity))) {
+            logger.info("[ForceOrder] Drag of {} refused: the local player may not edit it", entity.getShortName());
+            return;
+        }
+        List<Force> changedForces = game().getForces().moveTo(entity, index);
+        if (!changedForces.isEmpty()) {
+            client().sendUpdateForce(changedForces);
+        }
+    }
+
+    /**
      * Displays a CamoChooser to choose an individual camo for the given entities. The camo will only be applied to
      * units configurable by the local player, i.e. his own units or those of his bots.
      */
@@ -426,8 +456,8 @@ public class LobbyActions {
         boolean editable = allowCustomization(oneSelected);
 
         CustomMekDialog cmd = new CustomMekDialog(lobby.getClientGUI(), client, new ArrayList<>(standardUnits), editable);
-        cmd.setSize(new Dimension(GUIPreferences.getInstance().getCustomUnitWidth(),
-              GUIPreferences.getInstance().getCustomUnitHeight()));
+        cmd.setStoredSize(GUIPreferences.getInstance().getCustomUnitWidth(),
+              GUIPreferences.getInstance().getCustomUnitHeight());
         cmd.setTitle(Messages.getString("ChatLounge.CustomizeUnits"));
         cmd.setVisible(true);
         GUIPreferences.getInstance().setCustomUnitHeight(cmd.getSize().height);
@@ -487,8 +517,8 @@ public class LobbyActions {
             List<Entity> entities = new ArrayList<>();
             entities.add(entity);
             CustomMekDialog cmd = new CustomMekDialog(lobby.getClientGUI(), client, entities, editable);
-            cmd.setSize(new Dimension(GUIPreferences.getInstance().getCustomUnitWidth(),
-                  GUIPreferences.getInstance().getCustomUnitHeight()));
+            cmd.setStoredSize(GUIPreferences.getInstance().getCustomUnitWidth(),
+                  GUIPreferences.getInstance().getCustomUnitHeight());
             cmd.refreshOptions();
             cmd.refreshQuirks();
             cmd.refreshPartReps();

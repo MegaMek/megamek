@@ -751,14 +751,17 @@ public class FighterSquadron extends AeroSpaceFighter {
         }
         // if this is a fighter squadron then we actually need to load the individual
         // units
-        if (unit instanceof FighterSquadron) {
-            fighters.addAll(((FighterSquadron) unit).fighters);
+        if (unit instanceof FighterSquadron joiningSquadron) {
+            // The joining squadron's fighters now belong to this squadron
+            for (Entity fighter : joiningSquadron.getSubEntities()) {
+                fighter.setTransportId(id);
+            }
+            fighters.addAll(joiningSquadron.fighters);
         } else {
             // Add the unit to our squadron.
             fighters.add(unit.getId());
+            unit.setTransportId(id);
         }
-        // FighterSquadrons should handle this collectively
-        unit.setTransportId(id);
 
         if (!getGame().getPhase().isLounge()) {
             computeSquadronBombLoadout(); // this calls updateWeaponGroups() and loadAllWeapons()
@@ -884,20 +887,6 @@ public class FighterSquadron extends AeroSpaceFighter {
     @Override
     public boolean isCapitalScale() {
         return true;
-    }
-
-    /**
-     * Override of Entity method. This needs to be set, or we can't do a reverse lookup from a Capital Fighter to its
-     * Squadron.
-     *
-     * @param transportId - the <code>int</code> ID of our transport. The ID is
-     *                    <b>not</b> validated. This value should be
-     *                    <code>Entity.NONE</code> if this unit has been unloaded.
-     */
-    @Override
-    public void setTransportId(int transportId) {
-        fighters.stream().map(fid -> game.getEntity(fid)).filter(Objects::nonNull)
-              .forEach(f -> f.setTransportId(transportId));
     }
 
     /**

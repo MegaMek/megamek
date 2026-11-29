@@ -101,7 +101,8 @@ public class CoreRulesMovement extends RulesMovement {
 
     /**
      * {@inheritDoc}
-     * Backwards elevation changes are enabled. Core p.46
+     * Backwards elevation changes are enabled for Meks. Core p.46. "An Asset cannot change levels on a turn that it
+     * moves backward" (Core p.141). Other units are not in Core and keep the Tactical Operations option (TO:AR p.20).
      */
     @Override
     public boolean enableBackwardsElevationChange(final boolean toBackwardsElevation, Entity entity) {
@@ -116,8 +117,10 @@ public class CoreRulesMovement extends RulesMovement {
             }
             return true;
         }
-        // Not a Mek
-        return false;
+        if (entity.isBattlefieldSupportAsset()) {
+            return false;
+        }
+        return toBackwardsElevation;
     }
 
     /**

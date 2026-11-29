@@ -724,24 +724,22 @@ public class FighterSquadron extends AeroSpaceFighter {
      * @return The maximum fighter count of a fighter squadron. This depends on game options ("Large Squadrons").
      */
     public int getMaxSize() {
-        return gameOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_ALLOW_LARGE_SQUADRONS)
-              ? ALTERNATE_MAX_SIZE
-              : MAX_SIZE;
+        return FighterSquadronRules.maxSize(gameOptions());
     }
 
+    /**
+     * A squadron can load a friendly fighter, or merge in another friendly squadron that has fighters, when the result
+     * is a legal squadron: within the size limit and all one kind of fighter (see {@link FighterSquadronRules}).
+     */
     @Override
     public boolean canLoad(Entity unit, boolean checkFalse) {
-        if (!unit.isEnemyOf(this) && unit.isFighter() && (fighters.size() < getMaxSize())) {
-            return true;
+        if (unit.isEnemyOf(this) || (getId() == unit.getId())) {
+            return false;
         }
-        // fighter squadrons can also load other fighter squadrons provided there is
-        // enough space
-        // and the loaded is not empty
-        return (unit instanceof FighterSquadron)
-              && !unit.isEnemyOf(this)
-              && (getId() != unit.getId())
-              && !((FighterSquadron) unit).fighters.isEmpty()
-              && ((fighters.size() + ((FighterSquadron) unit).fighters.size()) <= getMaxSize());
+        if ((unit instanceof FighterSquadron joiningSquadron) && joiningSquadron.fighters.isEmpty()) {
+            return false;
+        }
+        return FighterSquadronRules.checkJoin(this, unit, getMaxSize()) == FighterSquadronRules.Refusal.NONE;
     }
 
     @Override

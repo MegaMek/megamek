@@ -1460,29 +1460,45 @@ public class MekSummaryCache {
             try (FileInputStream fis = new FileInputStream(lookupNames);
                   InputStreamReader isr = new InputStreamReader(fis, StandardCharsets.UTF_8);
                   BufferedReader br = new BufferedReader(isr)) {
+                List<String> lines = new ArrayList<>();
                 String line;
-                String lookupName;
-                String entryName;
                 while ((line = br.readLine()) != null) {
-                    if (line.startsWith("#")) {
-                        continue;
-                    }
-                    int index = line.indexOf('|');
-                    if (index > 0) {
-                        lookupName = line.substring(0, index);
-                        entryName = line.substring(index + 1);
-                        if (!nameMap.containsKey(lookupName)) {
-                            MekSummary ms = nameMap.get(entryName);
-                            if (ms != null) {
-                                nameMap.put(lookupName, ms);
-                            }
-                        }
-                    }
+                    lines.add(line);
                 }
+                int unresolved = addLookupNames(nameMap, lines);
+                logger.debug("[UnitNameChanges] {} old unit names in {} lead to no current unit", unresolved,
+                      FILENAME_LOOKUP);
             } catch (Exception ex) {
                 logger.error("", ex);
             }
         }
+    }
+
+    /**
+     * Makes every old unit name of the rename list find the unit's current summary. A unit renamed more than once is
+     * followed through all its renames, whatever order the lines are in. A name that already has a unit is left
+     * alone.
+     *
+     * @param nameMap the unit summaries by name; the old names are added to it
+     * @param lines   the lines of the rename list, {@code old name|new name}
+     *
+     * @return how many old names lead to no current unit
+     */
+    static int addLookupNames(Map<String, MekSummary> nameMap, List<String> lines) {
+        Map<String, String> renames = UnitNameChanges.parse(lines);
+        int unresolved = 0;
+        for (String lookupName : renames.keySet()) {
+            if (nameMap.containsKey(lookupName)) {
+                continue;
+            }
+            String currentName = UnitNameChanges.resolve(renames, lookupName, nameMap::containsKey);
+            if (currentName == null) {
+                unresolved++;
+            } else {
+                nameMap.put(lookupName, nameMap.get(currentName));
+            }
+        }
+        return unresolved;
     }
 
     public int getCacheCount() {

@@ -94,6 +94,7 @@ public class AlphaStrikeElement implements Serializable, ASCardDisplayable, ASSp
     private String chassis;
     private String model = "";
     private int mulId = -1;
+    private String mulUrlAppendix="";
     private int pointValue;
     private int basePointValue;
     private transient CalculationReport conversionReport = new DummyCalculationReport();
@@ -314,6 +315,11 @@ public class AlphaStrikeElement implements Serializable, ASCardDisplayable, ASSp
     @Override
     public int getMulId() {
         return mulId;
+    }
+
+    @Override
+    public String getMulUrlAppendix(){
+        return mulUrlAppendix;
     }
 
     /**
@@ -592,6 +598,12 @@ public class AlphaStrikeElement implements Serializable, ASCardDisplayable, ASSp
     public void setMulId(int mulId) {
         this.mulId = mulId;
     }
+
+    /**
+     * Sets this AS element's MUL URL Appendix to the given one. Replaces basicly the MUL ID since it is deprecated.
+     * @param mulUrlAppendix
+     */
+    public void setMulUrlAppendix(String mulUrlAppendix) { this.mulUrlAppendix = mulUrlAppendix;}
 
     /**
      * @return The primary movement value in inches, i.e. the type "" for ground units or "s" for submarines.

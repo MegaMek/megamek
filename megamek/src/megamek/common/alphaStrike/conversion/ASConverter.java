@@ -113,6 +113,7 @@ public final class ASConverter {
         element.setModel(entity.getModel());
         element.setChassis(entity.getFullChassis());
         element.setMulId(entity.getMulId());
+        element.setMulUrlAppendix(entity.getMulUrlAppendix());
         element.setRole(entity.getRole());
         element.setFluff(entity.getFluff());
         element.setId(entity.getId());

@@ -3502,6 +3502,20 @@ public abstract class Entity extends TurnOrdered
     }
 
     /**
+     * Returns a String to Append to MUL_URL_PREFIX to open the complete URL in a browser-window to display
+     * Masterunitlist.
+     * @return String Appendix to Masterunitlist-URL
+     */
+    public String getMulUrlAppendix(){
+        String mulUrlAppendix = getShortNameRaw();
+        mulUrlAppendix = mulUrlAppendix.replace(" ", "-");
+        mulUrlAppendix = mulUrlAppendix.replace("(", "");
+        mulUrlAppendix = mulUrlAppendix.replace(")", "");
+        mulUrlAppendix = mulUrlAppendix.replace("'", "");
+        return mulUrlAppendix;
+    }
+
+    /**
      * Returns the primary facing, or -1 if n/a
      */
     public int getFacing() {

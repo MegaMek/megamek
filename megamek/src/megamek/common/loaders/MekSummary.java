@@ -107,6 +107,7 @@ public class MekSummary implements Serializable, ASCardDisplayable {
     /** For a Battlefield Support Asset, the base unit's UUID it links to, or {@code null} when standalone. */
     private String linkedUnitId;
     private int mulId;
+    private String mulUrlAppendix;
     private String unitType;
     private String unitSubType;
     private String fullAccurateUnitType;
@@ -349,6 +350,11 @@ public class MekSummary implements Serializable, ASCardDisplayable {
     @Override
     public int getMulId() {
         return mulId;
+    }
+
+    @Override
+    public String getMulUrlAppendix() {
+        return mulUrlAppendix;
     }
 
     public String getUnitType() {
@@ -1232,6 +1238,10 @@ public class MekSummary implements Serializable, ASCardDisplayable {
 
     public void setMulId(int mulId) {
         this.mulId = mulId;
+    }
+
+    public void setMulUrlAppendix(String mulUrlAppendix) {
+        this.mulUrlAppendix = mulUrlAppendix;
     }
 
     public void setUnitType(String sUnitType) {

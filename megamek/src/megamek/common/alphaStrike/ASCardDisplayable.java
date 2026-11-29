@@ -80,6 +80,9 @@ public interface ASCardDisplayable extends BattleForceSUAFormatter, BTObject, Co
     /** @return This AS element's MUL ID if it has one, -1 otherwise. */
     int getMulId();
 
+    /** @return This element's MUL URL Appendix to open matching Masterunitlist in browser. */
+    String getMulUrlAppendix();
+
     /** @return The AS element's Point Value (PV). This is not adjusted for damage on the element. */
     int getPointValue();
 

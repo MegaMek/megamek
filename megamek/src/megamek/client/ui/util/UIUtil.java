@@ -114,8 +114,8 @@ public final class UIUtil {
     public static final String BOT_MARKER = " \u259A ";
     public static final String VRT_SIGN = " \u25CE ";  // Bullseye for Variable Range Targeting
 
-    public static void showMUL(int mulId, Component parent) {
-        browse(MMConstants.MUL_URL_PREFIX + mulId, parent);
+    public static void showMUL(String mulURL, Component parent) {
+        browse(MMConstants.MUL_URL_PREFIX + mulURL, parent);
     }
 
     public static void browse(String url, @Nullable Component parent) {

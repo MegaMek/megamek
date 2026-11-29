@@ -79,7 +79,7 @@ public class ConfigurableMekViewPanel extends JPanel {
     private final JButton mulButton = new JButton(Messages.getString("CMVPanel.MUL"));
     private final EntityReadoutPanel entityReadoutPanel = new EntityReadoutPanel();
     private final JComboBox<SectionFormat> sectionsChooser = new JComboBox<>();
-    private int mulId;
+    private String mulURL;
     private Entity entity;
     private @Nullable ToDoubleFunction<Entity> costProvider;
     private final JComponent menuPanel;
@@ -115,7 +115,7 @@ public class ConfigurableMekViewPanel extends JPanel {
         copyDiscordButton.addActionListener(ev -> copyToClipboard(ViewFormatting.DISCORD));
         detailButton.addActionListener(ev -> updateReadout());
 
-        mulButton.addActionListener(ev -> UIUtil.showMUL(mulId, this));
+        mulButton.addActionListener(ev -> UIUtil.showMUL(mulURL, this));
         mulButton.setToolTipText("Show the Master Unit List entry for this unit. Opens a browser window.");
 
         Arrays.stream(SectionFormat.values()).forEach(sectionsChooser::addItem);
@@ -161,8 +161,8 @@ public class ConfigurableMekViewPanel extends JPanel {
      */
     public void setEntity(@Nullable Entity entity) {
         this.entity = entity;
-        mulId = (entity != null) ? entity.getMulId() : -1;
-        mulButton.setEnabled(mulId > 0);
+        mulURL = (entity != null) ? entity.getMulUrlAppendix() : "";
+        mulButton.setEnabled(mulURL != "");
         copyTextButton.setEnabled(entity != null);
         copyHtmlButton.setEnabled(entity != null);
         copyDiscordButton.setEnabled(entity != null);

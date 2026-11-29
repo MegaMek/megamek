@@ -151,14 +151,14 @@ public abstract class BotClient extends Client {
     int calculatedTurnsThisPhase = 0;
 
     /**
-     * The unit this bot last sent a move for, and the turn index it was sent on, so a refusal can be traced. Written
-     * on the calc thread and read on the turn-change listener thread.
+     * The unit this bot last sent a move or attack for, and the turn index it was sent on, so a refusal can be traced.
+     * Written on the calc thread and read on the turn-change listener thread.
      */
-    private volatile int lastMovedEntityId = Entity.NONE;
-    private volatile int lastMovedTurnIndex = -1;
+    private volatile int lastActedEntityId = Entity.NONE;
+    private volatile int lastActedTurnIndex = -1;
 
     /**
-     * Units whose move the server refused this phase. The bot leaves them out when it picks a unit to move, so a
+     * Units whose move or attack the server refused this phase. The bot leaves them out when it picks a unit, so a
      * restarted turn cannot pick the same refused unit again, and each unit can restart a turn at most once. Changed on the turn-change listener thread and read on the calc thread.
      */
     private final Set<Integer> refusedEntityIds = ConcurrentHashMap.newKeySet();
@@ -170,8 +170,9 @@ public abstract class BotClient extends Client {
 
     /**
      * Whether a turn-change event is the server handing back a turn it refused. The server resends the same turn
-     * index, naming this bot as the previous player, when it rejects the bot's move. Only a move this bot sent on
-     * that same turn index counts, and only once per unit, so a unit that keeps being refused cannot loop.
+     * index, naming this bot as the previous player, when it rejects the bot's move or attack. Only a move or attack
+     * this bot sent on that same turn index counts, and only once per unit, so a unit that keeps being refused cannot
+     * loop.
      *
      * @param turnIndex         the turn index of the event
      * @param previousPlayerId  the previous player id the event carries
@@ -183,26 +184,26 @@ public abstract class BotClient extends Client {
         return (turnIndex == lastCalculatedTurnIndex)
               && !simultaneousPhase
               && (previousPlayerId == localPlayerNumber)
-              && (lastMovedTurnIndex == turnIndex)
-              && (lastMovedEntityId != Entity.NONE)
-              && !refusedEntityIds.contains(lastMovedEntityId);
+              && (lastActedTurnIndex == turnIndex)
+              && (lastActedEntityId != Entity.NONE)
+              && !refusedEntityIds.contains(lastActedEntityId);
     }
 
     /**
      * Records the refused unit and clears the turn dedupe, so the next spawn check calculates this turn again.
      */
     void startRefusedTurnOver() {
-        refusedEntityIds.add(lastMovedEntityId);
-        LOGGER.warn("[TurnRestart] {}: the server refused the move for entity ID {} on turn {}; "
+        refusedEntityIds.add(lastActedEntityId);
+        LOGGER.warn("[TurnRestart] {}: the server refused the move or attack for entity ID {} on turn {}; "
                     + "starting the turn over without it",
-              getName(), lastMovedEntityId, lastMovedTurnIndex);
+              getName(), lastActedEntityId, lastActedTurnIndex);
         lastCalculatedTurnIndex = -1;
     }
 
     /**
      * @param entity the unit to check
      *
-     * @return {@code true} if the server refused a move for this unit earlier in this phase
+     * @return {@code true} if the server refused a move or attack for this unit earlier in this phase
      */
     public boolean isRefusedThisPhase(@Nullable Entity entity) {
         return (entity != null) && refusedEntityIds.contains(entity.getId());
@@ -210,10 +211,21 @@ public abstract class BotClient extends Client {
 
     @Override
     public void moveEntity(int id, MovePath md) {
-        lastMovedEntityId = id;
-        lastMovedTurnIndex = game.getTurnIndex();
+        lastActedEntityId = id;
+        lastActedTurnIndex = game.getTurnIndex();
         recordWalkOnDeployment(id, md);
         super.moveEntity(id, md);
+    }
+
+    /**
+     * Records the attack like a move, so an attack the server refuses starts the turn over instead of leaving the bot
+     * waiting on a turn it thinks it has already taken (issue #9811).
+     */
+    @Override
+    public void sendAttackData(int entityId, Vector<EntityAction> attacks) {
+        lastActedEntityId = entityId;
+        lastActedTurnIndex = game.getTurnIndex();
+        super.sendAttackData(entityId, attacks);
     }
 
     /**
@@ -402,8 +414,8 @@ public abstract class BotClient extends Client {
                       getName(), e.getOldPhase(), e.getNewPhase(), lastCalculatedTurnIndex);
                 lastCalculatedTurnIndex = -1;
                 refusedEntityIds.clear();
-                lastMovedEntityId = Entity.NONE;
-                lastMovedTurnIndex = -1;
+                lastActedEntityId = Entity.NONE;
+                lastActedTurnIndex = -1;
                 refusedDeploymentTracker.reset();
                 rerolledInitiative = false;
                 if (!getGame().getPhase().isLounge()) {

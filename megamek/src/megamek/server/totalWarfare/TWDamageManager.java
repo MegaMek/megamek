@@ -2145,7 +2145,10 @@ public class TWDamageManager implements IDamageManager {
             return;
         }
         Entity fighter = fighters.get(hit.getLocation());
-        HitData newHit = fighter.rollHitLocation(ToHitData.HIT_NORMAL, ToHitData.SIDE_FRONT);
+        // Roll on the table for the side the attack came from: it decides which critical is possible (SO:AAR p.30)
+        HitData newHit = fighter.rollHitLocation(hit.getHitTable(), hit.getAttackSide());
+        logger.debug("[SquadronHit] {}: attack side {}, table {}, potential critical {}", fighter.getShortName(),
+              hit.getAttackSide(), hit.getHitTable(), (fighter instanceof Aero aero) ? aero.getPotCrit() : "n/a");
         newHit.setBoxCars(hit.rolledBoxCars());
         newHit.setGeneralDamageType(hit.getGeneralDamageType());
         newHit.setCapital(hit.isCapital());

@@ -85,6 +85,10 @@ public class HitData {
     //need to keep track of the attack value for a single attack in the case of fighter squadrons
     //probably not the best place for this, but I don't want to add another parameter to damageEntity
     private int singleAV = -1;
+    // The hit table and attack side this hit was rolled with. A squadron hit only picks the fighter, so the fighter's
+    // own location (and with it the potential critical) is rolled later with these (SO:AAR p.30).
+    private int hitTable = ToHitData.HIT_NORMAL;
+    private int attackSide = ToHitData.SIDE_FRONT;
     /**
      * Keeps track of the Entity originating this hit, if any
      */
@@ -313,6 +317,32 @@ public class HitData {
 
     public int getSingleAV() {
         return singleAV;
+    }
+
+    /**
+     * Records the hit table and attack side this hit was rolled with, so a later roll on a part of the target (a
+     * fighter in a squadron) can use the same ones.
+     *
+     * @param hitTable   the {@code ToHitData.HIT_*} table
+     * @param attackSide the {@code ToHitData.SIDE_*} the attack came from
+     */
+    public void setRolledTableAndSide(int hitTable, int attackSide) {
+        this.hitTable = hitTable;
+        this.attackSide = attackSide;
+    }
+
+    /**
+     * @return the {@code ToHitData.HIT_*} table this hit was rolled with; {@code ToHitData.HIT_NORMAL} unless set
+     */
+    public int getHitTable() {
+        return hitTable;
+    }
+
+    /**
+     * @return the {@code ToHitData.SIDE_*} this hit came from; {@code ToHitData.SIDE_FRONT} unless set
+     */
+    public int getAttackSide() {
+        return attackSide;
     }
 
     public void setLocation(int location) {

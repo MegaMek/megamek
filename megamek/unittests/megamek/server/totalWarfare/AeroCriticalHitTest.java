@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2025-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -360,6 +360,79 @@ class AeroCriticalHitTest {
                   "1 capital damage (not >1 threshold) should NOT trigger critical");
 
             // Reset option
+            capitalFighterOption.setValue(false);
+        }
+
+        /**
+         * Issue #9665, SO:AAR p.30: "Any single attack that destroys 2 points of a fighter's armor" gives a critical hit
+         * chance. A squadron's weapon group lands as one block (p.29), so the whole attack counts, not one weapon.
+         * Example: 14 ER medium lasers hit for 70 damage = 7 capital points.
+         */
+        @Test
+        @DisplayName("Weapon group attack that destroys 2+ armor points triggers the critical (Issue #9665)")
+        void testWeaponGroupAttackTriggersCapitalFighterCrit() throws EntityLoadingException {
+            IOption capitalFighterOption = game.getOptions()
+                  .getOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER);
+            capitalFighterOption.setValue(true);
+
+            AeroSpaceFighter asf = loadASF("Cheetah F-11.blk");
+            asf.setCapArmor(10);
+
+            // 14 ER medium lasers: 70 standard damage in one block, each laser worth 5
+            HitData hit = new HitData(AeroSpaceFighter.LOC_LEFT_WING);
+            hit.setSingleAV(5);
+            damageManager.damageEntity(new DamageInfo(asf, hit, 70));
+
+            assertEquals(3, asf.getCapArmor(), "70 standard damage should remove 7 capital armor points");
+            assertTrue(asf.wasCritThresh(),
+                  "An attack that destroys 7 armor points should give a critical hit chance, whatever one weapon does");
+
+            capitalFighterOption.setValue(false);
+        }
+
+        /**
+         * Issue #9665: a weapon group attack worth only 1 capital point (under 15 standard damage) gives no chance.
+         */
+        @Test
+        @DisplayName("Weapon group attack that destroys 1 armor point does NOT trigger the critical")
+        void testWeaponGroupAttackOfOnePointNoCapitalFighterCrit() throws EntityLoadingException {
+            IOption capitalFighterOption = game.getOptions()
+                  .getOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER);
+            capitalFighterOption.setValue(true);
+
+            AeroSpaceFighter asf = loadASF("Cheetah F-11.blk");
+            asf.setCapArmor(10);
+
+            // Two ER medium lasers and a small laser: 14 standard damage, 1 capital point
+            HitData hit = new HitData(AeroSpaceFighter.LOC_LEFT_WING);
+            hit.setSingleAV(5);
+            damageManager.damageEntity(new DamageInfo(asf, hit, 14));
+
+            assertEquals(9, asf.getCapArmor(), "14 standard damage should remove 1 capital armor point");
+            assertFalse(asf.wasCritThresh(), "Destroying 1 armor point should not give a critical hit chance");
+
+            capitalFighterOption.setValue(false);
+        }
+
+        /**
+         * Issue #9665, SO:AAR p.30: excess damage is wasted, so an attack on a fighter with 1 armor point left destroys
+         * only 1 point however big it is. (The fighter is destroyed by losing its last armor point.)
+         */
+        @Test
+        @DisplayName("Damage past the last armor point does not count towards the 2 points")
+        void testExcessDamageDoesNotCountTowardsCapitalFighterCrit() throws EntityLoadingException {
+            IOption capitalFighterOption = game.getOptions()
+                  .getOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER);
+            capitalFighterOption.setValue(true);
+
+            AeroSpaceFighter asf = loadASF("Cheetah F-11.blk");
+            asf.setCapArmor(1);
+
+            HitData hit = new HitData(AeroSpaceFighter.LOC_LEFT_WING);
+            damageManager.damageEntity(new DamageInfo(asf, hit, 30));
+
+            assertFalse(asf.wasCritThresh(), "Only 1 armor point was there to destroy, so no critical hit chance");
+
             capitalFighterOption.setValue(false);
         }
     }

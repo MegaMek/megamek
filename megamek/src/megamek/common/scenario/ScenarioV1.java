@@ -123,6 +123,8 @@ public class ScenarioV1 extends HashMap<String, Collection<String>> implements S
     private static final String PARAM_MAP_DIRECTORIES = "RandomDirs";
 
     private static final String PARAM_TEAM = "team";
+    /** Faction team key with the capital letter that the shipped scenarios and the other faction keys use */
+    private static final String PARAM_TEAM_CAPITALIZED = "Team";
     private static final String PARAM_LOCATION = "Location";
     private static final String PARAM_MINEFIELDS = "Minefields";
     private static final String PARAM_DAMAGE = "Damage";
@@ -975,6 +977,9 @@ public class ScenarioV1 extends HashMap<String, Collection<String>> implements S
             }
 
             String team = scenarioV1.getString(getFactionParam(faction, PARAM_TEAM));
+            if (team == null) {
+                team = scenarioV1.getString(getFactionParam(faction, PARAM_TEAM_CAPITALIZED));
+            }
             if ((team != null) && !team.isEmpty()) {
                 try {
                     teamId = Integer.parseInt(team);

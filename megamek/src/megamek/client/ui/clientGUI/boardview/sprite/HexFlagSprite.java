@@ -49,7 +49,8 @@ import megamek.common.board.Coords;
  * the owning player's color so each side can tell whose designation it is. The flag is drawn as a plain Java2D shape
  * (a dark pole with a solidly filled, outlined banner), so it stays clearly visible on any terrain, scales cleanly
  * with the board zoom and needs no image file. (The bundled Material Symbols font only renders its outlined
- * variants, which playtesting showed are too faint to spot on the board.)
+ * variants, which playtesting showed are too faint to spot on the board.) A destroyed objective is drawn as a wreck
+ * instead, with a snapped pole and a torn banner ({@link #snappedFlag}).
  */
 public class HexFlagSprite extends HexSprite {
 
@@ -59,6 +60,19 @@ public class HexFlagSprite extends HexSprite {
     private static final int POLE_BOTTOM_Y = 56;
     private static final int BANNER_RIGHT_X = 58;
     private static final int BANNER_BOTTOM_Y = 32;
+
+    // snapped flag geometry, same coordinates: the pole breaks at SNAPPED_BREAK_Y, the broken half falls over to
+    // the tip, and the torn banner hangs from the hang point to the tip, its bottom edge ragged
+    private static final int SNAPPED_BREAK_Y = 30;
+    private static final int SNAPPED_HALF_START_X = 34;
+    private static final int SNAPPED_HALF_START_Y = 31;
+    private static final int SNAPPED_TIP_X = 55;
+    private static final int SNAPPED_TIP_Y = 38;
+    private static final int SNAPPED_BANNER_HANG_X = 41;
+    private static final int SNAPPED_BANNER_HANG_Y = 33;
+    private static final int SPLINTER_SIZE = 3;
+    private static final int[][] SNAPPED_BANNER_TORN_EDGE = {
+          { 55, 44 }, { 52, 41 }, { 50, 46 }, { 47, 42 }, { 45, 47 }, { 42, 42 } };
 
     private static final Color POLE_COLOR = new Color(40, 40, 40, 230);
     private static final Color OUTLINE_COLOR = new Color(40, 40, 40, 220);
@@ -94,6 +108,8 @@ public class HexFlagSprite extends HexSprite {
     private final String progress;
     // the hex edge an arrow points out of, 0-5, or NO_FACING
     private final int facing;
+    // true for the wreck of a destroyed objective, drawn with a snapped pole
+    private final boolean isSnapped;
 
     /**
      * @param boardView the board view this sprite is displayed on
@@ -128,11 +144,34 @@ public class HexFlagSprite extends HexSprite {
      */
     public HexFlagSprite(BoardView boardView, Coords location, Color flagColor, @Nullable String label,
           @Nullable String progress, int facing) {
+        this(boardView, location, flagColor, label, progress, facing, false);
+    }
+
+    private HexFlagSprite(BoardView boardView, Coords location, Color flagColor, @Nullable String label,
+          @Nullable String progress, int facing, boolean isSnapped) {
         super(boardView, location);
         this.flagColor = flagColor;
         this.label = label;
         this.progress = progress;
         this.facing = facing;
+        this.isSnapped = isSnapped;
+    }
+
+    /**
+     * A wrecked flag for a destroyed objective: the pole is snapped halfway and its top leans over, with a torn
+     * banner hanging from it, so the wreck cannot be mistaken for a live point at any zoom.
+     *
+     * @param boardView The board view to draw on
+     * @param location  The hex the wreck lies in
+     * @param flagColor The banner colour, a grey that belongs to nobody
+     * @param label     A short word drawn under the flag (the point's scheme), or {@code null} for none
+     * @param status    A word drawn under the label, e.g. "DESTROYED", or {@code null} for none
+     *
+     * @return the wrecked flag sprite
+     */
+    public static HexFlagSprite snappedFlag(BoardView boardView, Coords location, Color flagColor,
+          @Nullable String label, @Nullable String status) {
+        return new HexFlagSprite(boardView, location, flagColor, label, status, NO_FACING, true);
     }
 
     @Override
@@ -143,6 +182,19 @@ public class HexFlagSprite extends HexSprite {
         UIUtil.setHighQualityRendering(graph);
         graph.scale(bv.getScale(), bv.getScale());
 
+        if (isSnapped) {
+            drawSnappedFlag(graph);
+        } else {
+            drawStandingFlag(graph);
+        }
+        drawLabels(graph);
+        graph.dispose();
+    }
+
+    /**
+     * Draws the live flag: a straight pole with the banner flying from its top, and the facing arrow if any.
+     */
+    private void drawStandingFlag(Graphics2D graph) {
         // banner: solidly filled in the player color, dark outline for contrast on light terrain
         Path2D.Float banner = new Path2D.Float();
         banner.moveTo(POLE_X + 1, POLE_TOP_Y);
@@ -164,7 +216,43 @@ public class HexFlagSprite extends HexSprite {
         graph.setColor(POLE_COLOR);
         graph.setStroke(POLE_STROKE);
         graph.drawLine(POLE_X, POLE_TOP_Y, POLE_X, POLE_BOTTOM_Y);
+    }
 
+    /**
+     * Draws the wreck: the lower half of the pole still standing with a splintered top, the upper half leaning over
+     * from the break, and a torn banner hanging down from it.
+     */
+    private void drawSnappedFlag(Graphics2D graph) {
+        // torn banner hanging from the leaning half, drawn first so the pole lies over its top edge
+        Path2D.Float banner = new Path2D.Float();
+        banner.moveTo(SNAPPED_BANNER_HANG_X, SNAPPED_BANNER_HANG_Y);
+        banner.lineTo(SNAPPED_TIP_X, SNAPPED_TIP_Y);
+        for (int[] tornPoint : SNAPPED_BANNER_TORN_EDGE) {
+            banner.lineTo(tornPoint[0], tornPoint[1]);
+        }
+        banner.closePath();
+        graph.setColor(flagColor);
+        graph.fill(banner);
+        graph.setColor(OUTLINE_COLOR);
+        graph.setStroke(OUTLINE_STROKE);
+        graph.draw(banner);
+
+        graph.setColor(POLE_COLOR);
+        graph.setStroke(POLE_STROKE);
+        // the half still standing, splintered where it broke
+        graph.drawLine(POLE_X, SNAPPED_BREAK_Y, POLE_X, POLE_BOTTOM_Y);
+        graph.setStroke(OUTLINE_STROKE);
+        graph.drawLine(POLE_X, SNAPPED_BREAK_Y, POLE_X - SPLINTER_SIZE, SNAPPED_BREAK_Y - SPLINTER_SIZE);
+        graph.drawLine(POLE_X, SNAPPED_BREAK_Y, POLE_X + SPLINTER_SIZE, SNAPPED_BREAK_Y - SPLINTER_SIZE);
+        // the half that broke off, leaning over from the break
+        graph.setStroke(POLE_STROKE);
+        graph.drawLine(SNAPPED_HALF_START_X, SNAPPED_HALF_START_Y, SNAPPED_TIP_X, SNAPPED_TIP_Y);
+    }
+
+    /**
+     * Draws the scheme word and the counter or status line under the flag.
+     */
+    private void drawLabels(Graphics2D graph) {
         if (label != null) {
             // the point's scheme in one word under the flag, e.g. "Raid" or "Defend"
             new StringDrawer(label)
@@ -185,8 +273,6 @@ public class HexFlagSprite extends HexSprite {
                   .absoluteCenter().outline(OUTLINE_COLOR, 1.5f)
                   .draw(graph);
         }
-
-        graph.dispose();
     }
 
     /**

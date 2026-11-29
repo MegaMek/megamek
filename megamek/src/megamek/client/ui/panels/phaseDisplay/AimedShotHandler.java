@@ -45,6 +45,7 @@ import megamek.client.ui.widget.IndexedRadioButton;
 import megamek.common.LosEffects;
 import megamek.common.ToHitData;
 import megamek.common.battleArmor.BattleArmor;
+import megamek.common.compute.AimedShotLocations;
 import megamek.common.compute.Compute;
 import megamek.common.compute.ComputeSideTable;
 import megamek.common.enums.AimingMode;
@@ -55,6 +56,7 @@ import megamek.common.units.LargeSupportTank;
 import megamek.common.units.Mek;
 import megamek.common.units.SuperHeavyTank;
 import megamek.common.units.Tank;
+import megamek.common.units.Targetable;
 
 public class AimedShotHandler implements ActionListener, ItemListener {
     private final FiringDisplay firingDisplay;
@@ -362,14 +364,9 @@ public class AimedShotHandler implements ActionListener, ItemListener {
     public void setAimingMode() {
         boolean allowAim;
 
-        // BA cannot use aimed shots - their anti-mek attacks (swarm/leg) don't support
-        // aimed shots, and EI's +2 aimed shot penalty makes it impractical for ranged weapons.
-        // This prevents the confusing aimed shot dialog from appearing for BA.
+        // Any unit type may aim at an immobile target, battle armor included (TW p.110). Which weapons may aim is
+        // decided per weapon in Compute.allowAimedShotWith().
         Entity attacker = this.firingDisplay.currentEntity();
-        if (attacker instanceof BattleArmor) {
-            aimingMode = AimingMode.NONE;
-            return;
-        }
 
         // TC against a mek, tank or battle armor. Not against a ProtoMek: they are too small for a targeting
         // computer to pick a hit location, though the TC's usual -1 still applies (TW p.185).
@@ -400,6 +397,35 @@ public class AimedShotHandler implements ActionListener, ItemListener {
      */
     public boolean isAimingAtLocation() {
         return aimingAt != Entity.LOC_NONE;
+    }
+
+    /**
+     * @param weapon the weapon about to fire
+     *
+     * @return {@code true} if a location is selected and the weapon can reach it (a leg attack only reaches legs)
+     */
+    public boolean isAimingAtLocationFor(WeaponMounted weapon) {
+        return isAimingAtLocation()
+              && AimedShotLocations.canAimAt(weapon.getEntity(), weapon.getType(), firingDisplay.getTarget(), aimingAt);
+    }
+
+    /**
+     * Enables the dialog's locations that the weapon can aim at, or none if no location is selected or the weapon
+     * cannot make an aimed shot.
+     *
+     * @param weapon the selected weapon
+     */
+    public void setEnableFor(WeaponMounted weapon) {
+        if (asd == null) {
+            return;
+        }
+        if (!isAimingAtLocation() || !allowAimedShotWith(weapon)) {
+            asd.setEnableAll(false);
+            return;
+        }
+        Targetable target = firingDisplay.getTarget();
+        asd.setEnableWhere(location -> AimedShotLocations.canAimAt(weapon.getEntity(), weapon.getType(), target,
+              location));
     }
 
     /**

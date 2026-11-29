@@ -74,6 +74,8 @@ public class ForceDescriptor {
      * cover could only be discovered by reading {@link CrewDescriptor}'s tables.
      */
     public static final int EXP_ELITE = 3;
+    public static final int EXP_HEROIC = 4;
+    public static final int EXP_LEGENDARY = 5;
 
     // Mapped to Dragoon Rating in MHQ
     public static final int RATING_0 = 0;
@@ -155,6 +157,9 @@ public class ForceDescriptor {
     private final HashSet<String> flags;
 
     private FormationType formationType;
+    // The roles picking this node's formation added (a Recon option carries role="+recon"). Dropped again if the
+    // formation cannot be filled, so the ordinary lance built instead is not held to the abandoned formation's role.
+    private final Set<MissionRole> formationRoles = EnumSet.noneOf(MissionRole.class);
     // The formation types this node's rule actually offered, mapped to the weight the ruleset gave each. Recorded
     // when the formation rule fires, before the weighted pick, so it describes the choice rather than its outcome.
     // A node with one entry had no choice to make (a command lance, say); a node with none was never offered one.
@@ -190,6 +195,8 @@ public class ForceDescriptor {
     private ExistingLift existingLift = ExistingLift.NONE;
     /** Whether repeat units are made less likely while this force is generated; see {@link UnitVariety}. */
     private boolean unitVarietyBias = false;
+    /** Whether every unit comes from the faction's own tables, with no other faction's salvage mixed in. */
+    private boolean salvageExcluded = false;
     /** The model names of units earlier rolls of the same command already brought, for {@link UnitVariety}. */
     private List<String> earlierUnits = List.of();
     /**
@@ -197,6 +204,12 @@ public class ForceDescriptor {
      * while {@link UnitVariety} is in force. Set only for the length of one pick.
      */
     private final Set<String> excludedModels = new HashSet<>();
+    /**
+     * Models a pick for this slot must never return, whatever else the table offers: the designs a player has rerolled
+     * away. Unlike {@link #excludedModels} this holds on every pick path, not only a chassis-limited one. Set only for
+     * the length of one reroll by {@link UnitReroller}.
+     */
+    private final Set<String> rejectedModels = new HashSet<>();
     /** Whether this node is the "Naval Units" branch the transport stage attaches to a force. */
     private boolean transportRoot = false;
     /**
@@ -270,6 +283,10 @@ public class ForceDescriptor {
      * Goes through the force tree structure and generates units for all leaf nodes.
      */
     public void generateUnits(ProgressListener l, double progress) {
+        if (isSalvageExcludedInTree() && !UnitTable.isSalvageExcluded()) {
+            UnitTable.runWithoutSalvage(() -> generateUnits(l, progress));
+            return;
+        }
         // The outermost call of a generation decides whether repeat units are made less likely for all of it. The
         // recursion below comes back through here with variety already in force, or already declined.
         if (UnitVariety.active() == null) {
@@ -491,50 +508,31 @@ public class ForceDescriptor {
     }
 
     private List<ModelRecord> generateFormationUnits(List<ForceDescriptor> subs, int networkMask, int numGroups) {
-        // Collect the weight classes the force tree assigned to this formation's elements. Passing
-        // them to the formation builder keeps it within the lance's intended weight profile; left
-        // null it would pick any weight the FormationType itself allows (e.g. a light Mek in a
-        // Heavy/Assault Hunter lance).
-        Set<Integer> formationWeightClasses = new TreeSet<>();
-        for (ForceDescriptor sub : subs) {
-            if (sub.useWeightClass() && (sub.getWeightClass() != null)
-                  && (sub.getWeightClass() >= EntityWeightClass.WEIGHT_ULTRA_LIGHT)) {
-                formationWeightClasses.add(sub.getWeightClass());
-            }
-        }
-        Map<Parameters, Integer> paramCount = new HashMap<>();
-        for (ForceDescriptor sub : subs) {
-            paramCount.merge(new Parameters(sub.getFactionRec(),
-                  sub.getUnitType(),
-                  sub.getYear(),
-                  sub.ratGeneratorRating(),
-                  formationWeightClasses.isEmpty() ? null : formationWeightClasses,
-                  networkMask,
-                  sub.getMovementModes(),
-                  sub.getRoles(),
-                  0,
-                  sub.getFactionRec()), 1, Integer::sum);
-        }
-
+        // Each element asks for the weight class the force tree gave it, so an Assault, Heavy, Heavy, Heavy lance
+        // draws one assault and three heavy units. Left null the builder would pick any weight the FormationType
+        // allows (e.g. a light Mek in a Heavy/Assault Hunter lance); shared across the lance, every element could
+        // draw any of the lance's classes and a Heavy lance could come out all assault.
+        Set<Integer> pooledWeightClasses = FormationSlotWeights.pooledWeightClasses(subs);
+        boolean usePooled = false;
         List<Parameters> params = new ArrayList<>();
         List<Integer> numUnits = new ArrayList<>();
-        for (Map.Entry<Parameters, Integer> e : paramCount.entrySet()) {
-            params.add(e.getKey());
-            numUnits.add(e.getValue());
+        fillFormationRequest(subs, networkMask, pooledWeightClasses, false, params, numUnits);
+        List<MekSummary> unitList = formationType.generateFormation(params, numUnits, networkMask, false, 0, numGroups);
+        if (unitList.isEmpty() && FormationSlotWeights.canFallBackToPooled(pooledWeightClasses)) {
+            // No unit fits some element's own class. Share the lance's classes, as before, rather than lose the
+            // formation.
+            usePooled = true;
+            params.clear();
+            numUnits.clear();
+            fillFormationRequest(subs, networkMask, pooledWeightClasses, true, params, numUnits);
+            unitList = formationType.generateFormation(params, numUnits, networkMask, false, 0, numGroups);
         }
+        LOGGER.debug("[ForceGen][Formation] CALLER name='{}' formation='{}' pooledWeightClasses={} usePooled={}"
+                    + " requested={} -> got {} units: {}", parseName(), formationType.getName(), pooledWeightClasses,
+              usePooled, subs.size(), unitList.size(), unitList);
         // Check for amount of C3 equipment generated and if certain thresholds are met
         // regenerate the unit
         // with a valid network.
-        List<MekSummary> unitList = formationType.generateFormation(params, numUnits, networkMask, false, 0, numGroups);
-        LOGGER.debug(
-              "[ForceGen][Formation] CALLER name='{}' formation='{}' subWeightClasses={} requested={} -> got {} units: {}",
-              parseName(),
-              formationType.getName(),
-              formationWeightClasses,
-              subs.size(),
-              unitList.size(),
-              unitList.stream().map(mekSummary -> mekSummary.getName() + "(" + mekSummary.getWeightClass() + ")")
-                    .collect(java.util.stream.Collectors.joining(", ")));
         if (networkMask == ModelRecord.NETWORK_NONE) {
             int c3m = 0;
             int c3s = 0;
@@ -604,9 +602,110 @@ public class ForceDescriptor {
                 }
             }
         }
+        List<Integer> slotWeightClasses = new ArrayList<>(subs.size());
+        for (ForceDescriptor sub : subs) {
+            slotWeightClasses.add(FormationSlotWeights.ownWeightClass(sub));
+        }
+        unitList = FormationSlotWeights.alignToSlots(slotWeightClasses, unitList);
+        logFormationWeights(subs, pooledWeightClasses, usePooled, unitList);
+        logReconFormation(subs, unitList);
         return unitList.stream()
               .map(mekSummary -> RATGenerator.getInstance().getModelRecord(mekSummary.getName()))
               .collect(Collectors.toList());
+    }
+
+    /**
+     * Logs which units a recon formation drew, so a playtest can tell from the log alone whether a heavy recon lance
+     * was filled from more than one model (MegaMek/mekhq#11219). Formations without the recon role log nothing.
+     *
+     * @param subs     the formation's slots
+     * @param unitList the units drawn for them
+     */
+    private void logReconFormation(List<ForceDescriptor> subs, List<MekSummary> unitList) {
+        boolean isRecon = false;
+        for (ForceDescriptor sub : subs) {
+            if (sub.getRoles().contains(MissionRole.RECON)) {
+                isRecon = true;
+                break;
+            }
+        }
+        if (!isRecon) {
+            return;
+        }
+        if (unitList.isEmpty()) {
+            LOGGER.info("[ForceGen][Recon] '{}' formation={} faction={} year={} weightClass={} -> no units fit the"
+                        + " formation; generating as an ordinary lance", parseName(), formationType.getName(), faction,
+                  year, getWeightClassCode());
+            return;
+        }
+        StringJoiner units = new StringJoiner(", ");
+        for (MekSummary mekSummary : unitList) {
+            units.add(mekSummary.getName() + " (" + Math.round(mekSummary.getTons()) + "t, Walk "
+                  + mekSummary.getWalkMp() + ")");
+        }
+        LOGGER.info("[ForceGen][Recon] '{}' formation={} faction={} year={} weightClass={} -> {}",
+              parseName(), formationType.getName(), faction, year, getWeightClassCode(), units);
+    }
+
+    /**
+     * Builds the formation builder's request: one {@link Parameters} per distinct set of inputs, with how many
+     * elements share it, in element order.
+     *
+     * @param subs                the formation's elements
+     * @param networkMask         the C3 network requirement
+     * @param pooledWeightClasses every weight class in the formation
+     * @param usePooled           {@code true} to give every element the pooled classes instead of its own
+     * @param params              filled with the parameter sets
+     * @param numUnits            filled with how many elements use each parameter set, parallel to {@code params}
+     */
+    private void fillFormationRequest(List<ForceDescriptor> subs, int networkMask, Set<Integer> pooledWeightClasses,
+          boolean usePooled, List<Parameters> params, List<Integer> numUnits) {
+        Map<Parameters, Integer> paramCount = new LinkedHashMap<>();
+        for (ForceDescriptor sub : subs) {
+            paramCount.merge(new Parameters(sub.getFactionRec(),
+                  sub.getUnitType(),
+                  sub.getYear(),
+                  sub.ratGeneratorRating(),
+                  FormationSlotWeights.requestedWeightClasses(sub, pooledWeightClasses, usePooled),
+                  networkMask,
+                  sub.getMovementModes(),
+                  sub.getRoles(),
+                  0,
+                  sub.getFactionRec()), 1, Integer::sum);
+        }
+        for (Map.Entry<Parameters, Integer> entry : paramCount.entrySet()) {
+            params.add(entry.getKey());
+            numUnits.add(entry.getValue());
+        }
+    }
+
+    /**
+     * Logs the weight classes a formation's elements asked for and the units they got, so a playtest can check from
+     * the log alone that a Heavy lance drew heavy units. One line per formation.
+     *
+     * @param subs                the formation's elements
+     * @param pooledWeightClasses every weight class in the formation
+     * @param usePooled           whether the elements had to share the pooled classes
+     * @param unitList            the units drawn, in element order
+     */
+    private void logFormationWeights(List<ForceDescriptor> subs, Set<Integer> pooledWeightClasses, boolean usePooled,
+          List<MekSummary> unitList) {
+        StringJoiner slots = new StringJoiner(",");
+        for (ForceDescriptor sub : subs) {
+            slots.add(sub.getWeightClassCode());
+        }
+        StringJoiner units = new StringJoiner(", ");
+        for (MekSummary mekSummary : unitList) {
+            units.add(mekSummary.getName() + " (" + Math.round(mekSummary.getTons()) + "t)");
+        }
+        String request;
+        if (usePooled) {
+            request = "nothing fit each slot's own class; shared " + FormationSlotWeights.describe(pooledWeightClasses);
+        } else {
+            request = "each slot drew its own class";
+        }
+        LOGGER.info("[ForceGen][Weights] '{}' formation={} slots={} -> {} -> {}", parseName(),
+              formationType.getName(), slots, request, unitList.isEmpty() ? "no units" : units);
     }
 
     /**
@@ -667,13 +766,29 @@ public class ForceDescriptor {
         if (!baseSubs.isEmpty()) {
             baseUnitList = generateFormation(baseSubs, networkMask, numGroups);
         }
-        if (baseUnitList == null) {
+        // generateFormation reports a formation it cannot fill with an empty list, not null. The base units must
+        // still be picked here, or none of them count as omnis below and every battle armor slot asks for
+        // magnetic clamps that most Clans do not have.
+        boolean formationFailed = (baseUnitList != null) && baseUnitList.isEmpty();
+        if ((baseUnitList == null) || formationFailed) {
+            if (formationFailed) {
+                LOGGER.debug("[ForceGen][Nova] '{}': {} could not be filled by {} base unit(s); generating them"
+                      + " as an ordinary lance", parseName(), formationType, baseSubs.size());
+                formationType = null;
+            }
             generateLance(baseSubs);
             baseUnitList = baseSubs.stream()
                   .map(ForceDescriptor::getModelName)
                   .map(m -> RATGenerator.getInstance().getModelRecord(m))
                   .filter(Objects::nonNull)
                   .collect(Collectors.toList());
+            if (formationFailed && (baseUnitList.size() < baseSubs.size())) {
+                // The caller assigns this list to the base slots by position, so a short list cannot be used.
+                // Hand back nothing and let the caller generate the whole Nova as an ordinary lance.
+                LOGGER.debug("[ForceGen][Nova] '{}': only {} of {} base unit(s) resolved; leaving the Nova to the"
+                      + " ordinary lance fallback", parseName(), baseUnitList.size(), baseSubs.size());
+                return new ArrayList<>();
+            }
         }
 
         // Any BA in excess of the number of omni base units will require mag clamps, up to the number of base units.
@@ -1104,11 +1219,67 @@ public class ForceDescriptor {
     private void buildFormation(List<ForceDescriptor> members, boolean pinChassis) {
         // In cases like Novas and air lances the formation rules only apply to some of the units.
         if (!generateAndAssignFormation(members, pinChassis, 0)) {
-            LOGGER.debug("[ForceGen][GenRule] '{}': {} could not be fulfilled by {} child(ren);"
-                        + " generating them as an ordinary lance", parseName(), formationType,
-                  members.size());
+            Set<MissionRole> dropped = dropFormationRoles(members);
+            String formationName = (formationType == null) ? "the formation" : formationType.getName();
+            LOGGER.info("[ForceGen][Fallback] '{}': {} could not be filled by {} unit(s); generating an ordinary"
+                        + " lance{}", parseName(), formationName, members.size(),
+                  dropped.isEmpty() ? " (the formation added no roles)" : " without its role(s) " + dropped);
             generateLance(members);
             formationType = null;
+        }
+    }
+
+    /**
+     * Records the roles picking this node's formation added, given the roles the node had just before the pick.
+     *
+     * @param rolesBeforeFormation the node's roles before the formation option was applied
+     */
+    void recordFormationRoles(Set<MissionRole> rolesBeforeFormation) {
+        for (MissionRole role : roles) {
+            if (!rolesBeforeFormation.contains(role)) {
+                formationRoles.add(role);
+            }
+        }
+    }
+
+    /**
+     * @return the roles picking this node's formation added; empty when it added none
+     */
+    Set<MissionRole> getFormationRoles() {
+        return formationRoles;
+    }
+
+    /**
+     * Takes back the roles this node's formation added, from this node and everything under the given members, once
+     * the formation has been abandoned. A Heavy recon lance with no heavy unit fit for recon would otherwise be built
+     * as an ordinary lance still held to the recon role, and fill every slot with the one heavy unit that has it: four
+     * Hi-Scout Drone Carriers (MegaMek/mekhq#11219). Roles the node already had before its formation was picked are
+     * kept.
+     *
+     * @param members the formation's members about to be generated as an ordinary lance
+     *
+     * @return the roles removed, empty when the formation added none
+     */
+    Set<MissionRole> dropFormationRoles(List<ForceDescriptor> members) {
+        if (formationRoles.isEmpty()) {
+            return Set.of();
+        }
+        Set<MissionRole> dropped = EnumSet.copyOf(formationRoles);
+        roles.removeAll(dropped);
+        for (ForceDescriptor member : members) {
+            member.removeRolesFromSubtree(dropped);
+        }
+        formationRoles.clear();
+        return dropped;
+    }
+
+    private void removeRolesFromSubtree(Set<MissionRole> droppedRoles) {
+        roles.removeAll(droppedRoles);
+        for (ForceDescriptor child : subForces) {
+            child.removeRolesFromSubtree(droppedRoles);
+        }
+        for (ForceDescriptor child : attached) {
+            child.removeRolesFromSubtree(droppedRoles);
         }
     }
 
@@ -1226,9 +1397,23 @@ public class ForceDescriptor {
             }
         } else {
             for (String ratGenRating : ratingFallbackList()) {
-                ModelRecord modelRecord = generateAtRating(ratGenRating, failureTrace, true);
+                ModelRecord modelRecord = generateAtRating(ratGenRating, failureTrace, true, true);
                 if (modelRecord != null) {
                     return modelRecord;
+                }
+            }
+            // The ladder drops the roles only after it has moved off the requested weight class, so a slot whose
+            // role no unit of that class has is never tried at that class without it. Example: a medium battle armor
+            // slot asked for magnetic clamps, when the only suit the faction fields is a medium one with none.
+            if (hasRoleForOwnUnitType()) {
+                for (String ratGenRating : ratingFallbackList()) {
+                    ModelRecord modelRecord = generateAtRating(ratGenRating, failureTrace, true, false);
+                    if (modelRecord != null) {
+                        LOGGER.debug("[ForceGen][Weight] generate() {} requestedWeight={}: no unit met roles {};"
+                                    + " picked {} with the roles dropped", describeUnitType(unitType), weightClass,
+                              roles, modelRecord.getKey());
+                        return modelRecord;
+                    }
                 }
             }
         }
@@ -1260,7 +1445,7 @@ public class ForceDescriptor {
      * Renders a unit type for diagnostic messages without unboxing a {@code null}.
      *
      * <p>{@link #unitType} is a nullable {@link Integer} - a subforce can spawn child nodes without
-     * propagating a unit type (see {@link #generateAtRating(String, List, boolean)}) - while
+     * propagating a unit type (see {@link #generateAtRating(String, List, boolean, boolean)}) - while
      * {@link UnitType#getTypeDisplayableName(int)} takes a primitive. Passing the field straight through
      * throws a {@link NullPointerException} on unboxing, and because logger arguments are evaluated
      * eagerly it throws even when {@code DEBUG} is disabled.</p>
@@ -1281,7 +1466,7 @@ public class ForceDescriptor {
      * every leaf of the force tree, so a per-attempt loop floods the log and violates the project rule
      * against logging inside loops.</p>
      *
-     * @param failureTrace the attempt descriptions gathered by {@link #generateAtRating(String, List, boolean)}; may
+     * @param failureTrace the attempt descriptions gathered by {@link #generateAtRating(String, List, boolean, boolean)}; may
      *                     be empty when {@code DEBUG} is disabled, in which case nothing is appended
      *
      * @return a newline-prefixed block of indented attempt lines, or the empty string when there are none
@@ -1338,11 +1523,34 @@ public class ForceDescriptor {
               movementModes,
               EnumSet.of(MissionRole.ARTILLERY),
               2);
-        MekSummary mekSummary = table.generateUnit();
+        MekSummary mekSummary = table.generateUnit(rejectedModelsFilter());
         if (mekSummary == null) {
             return null;
         }
         return RATGenerator.getInstance().getModelRecord(mekSummary.getName());
+    }
+
+    /** @return {@code true} unless the unit is one a reroll of this slot has ruled out */
+    private boolean isNotRejected(MekSummary unit) {
+        return !rejectedModels.contains(unit.getName());
+    }
+
+    /**
+     * @return a filter refusing the rejected models, or {@code null} when there are none, so an ordinary pick draws
+     *       from the table exactly as it did before rerolls existed
+     */
+    private @Nullable UnitTable.UnitFilter rejectedModelsFilter() {
+        return rejectedModels.isEmpty() ? null : this::isNotRejected;
+    }
+
+    /**
+     * The models a pick for this slot must not return. {@link UnitReroller} fills it for one reroll and empties it
+     * afterwards; nothing else writes to it.
+     *
+     * @return the live set, never {@code null}
+     */
+    Set<String> getRejectedModels() {
+        return rejectedModels;
     }
 
     /**
@@ -1366,13 +1574,13 @@ public class ForceDescriptor {
             ownRatingsFirst.addAll(ruleset.getRatingsBetterThan(ratGeneratorRating()));
         }
         for (String ratGenRating : ownRatingsFirst) {
-            ModelRecord ownUnit = generateAtRating(ratGenRating, failureTrace, false);
+            ModelRecord ownUnit = generateAtRating(ratGenRating, failureTrace, false, true);
             if (ownUnit != null) {
                 return ownUnit;
             }
         }
         for (String ratGenRating : ratingFallbackList()) {
-            ModelRecord salvagedUnit = generateAtRating(ratGenRating, failureTrace, true);
+            ModelRecord salvagedUnit = generateAtRating(ratGenRating, failureTrace, true, true);
             if (salvagedUnit != null) {
                 LOGGER.debug("[ForceGen][InfantryClass] {} {}: none of the faction's own at any rating; salvaged {}",
                       faction, infantryClass, salvagedUnit.getKey());
@@ -1401,6 +1609,21 @@ public class ForceDescriptor {
     }
 
     /**
+     * Whether this descriptor asks for at least one role its own unit type can take. Roles the unit type cannot take
+     * are dropped before every pick (see {@link MissionRole#fitsUnitType(int)}), so they never block one.
+     *
+     * @return {@code true} if a role can narrow this descriptor's picks
+     */
+    private boolean hasRoleForOwnUnitType() {
+        for (MissionRole role : roles) {
+            if (role.fitsUnitType(unitType)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Generates a single unit for this descriptor at a fixed equipment rating. If the criteria cannot be matched, first
      * tries the next closest weight class, then ignores mission role, then the next weight class, then ignores motive
      * types, then the remaining weight classes. Returns {@code null} if no unit could be generated at the given
@@ -1410,9 +1633,11 @@ public class ForceDescriptor {
      * @param failureTrace collects one line per attempt for the failure log
      * @param allowSalvage {@code false} to draw an infantry-class pick from the faction's own table only; ordinary
      *                     picks always allow salvage
+     * @param applyRoles   {@code false} to ignore this descriptor's roles from the first attempt, for the last-resort
+     *                     pass in {@link #generate()}
      */
     private @Nullable ModelRecord generateAtRating(String ratGenRating, List<String> failureTrace,
-          boolean allowSalvage) {
+          boolean allowSalvage, boolean applyRoles) {
         final int[][] alternateWeights = { { 1, 2, 3, 4, 5 }, // UL
                                            { 2, 0, 3, 4, 5 }, // L
                                            { 3, 1, 4, 0, 5 }, // M
@@ -1425,7 +1650,9 @@ public class ForceDescriptor {
         workingCopy.setEchelon(echelon);
         workingCopy.setCoRank(coRank);
         workingCopy.getRoles().clear();
-        workingCopy.getRoles().addAll(roles.stream().filter(role -> role.fitsUnitType(unitType)).toList());
+        if (applyRoles) {
+            workingCopy.getRoles().addAll(roles.stream().filter(role -> role.fitsUnitType(unitType)).toList());
+        }
 
         // Without a unit type there is no table to draw from. This can happen when a subforce
         // spawns child nodes without propagating a unit type (e.g. a Solahma star group). Treat it
@@ -1461,13 +1688,16 @@ public class ForceDescriptor {
                 } else if (!workingCopy.getChassis().isEmpty()) {
                     mekSummary = table.generateUnit(unit -> workingCopy.getChassis().contains(unit.getChassis())
                           && !excludedModels.contains(unit.getName())
+                          && isNotRejected(unit)
                           && workingCopy.acceptsForInfantryClass(unit));
                 } else if (workingCopy.isInfantryClassApplied()) {
+                    UnitTable.UnitFilter classFilter = unit -> workingCopy.acceptsForInfantryClass(unit)
+                          && isNotRejected(unit);
                     mekSummary = allowSalvage
-                          ? table.generateUnit(workingCopy::acceptsForInfantryClass)
-                          : table.generateUnitWithoutSalvage(workingCopy::acceptsForInfantryClass);
+                          ? table.generateUnit(classFilter)
+                          : table.generateUnitWithoutSalvage(classFilter);
                 } else {
-                    mekSummary = table.generateUnit();
+                    mekSummary = table.generateUnit(rejectedModelsFilter());
                 }
                 // Gate on the log level, not on the unit type: the force generator serves combined-arms
                 // forces, so tanks, aero, infantry and vessels need this trace as much as Meks do. The
@@ -3327,6 +3557,37 @@ public class ForceDescriptor {
      */
     public void setUnitVarietyBias(boolean unitVarietyBias) {
         this.unitVarietyBias = unitVarietyBias;
+    }
+
+    /**
+     * @return {@code true} if this force alone asked for no salvage; see {@link #isSalvageExcludedInTree()} for the
+     *       setting that applies to it
+     */
+    public boolean isSalvageExcluded() {
+        return salvageExcluded;
+    }
+
+    /**
+     * Asks for every unit of this force, and anything under it, to come from the faction's own tables, with no other
+     * faction's salvage. Off by default.
+     *
+     * @param salvageExcluded {@code true} for no salvage
+     */
+    public void setSalvageExcluded(boolean salvageExcluded) {
+        this.salvageExcluded = salvageExcluded;
+    }
+
+    /**
+     * @return {@code true} if this force or any force above it asked for no salvage, so the setting holds when one
+     *       formation or unit is generated again on its own
+     */
+    public boolean isSalvageExcludedInTree() {
+        for (ForceDescriptor current = this; current != null; current = current.getParent()) {
+            if (current.salvageExcluded) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

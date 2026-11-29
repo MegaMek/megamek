@@ -36,10 +36,9 @@ package megamek.common.units;
 
 import static megamek.common.bays.Bay.UNSET_BAY;
 
-import java.awt.*;
+import java.awt.Image;
 import java.io.Serial;
 import java.util.*;
-import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -124,6 +123,8 @@ import megamek.common.weapons.Weapon;
 import megamek.common.weapons.attacks.AltitudeBombAttack;
 import megamek.common.weapons.attacks.DiveBombAttack;
 import megamek.common.weapons.attacks.SpaceBombAttack;
+import megamek.common.weapons.autoCannons.RACWeapon;
+import megamek.common.weapons.autoCannons.UACWeapon;
 import megamek.common.weapons.bayWeapons.AR10BayWeapon;
 import megamek.common.weapons.bayWeapons.BayWeapon;
 import megamek.common.weapons.bayWeapons.capital.CapitalMissileBayWeapon;
@@ -944,6 +945,8 @@ public abstract class Entity extends TurnOrdered
      * The entity id of our current spot-target
      */
     private int spotTargetId = Entity.NONE;
+    /** Non-entity spot orders also identify what occupies the target hex. Absent in earlier saves. */
+    private @Nullable Integer spotTargetType;
 
     /** The unit this unit's Recon Camera spotted this turn, or {@link Entity#NONE} (TO:AUE p.150). */
     private int reconCameraSpotTargetId = Entity.NONE;
@@ -3715,6 +3718,11 @@ public abstract class Entity extends TurnOrdered
                 isHullDown())) {
             return false;
         }
+        // RAW (Mobile Objectives): only a Mek can pick up an objective, and only one at a time; the server
+        // refuses the rest as well
+        if ((carryable instanceof ObjectiveMarker) && !ObjectiveMarker.canCarryAnother(this)) {
+            return false;
+        }
         boolean canPickupWithArms = carryable.getTonnage() <= maxGroundObjectTonnage();
         boolean canPickupWithLiftHoist = false;
 
@@ -3746,7 +3754,9 @@ public abstract class Entity extends TurnOrdered
         } else if (location < locations()) {
             carriedObjects.put(location, carryable);
         }
-        endOfTurnCargoInteraction = true;
+        if (carryable.blocksAttacksOnPickupOrDropTurn()) {
+            endOfTurnCargoInteraction = true;
+        }
     }
 
     /**
@@ -3770,7 +3780,7 @@ public abstract class Entity extends TurnOrdered
 
         // if it's not an "unload", we're going to leave the "end of turn cargo
         // interaction" flag alone
-        if (isUnload) {
+        if (isUnload && carryable.blocksAttacksOnPickupOrDropTurn()) {
             endOfTurnCargoInteraction = true;
         }
     }
@@ -3912,6 +3922,13 @@ public abstract class Entity extends TurnOrdered
         // if the weapon location is blocked by the carried object, then we cannot fire
         // the weapon
         for (int carriedObjectLocation : getCarriedObjects().keySet()) {
+            if (!getCarriedObjects().get(carriedObjectLocation).blocksTorsoWeaponsWhenCarried()) {
+                // only the holding arm is tied up
+                if (carriedObjectLocation == location) {
+                    return false;
+                }
+                continue;
+            }
             if (getBlockedFiringLocations().containsKey(carriedObjectLocation) &&
                 getBlockedFiringLocations().get(carriedObjectLocation).contains(location)) {
                 return false;
@@ -4133,7 +4150,8 @@ public abstract class Entity extends TurnOrdered
     }
 
     /**
-     * Sets this entity's original jump movement points
+     * Sets this entity's original jump movement points. A Mek ignores the stored value: its Jump MP comes from its
+     * installed jets (see {@link Mek#getOriginalJumpMP(boolean)}).
      */
     public void setOriginalJumpMP(int jumpMP) {
         this.jumpMP = jumpMP;
@@ -4182,6 +4200,14 @@ public abstract class Entity extends TurnOrdered
      */
     public int getJumpHeat(int movedMP) {
         return 0;
+    }
+
+    /**
+     * @return the heat this Entity generates jumping the given number of hexes, which planetary gravity can make differ
+     *       from the MP that carries it (TO:AR p.53)
+     */
+    public int getJumpHeatForDistance(int hexes) {
+        return getJumpHeat(hexes);
     }
 
     /**
@@ -6075,9 +6101,9 @@ public abstract class Entity extends TurnOrdered
         int sinks;
 
         if (this instanceof Mek mek) {
-            sinks = mek.getActiveSinks();
+            sinks = mek.getActiveSinksOfAnyType();
         } else if (this instanceof Aero aero) {
-            sinks = aero.getHeatSinks();
+            sinks = aero.getActiveSinks();
         } else {
             return "(none)";
         }
@@ -6836,15 +6862,12 @@ public abstract class Entity extends TurnOrdered
                     continue;
                 }
                 if (type.hasFlag(MiscType.F_ECM) && !m.isInoperable() && !m.isModeTurnedOff()) {
-                    if (type.hasFlag(MiscType.F_SINGLE_HEX_ECM)) {
+                    int toReturn = Game.rulesManager.getRulesEquipment().getECMRanges(type);
+                    if (toReturn == 0) {
                         return 0;
                     }
-                    int toReturn = 6;
                     if (type.hasFlag(MiscType.F_ANGEL_ECM) && (this instanceof BattleArmor)) {
                         toReturn = 2;
-                    }
-                    if (type.hasFlag(MiscType.F_EW_EQUIPMENT)) {
-                        toReturn = 3;
                     }
                     PlanetaryConditions conditions = game.getPlanetaryConditions();
                     if (conditions.getEMI().isEMI()) {
@@ -6865,28 +6888,18 @@ public abstract class Entity extends TurnOrdered
         return hasBAP(true);
     }
 
+    private boolean canUseActiveProbe() {
+        return !isShutDown() && (game == null || !game.getPlanetaryConditions().getEMI().isEMI());
+    }
+
     public boolean hasBAP(boolean checkECM) {
-        if (game != null) {
-            PlanetaryConditions conditions = game.getPlanetaryConditions();
-            if (conditions.getEMI().isEMI()) {
-                return false;
-            }
-        }
-        if (isShutDown()) {
+        if (!canUseActiveProbe()) {
             return false;
         }
-        for (MiscMounted m : getMisc()) {
-            MiscType type = m.getType();
-            if ((type != null) && type.hasFlag(MiscType.F_BAP)) {
-
-                // A probe the player has switched off provides no sensing (activation/deactivation rules); for a
-                // Watchdog/Nova CEWS the shared "Off" mode silences the probe half along with the rest of the suite.
-                if (!m.isInoperable() && !m.isModeTurnedOff()) {
-                    return (game == null) ||
-                           Game.rulesManager.getRulesEquipment().isBAPActive(checkECM, m.getType(),
-                                                                             this, getPosition());
-                }
-            }
+        MiscMounted probe = EquipmentActivation.activeProbe(this);
+        if (probe != null) {
+            return game == null || Game.rulesManager.getRulesEquipment()
+                  .isBAPActive(checkECM, probe.getType(), this, getPosition());
         }
 
         // Sensory implants: IR/EM optical OR enhanced audio = 2-hex active probe (infantry only)
@@ -6926,8 +6939,7 @@ public abstract class Entity extends TurnOrdered
      * <code>Entity.NONE</code> if no BAP is active.
      */
     public int getBAPRange() {
-        PlanetaryConditions conditions = game.getPlanetaryConditions();
-        if (conditions.getEMI().isEMI() || isShutDown()) {
+        if (!canUseActiveProbe()) {
             return Entity.NONE;
         }
         // Sensory implants provide active probe capability:
@@ -6971,47 +6983,45 @@ public abstract class Entity extends TurnOrdered
             spaBonus = 1;
         }
 
-        for (MiscMounted m : getMisc()) {
+        MiscMounted m = EquipmentActivation.activeProbe(this);
+        if (m != null) {
             MiscType type = m.getType();
-            if (type == null) {
-                continue;
+            // Quirk bonus is only 2 if equipped with BAP
+            if (quirkBonus > 0) {
+                quirkBonus = 2;
             }
-            if (type.hasFlag(MiscType.F_BAP) && !m.isInoperable() && !m.isModeTurnedOff()) {
-                // Quirk bonus is only 2 if equipped with BAP
-                if (quirkBonus > 0) {
-                    quirkBonus = 2;
-                }
 
-                // in space the range of all BAPs is given by the mode
-                if (isSpaceborne()) {
-                    return m.curMode().equals("Medium") ? 12 : 6;
-                }
-
-                // By the flag, not by name: both Bloodhound variants carry it, and the old comparison tested a
-                // display name against an internal-name constant, so it never matched and a Bloodhound was
-                // given the generic 4 hexes instead of its 8.
-                if (type.hasFlag(MiscType.F_BLOODHOUND)) {
-                    return 8 + cyberProbeBonus + quirkBonus + spaBonus;
-                }
-                String internalName = type.getInternalName();
-                if (internalName.equals(Sensor.CLAN_AP) ||
-                    internalName.equals(Sensor.WATCHDOG) ||
-                    internalName.equals(Sensor.NOVA) ||
-                    internalName.equals(Sensor.CL_BA_LIGHT_AP)) {
-                    return 5 + cyberProbeBonus + quirkBonus + spaBonus;
-                }
-                if (internalName.equals(Sensor.LIGHT_AP)) {
-                    return 3 + cyberProbeBonus + quirkBonus + spaBonus;
-                }
-                if (internalName.equals(Sensor.IS_BA_LIGHT_AP)) {
-                    return 4 + cyberProbeBonus + quirkBonus + spaBonus;
-                }
-                if (internalName.equals(Sensor.IS_IMPROVED) || internalName.equals(Sensor.CL_IMPROVED)) {
-                    return 2 + cyberProbeBonus + quirkBonus + spaBonus;
-                }
-                return 4 + cyberProbeBonus + quirkBonus + spaBonus;// everything else should be
-                // range 4
+            // in space the range of all BAPs is given by the mode
+            if (isSpaceborne()) {
+                return m.curMode().equals("Medium") ? 12 : 6;
             }
+
+            // By the flag, not by name: both Bloodhound variants carry it, and the old comparison tested a
+            // display name against an internal-name constant, so it never matched and a Bloodhound was
+            // given the generic 4 hexes instead of its 8.
+            if (type.hasFlag(MiscType.F_BLOODHOUND)) {
+                return 8 + cyberProbeBonus + quirkBonus + spaBonus;
+            }
+            String internalName = type.getInternalName();
+            if (type.hasFlag(MiscType.F_WATCHDOG)) {
+                return Game.rulesManager.getRulesEquipment().getWatchdogProbeRange()
+                      + cyberProbeBonus + quirkBonus + spaBonus;
+            }
+            if (internalName.equals(Sensor.CLAN_AP) ||
+                internalName.equals(Sensor.NOVA) ||
+                internalName.equals(Sensor.CL_BA_LIGHT_AP)) {
+                return 5 + cyberProbeBonus + quirkBonus + spaBonus;
+            }
+            if (internalName.equals(Sensor.LIGHT_AP)) {
+                return 3 + cyberProbeBonus + quirkBonus + spaBonus;
+            }
+            if (internalName.equals(Sensor.IS_BA_LIGHT_AP)) {
+                return 4 + cyberProbeBonus + quirkBonus + spaBonus;
+            }
+            if (internalName.equals(Sensor.IS_IMPROVED) || internalName.equals(Sensor.CL_IMPROVED)) {
+                return 2 + cyberProbeBonus + quirkBonus + spaBonus;
+            }
+            return 4 + cyberProbeBonus + quirkBonus + spaBonus;
         }
         // No BAP equipped - return base probe from implants/quirks/SPA
         if ((cyberBaseProbe + quirkBonus + spaBonus) > 0) {
@@ -8140,6 +8150,7 @@ public abstract class Entity extends TurnOrdered
         setFindingClub(false);
         setSpotting(false);
         spotTargetId = Entity.NONE;
+        spotTargetType = null;
         reconCameraSpotTargetId = Entity.NONE;
         hasTriedReconCameraSpot = false;
         getReconCameraViewerIds().clear();
@@ -8520,8 +8531,11 @@ public abstract class Entity extends TurnOrdered
                 attacksInArc.forEach(waa -> waa.addCounterEquipment(ams));
             } else if (ams.getType().hasFlag(WeaponType.F_PD_BAY)) {
                 // Point defense bays are assigned to the attack with the greatest threat Unlike single AMS, PD bays
-                // can gang up on 1 attack
-                final WeaponAttackAction waa = Compute.getHighestExpectedDamage(getGame(), attacksInArc, true);
+                // can gang up on 1 attack. They engage the missile attacks StratOps p.84 lists, not Narc pods.
+                List<WeaponAttackAction> missileAttacks = attacksInArc.stream()
+                      .filter(attack -> !attack.firesNarcPods(getGame()))
+                      .toList();
+                final WeaponAttackAction waa = Compute.getHighestExpectedDamage(getGame(), missileAttacks, true);
                 if (waa != null) {
                     waa.addCounterEquipment(ams);
                 }
@@ -9147,19 +9161,21 @@ public abstract class Entity extends TurnOrdered
     }
 
     /**
-     * Checks if the entity is attempting to run with damage that would force a PSR. If so, returns the target roll for
-     * the piloting skill check.
+     * Checks if the entity is attempting to run with damage that would force PSRs.
+     *
+     * @return one target roll per required piloting skill check, in the order they are rolled; empty if none
      */
-    public PilotingRollData checkRunningWithDamage(EntityMovementType overallMoveType,
-                                                   int distance) {
+    public List<PilotingRollData> checkRunningWithDamage(EntityMovementType overallMoveType,
+                                                         int distance) {
         PilotingRollData roll = getBasePilotingRoll(overallMoveType);
 
         int gyroDamage = getBadCriticalSlots(CriticalSlot.TYPE_SYSTEM, Mek.SYSTEM_GYRO, Mek.LOC_CENTER_TORSO);
 
-        Game.rulesManager.getRulesPSR().checkRunningWithDamage(this, roll, gyroDamage, overallMoveType, distance);
+        int checks = Game.rulesManager.getRulesPSR()
+              .checkRunningWithDamage(this, roll, gyroDamage, overallMoveType, distance);
 
         addPilotingModifierForTerrain(roll);
-        return roll;
+        return Collections.nCopies(checks, roll);
     }
 
     /**
@@ -9325,10 +9341,11 @@ public abstract class Entity extends TurnOrdered
     }
 
     /**
-     * Checks if the entity is landing (from a jump) with damage that would force a PSR. If so, returns the target roll
-     * for the piloting skill check.
+     * Checks if the entity is landing (from a jump) with damage that would force PSRs.
+     *
+     * @return one target roll per required piloting skill check, in the order they are rolled; empty if none
      */
-    public PilotingRollData checkLandingWithDamage(EntityMovementType overallMoveType) {
+    public List<PilotingRollData> checkLandingWithDamage(EntityMovementType overallMoveType) {
         PilotingRollData roll = getBasePilotingRoll(overallMoveType);
 
         int gyroHits = getBadCriticalSlots(CriticalSlot.TYPE_SYSTEM, Mek.SYSTEM_GYRO, Mek.LOC_CENTER_TORSO);
@@ -9341,20 +9358,18 @@ public abstract class Entity extends TurnOrdered
             gyroHits--;
         }
 
-        if (gyroHits > 0 || hasLegActuatorCrit() || Game.rulesManager.getRulesUnits().hasBadLegs(this)) {
-            // append the reason modifier
-            if (getGyroType() == Mek.GYRO_HEAVY_DUTY || getGyroType() == Mek.GYRO_SUPERHEAVY) {
-                roll.append(new PilotingRollData(getId(), gyroModifier, "landing with damaged leg or heavy-duty gyro"));
-            } else {
-                roll.append(new PilotingRollData(getId(), 0, "landing with damaged leg or gyro"));
-            }
-            addPilotingModifierForTerrain(roll);
-        } else {
-            roll.addModifier(TargetRoll.CHECK_FALSE,
-                             "Entity does not have gyro or leg damage -- checking for purposes of determining PSR " +
-                             "after jump.");
+        int checks = Game.rulesManager.getRulesPSR().landingWithDamageChecks(this, gyroHits);
+        if (checks == 0) {
+            return List.of();
         }
-        return roll;
+        // append the reason modifier
+        if (getGyroType() == Mek.GYRO_HEAVY_DUTY || getGyroType() == Mek.GYRO_SUPERHEAVY) {
+            roll.append(new PilotingRollData(getId(), gyroModifier, "landing with damaged leg or heavy-duty gyro"));
+        } else {
+            roll.append(new PilotingRollData(getId(), 0, "landing with damaged leg or gyro"));
+        }
+        addPilotingModifierForTerrain(roll);
+        return Collections.nCopies(checks, roll);
     }
 
     /**
@@ -14010,6 +14025,8 @@ public abstract class Entity extends TurnOrdered
         setDeployRound(0);
         setNeverDeployed(true);
         setElevation(0);
+        // Aerospace units set their starting altitude in their own override; every other unit starts on the ground
+        altitude = 0;
         setPassedThrough(new Vector<>());
         resetFiringArcs();
         setEvading(false);
@@ -14021,7 +14038,6 @@ public abstract class Entity extends TurnOrdered
         setStuck(false);
         setConversionMode(0);
         setHidden(false);
-        setDone(false);
         // Without this a unit that fled the last battle still reports the edge it left by
         setRetreatedDirection(OffBoardDirection.NONE);
 
@@ -14041,9 +14057,13 @@ public abstract class Entity extends TurnOrdered
         resetBays();
         setTransportId(Entity.NONE);
         resetTransporter();
-        setUnloaded(false);
         setSwarmAttackerId(Entity.NONE);
         setSwarmTargetId(Entity.NONE);
+        // Clearing the transport and swarm target above marks the unit as unloaded and done for the turn, as if it
+        // had just left a transport mid-game. Those flags must be cleared after them, or the unit can't be loaded
+        // or towed until a new round starts - and MekHQ never starts one, so its tractors could never hitch a trailer.
+        setUnloaded(false);
+        setDone(false);
         setLastTarget(Entity.NONE);
         clearNarcAndiNarcPods();
         // Orders given to the unit's bot in this battle, such as a flee order, must not steer it in the next one
@@ -14072,6 +14092,9 @@ public abstract class Entity extends TurnOrdered
         manualShutdown = false;
         carcass = false;
         captured = false;
+        clearElectronicEffects();
+        clearLocationExposure();
+        clearUnfinishedActions();
 
         // Interactions with other units and objects of the last game
         if (carriedObjects != null) {
@@ -14095,6 +14118,54 @@ public abstract class Entity extends TurnOrdered
         for (Mounted<?> mounted : getEquipment()) {
             mounted.clearGameState();
         }
+    }
+
+    /**
+     * Clears the countdowns left by taser, EMP, magnetic pulse, ASEW, EMI and TSEMP hits. Without this, the next
+     * battle's first new round can shut the unit down again or keep it jammed (MegaMek issue #9719).
+     */
+    private void clearElectronicEffects() {
+        taserShutdownRounds = 0;
+        shutdownByBATaser = false;
+        taserFeedBackRounds = 0;
+        taserInterference = 0;
+        taserInterferenceRounds = 0;
+        taserInterferenceHeat = false;
+        empInterferenceRounds = 0;
+        empInterferenceHeat = false;
+        empShutdownRounds = 0;
+        magneticPulseState = new MagneticPulseState();
+        asewAffectedTurns = 0;
+        _isEMId = false;
+        hasFiredTsemp = false;
+    }
+
+    /**
+     * Sets every location back to normal exposure, so a location left wet, in vacuum or in tainted air by the last
+     * battle starts the next one dry. A breached location stays breached: that is damage, which MekHQ repairs.
+     */
+    private void clearLocationExposure() {
+        for (int location = 0; location < exposure.length; location++) {
+            if (exposure[location] != ILocationExposureStatus.BREACHED) {
+                exposure[location] = ILocationExposureStatus.NORMAL;
+            }
+        }
+    }
+
+    /**
+     * Cancels actions the last battle ended before resolving: a self-destruct or booby trap, an abandonment, climbing
+     * or hanging from a building, a swamp the unit could jump out of, and an assault drop.
+     */
+    private void clearUnfinishedActions() {
+        selfDestructing = false;
+        selfDestructInitiated = false;
+        boobyTrapInitiated = false;
+        pendingAbandon = false;
+        abandonmentAnnouncedRound = -1;
+        climbing = false;
+        dangling = false;
+        canUnstickByJumping = false;
+        assaultDropInProgress = 0;
     }
 
     public PilotingRollData checkSideSlip(EntityMovementType moveType,
@@ -14163,11 +14234,47 @@ public abstract class Entity extends TurnOrdered
     }
 
     public void setSpotTargetId(int targetId) {
+        setSpotTarget(Targetable.TYPE_ENTITY, targetId);
+    }
+
+    public void setSpotTarget(int targetType, int targetId) {
         spotTargetId = targetId;
+        spotTargetType = (targetType == Targetable.TYPE_ENTITY) ? null : targetType;
     }
 
     public int getSpotTargetId() {
         return spotTargetId;
+    }
+
+    /** Resolves a spotted unit, building or terrain hex, including ID-only spot orders in older saves. */
+    public @Nullable Targetable getSpotTarget(Game game) {
+        if (spotTargetId == NONE) {
+            return null;
+        }
+        if (spotTargetType != null) {
+            return game.getTarget(spotTargetType, spotTargetId);
+        }
+        Entity unit = game.getEntity(spotTargetId);
+        if (unit != null) {
+            return unit;
+        }
+        for (TagInfo tag : game.getTagInfo()) {
+            if (!tag.missed && (tag.attackerId == getId()) && (tag.target.getId() == spotTargetId)
+                  && !(tag.target instanceof Entity)) {
+                return tag.target;
+            }
+        }
+        // Older manual orders stored only an ID. Recover a map target only while the order is active and
+        // that ID does not belong to a unit that has since left the board.
+        if (!isSpotting() || (game.getOutOfGameEntity(spotTargetId) != null)) {
+            return null;
+        }
+        BoardLocation location = HexTarget.idToLocation(spotTargetId);
+        if (!game.hasBoardLocation(location)) {
+            return null;
+        }
+        int type = game.getBuildingAt(location).isPresent() ? Targetable.TYPE_BUILDING : Targetable.TYPE_HEX_CLEAR;
+        return game.getTarget(type, spotTargetId);
     }
 
     /**
@@ -14612,18 +14719,20 @@ public abstract class Entity extends TurnOrdered
     }
 
     /**
-     * Force rapid fire mode to the highest level on RAC and UAC - this is for aerospace
+     * Sets rapid-fire weapons on an aerospace unit to their maximum firing rate (TW p. 238).
      */
     public void setRapidFire() {
-        for (WeaponMounted m : getTotalWeaponList()) {
-            AmmoType.AmmoTypeEnum ammoType = m.getType().getAmmoType();
-            if (ammoType == AmmoType.AmmoTypeEnum.AC_ROTARY) {
-                m.setMode("6-shot");
-                m.setModeSwitchable(false);
-            } else if (ammoType == AmmoType.AmmoTypeEnum.AC_ULTRA) {
-                m.setMode("Ultra");
-                m.setModeSwitchable(false);
-            }
+        getTotalWeaponList().forEach(Entity::setRapidFire);
+    }
+
+    /**
+     * Locks an aerospace rotary or Ultra autocannon at its maximum firing rate (TW p. 238).
+     */
+    public static void setRapidFire(WeaponMounted weapon) {
+        if (weapon.getType() instanceof UACWeapon) {
+            String mode = (weapon.getType() instanceof RACWeapon) ? Weapon.MODE_RAC_SIX_SHOT : Weapon.MODE_UAC_ULTRA;
+            weapon.setModeImmediately(mode);
+            weapon.setModeSwitchable(false);
         }
     }
 
@@ -15307,35 +15416,29 @@ public abstract class Entity extends TurnOrdered
         return taserInterferenceRounds;
     }
 
-    /**
-     * Applies the Magnetic Pulse (MP) missile effect to this unit (IO p.62). While active the unit takes a +1 to-hit
-     * penalty on all of its own weapon attacks. Additional MP hits do not extend or stack the effect.
-     */
-    public void setMagneticPulseHit() {
-        getMagneticPulseState().applyStandardPulse();
-    }
-
     public int getMagneticPulseRounds() {
         return getMagneticPulseState().getStandardRounds();
     }
 
     /**
-     * Applies a Magnetic Pulse (MP) missile salvo that hit this unit (TO:AUE p.182). MP missiles deal no damage; they
-     * impose a +1 to-hit penalty on the unit's own weapon attacks, and add outside heat to fusion-powered units at +1
-     * per {@code heatDivisor} warheads (5 for LRM, 3 for SRM, rounded down). MP missiles have no effect against
-     * conventional infantry.
+     * Applies one group of Magnetic Pulse (MP) missiles that struck this unit (TO:AUE p.182). MP missiles deal no
+     * damage; they impose a +1 to-hit penalty on the unit's own weapon attacks, and add outside heat to fusion-powered
+     * units at +1 per {@code heatDivisor} warheads (5 for LRM, 3 for SRM), counted over the turn and rounded down. MP
+     * missiles have no effect against conventional infantry.
      *
-     * @param missiles    number of MP warheads that hit this unit
+     * @param missiles    number of MP warheads in the group
      * @param heatDivisor warheads needed per +1 heat (5 for LRM, 3 for SRM)
+     * @param hit         the location the group struck
      */
-    public void applyMagneticPulse(int missiles,
-                                   int heatDivisor) {
+    public void applyMagneticPulse(int missiles, int heatDivisor, HitData hit) {
         if ((missiles <= 0) || isConventionalInfantry()) {
             return;
         }
         getMagneticPulseState().applyStandardPulse();
-        if (hasEngine() && getEngine().isFusion()) {
-            heatFromExternal += getMagneticPulseState().computeStandardHeat(missiles, heatDivisor);
+        // Only heat-tracking units powered by a fusion engine take the heat (TO:AUE p.182)
+        if (tracksHeat() && hasEngine() && getEngine().isFusion()) {
+            heatFromExternal += getMagneticPulseState()
+                  .computeStandardHeat(magneticPulseHalfWarheads(missiles, hit), heatDivisor);
         }
     }
 
@@ -15382,18 +15485,26 @@ public abstract class Entity extends TurnOrdered
     }
 
     /**
-     * Records Improved Magnetic Pulse (iATM IMP) missile hits on this unit (IO IMP rules). The hit count drives the
-     * to-hit, movement and hostile-ECM effects (see {@link #getImpToHitModifier()}, {@link #getImpMpReduction()}). Only
-     * fusion-powered units also take outside heat, at +1 per 3 warheads that hit (rounded down, with the remainder
-     * carried across the turn's salvos).
+     * Records Improved Magnetic Pulse (iATM IMP) missile hits on this unit (IO:AE p.61). The hit count drives the
+     * to-hit, movement and hostile-ECM effects (see {@link #getImpToHitModifier()}, {@link #getImpMpReduction()}); the
+     * heat comes with each group as it strikes, see {@link #addImprovedMagneticPulseHeat}.
      *
      * @param missiles number of IMP warheads that hit this unit
      */
     public void addIMPHits(int missiles) {
         getMagneticPulseState().addImpHits(missiles);
-        // Non-fusion units ignore the heat effect (IO IMP rules).
-        if (hasEngine() && getEngine().isFusion()) {
-            heatFromExternal += getMagneticPulseState().computeImpHeat(missiles);
+    }
+
+    /**
+     * Adds the outside heat of one group of Improved Magnetic Pulse missiles as it strikes: +1 per 3 warheads, counted
+     * over the turn and rounded down (IO:AE p.61). Only heat-tracking units powered by a fusion engine take it.
+     *
+     * @param missiles number of IMP warheads in the group
+     * @param hit      the location the group struck
+     */
+    public void addImprovedMagneticPulseHeat(int missiles, HitData hit) {
+        if ((missiles > 0) && tracksHeat() && hasEngine() && getEngine().isFusion()) {
+            heatFromExternal += getMagneticPulseState().computeImpHeat(magneticPulseHalfWarheads(missiles, hit));
         }
     }
 
@@ -16549,13 +16660,11 @@ public abstract class Entity extends TurnOrdered
             int rollValue = diceRoll.getIntValue();
             String rollCalc = String.valueOf(rollValue);
             boolean isSupercharger = masc.getType().hasFlag(MiscTypeFlag.S_SUPERCHARGER);
-            // WHY is this -1 here?
-            if (isSupercharger &&
-                (((this instanceof Mek) && ((Mek) this).isIndustrial()) ||
-                 (this instanceof SupportTank) ||
-                 (this instanceof SupportVTOL))) {
-                rollValue -= 1;
-                rollCalc = rollValue + " [" + diceRoll.getIntValue() + " - 1]";
+            int activationModifier = isSupercharger
+                  ? Game.rulesManager.getRulesEquipment().getSuperchargerActivationModifier(this) : 0;
+            if (activationModifier != 0) {
+                rollValue += activationModifier;
+                rollCalc = rollValue + " [" + diceRoll.getIntValue() + " - " + (-activationModifier) + "]";
             }
 
             if (isSupercharger) {
@@ -16778,6 +16887,18 @@ public abstract class Entity extends TurnOrdered
     public abstract boolean isDmgHeavy();
 
     /**
+     * Returns TRUE if the entity has been heavily damaged, optionally ignoring crew hits. Unit types whose heavy damage
+     * check counts crew hits override this; all others ignore {@code checkCrew}.
+     *
+     * @param checkCrew whether crew hits should count towards the damage level
+     *
+     * @return boolean
+     */
+    public boolean isDmgHeavy(boolean checkCrew) {
+        return isDmgHeavy();
+    }
+
+    /**
      * Returns TRUE if the entity has been moderately damaged.
      *
      * @return boolean
@@ -16785,11 +16906,35 @@ public abstract class Entity extends TurnOrdered
     public abstract boolean isDmgModerate();
 
     /**
+     * Returns TRUE if the entity has been moderately damaged, optionally ignoring crew hits. Unit types whose moderate
+     * damage check counts crew hits override this; all others ignore {@code checkCrew}.
+     *
+     * @param checkCrew whether crew hits should count towards the damage level
+     *
+     * @return boolean
+     */
+    public boolean isDmgModerate(boolean checkCrew) {
+        return isDmgModerate();
+    }
+
+    /**
      * Returns TRUE if the entity has been lightly damaged.
      *
      * @return boolean
      */
     public abstract boolean isDmgLight();
+
+    /**
+     * Returns TRUE if the entity has been lightly damaged, optionally ignoring crew hits. Unit types whose light damage
+     * check counts crew hits override this; all others ignore {@code checkCrew}.
+     *
+     * @param checkCrew whether crew hits should count towards the damage level
+     *
+     * @return boolean
+     */
+    public boolean isDmgLight(boolean checkCrew) {
+        return isDmgLight();
+    }
 
     /**
      * Returns the entity's current damage level.
@@ -16803,19 +16948,22 @@ public abstract class Entity extends TurnOrdered
     /**
      * Returns the entity's current damage level.
      *
+     * @param checkCrew whether crew hits should count towards the damage level; MekHQ passes {@code false} so that a
+     *                  repaired unit with an injured pilot is not reported as damaged
+     *
      * @return DMG_CRIPPLED, DMG_HEAVY, DMG_MODERATE, DMG_LIGHT or DMG_NONE.
      */
     public int getDamageLevel(boolean checkCrew) {
         if (isCrippled(checkCrew)) {
             return DMG_CRIPPLED;
         }
-        if (isDmgHeavy()) {
+        if (isDmgHeavy(checkCrew)) {
             return DMG_HEAVY;
         }
-        if (isDmgModerate()) {
+        if (isDmgModerate(checkCrew)) {
             return DMG_MODERATE;
         }
-        if (isDmgLight()) {
+        if (isDmgLight(checkCrew)) {
             return DMG_LIGHT;
         }
         return DMG_NONE;
@@ -17365,7 +17513,7 @@ public abstract class Entity extends TurnOrdered
     }
 
     public Hex getOccupiedHex() {
-        return game.getBoard().getHex(getPosition());
+        return game.getBoard(getBoardId()).getHex(getPosition());
     }
 
     /**
@@ -17375,8 +17523,8 @@ public abstract class Entity extends TurnOrdered
         return !isOffBoard() &&
                (getPosition() != null) &&
                (game != null) &&
-               (game.getBoard() != null) &&
-               (game.getBoard().getHex(getPosition()) != null);
+               (game.getBoard(getBoardId()) != null) &&
+               (game.getBoard(getBoardId()).getHex(getPosition()) != null);
     }
 
     public int getTechLevelYear() {
@@ -17631,6 +17779,64 @@ public abstract class Entity extends TurnOrdered
 
     public int getHeat() {
         return heat;
+    }
+
+    /**
+     * Adds the outside heat a hit delivers (TW p.159). Armor with special effects acts while the location struck still
+     * has armor at the time the hit is applied (Core p.201), so heat-dissipating armor is judged here, before the hit's
+     * own damage; the Heat Phase only adds the turn's total within its cap.
+     *
+     * @param heat the heat the hit delivers
+     * @param hit  the hit; a hit on a missing Mek location delivers its heat where its damage transfers
+     *
+     * @return the heat added
+     */
+    public int addOutsideHeat(int heat, HitData hit) {
+        HitData struck = heatReceivingLocation(hit);
+        return addOutsideHeat(heat, struck.getLocation(), struck.isRear());
+    }
+
+    /**
+     * Adds outside heat that strikes no location, such as fire or magma; see {@link #addOutsideHeat(int, HitData)}.
+     *
+     * @return the heat added
+     */
+    public int addOutsideHeat(int heat) {
+        return addOutsideHeat(heat, LOC_NONE, false);
+    }
+
+    private int addOutsideHeat(int heat, int location, boolean rear) {
+        int added = (heat > 0)
+              ? Game.rulesManager.getRulesArmor().heatAfterDissipatingArmor(this, heat, location, rear)
+              : 0;
+        heatFromExternal += added;
+        return added;
+    }
+
+    /** @return The location a hit's heat reaches: a hit on a missing Mek location lands where its damage transfers */
+    public HitData heatReceivingLocation(HitData hit) {
+        HitData struck = hit;
+        while ((this instanceof Mek) && (getInternal(struck) < 0)) {
+            HitData next = getTransferLocation(struck);
+            if ((next.getLocation() == LOC_DESTROYED) || (next.getLocation() == LOC_NONE)) {
+                break;
+            }
+            struck = next;
+        }
+        return struck;
+    }
+
+    /**
+     * Magnetic Pulse heat counts warheads (TO:AUE p.182, IO:AE p.61), and each group of warheads strikes its own
+     * location, whose heat-dissipating armor acts on that group's share of the heat. Each warhead counts as two
+     * halves, so armor that halves heat halves a warhead's share exactly and the turn's total rounds down once.
+     *
+     * @return the half-warheads that a group striking with this hit adds to the heat count
+     */
+    private int magneticPulseHalfWarheads(int missiles, HitData hit) {
+        HitData struck = heatReceivingLocation(hit);
+        return Game.rulesManager.getRulesArmor()
+              .heatAfterDissipatingArmor(this, 2 * missiles, struck.getLocation(), struck.isRear());
     }
 
     public int getTsempHitsThisTurn() {
@@ -19124,6 +19330,25 @@ public abstract class Entity extends TurnOrdered
             }
         }
         return -1;
+    }
+
+    /**
+     * @param mounted the equipment to count
+     *
+     * @return the critical slots of this unit, in every location, that hold the given equipment; on a superheavy Mek
+     *       this can be fewer than the equipment's own slot count
+     */
+    public int occupiedCriticalSlots(Mounted<?> mounted) {
+        int occupied = 0;
+        for (int location = 0; location < locations(); location++) {
+            for (int slot = 0; slot < getNumberOfCriticalSlots(location); slot++) {
+                CriticalSlot cs = getCritical(location, slot);
+                if ((cs != null) && ((cs.getMount() == mounted) || (cs.getMount2() == mounted))) {
+                    occupied++;
+                }
+            }
+        }
+        return occupied;
     }
 
     @Override

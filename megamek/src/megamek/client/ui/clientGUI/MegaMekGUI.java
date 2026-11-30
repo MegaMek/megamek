@@ -106,6 +106,7 @@ import megamek.client.ui.dialogs.scenario.ScenarioChooserDialog;
 import megamek.client.ui.dialogs.unitSelectorDialogs.MainMenuUnitBrowserDialog;
 import megamek.client.ui.enums.DialogResult;
 import megamek.client.ui.panels.skinEditor.SkinEditorMainGUIPanel;
+import megamek.client.ui.scenarioEditor.ScenarioEditorFrame;
 import megamek.client.ui.util.FontHandler;
 import megamek.client.ui.util.MegaMekController;
 import megamek.client.ui.util.UIUtil;
@@ -163,6 +164,9 @@ public class MegaMekGUI implements IPreferenceChangeListener {
     private static final String FILENAME_ICON_32X32 = "megamek-icon-32x32.png";
     private static final String FILENAME_ICON_48X48 = "megamek-icon-48x48.png";
     private static final String FILENAME_ICON_256X256 = "megamek-icon-256x256.png";
+
+    /** Main menu action that opens the scenario editor. */
+    private static final String SCENARIO_EDITOR = "scenarioEditor";
 
     /** Family name of the spray-paint font the splash tag is drawn in. Ships in mm-data under data/fonts. */
     private static final String SPRAY_PAINT_FONT_FAMILY = "Rubik Spray Paint";
@@ -457,6 +461,11 @@ public class MegaMekGUI implements IPreferenceChangeListener {
               true);
         editB.setActionCommand(ClientGUI.BOARD_NEW);
         editB.addActionListener(actionListener);
+        MegaMekButton scenarioEditorB = new MegaMekButton(Messages.getString("MegaMek.ScenarioEditor.label"),
+              UIComponents.MainMenuButton.getComp(),
+              true);
+        scenarioEditorB.setActionCommand(SCENARIO_EDITOR);
+        scenarioEditorB.addActionListener(actionListener);
         MegaMekButton skinEditB = new MegaMekButton(Messages.getString("MegaMek.SkinEditor.label"),
               UIComponents.MainMenuButton.getComp(),
               true);
@@ -511,6 +520,7 @@ public class MegaMekGUI implements IPreferenceChangeListener {
         connectB.setPreferredSize(minButtonDim);
         botB.setPreferredSize(minButtonDim);
         editB.setPreferredSize(minButtonDim);
+        scenarioEditorB.setPreferredSize(minButtonDim);
         skinEditB.setPreferredSize(minButtonDim);
         scenarioB.setPreferredSize(minButtonDim);
         loadB.setPreferredSize(minButtonDim);
@@ -520,6 +530,7 @@ public class MegaMekGUI implements IPreferenceChangeListener {
         connectB.setMinimumSize(minButtonDim);
         botB.setMinimumSize(minButtonDim);
         editB.setMinimumSize(minButtonDim);
+        scenarioEditorB.setMinimumSize(minButtonDim);
         skinEditB.setMinimumSize(minButtonDim);
         scenarioB.setMinimumSize(minButtonDim);
         loadB.setMinimumSize(minButtonDim);
@@ -538,7 +549,7 @@ public class MegaMekGUI implements IPreferenceChangeListener {
         c.weightx = 3.0;
         c.weighty = 1.0;
         c.gridwidth = 1;
-        c.gridheight = 9;
+        c.gridheight = 10;
         addBag(splashPanel, gridBagLayout, c);
         // Right Column
         c.insets = new Insets(4, 4, 1, 12);
@@ -562,6 +573,10 @@ public class MegaMekGUI implements IPreferenceChangeListener {
         c.gridy++;
         addBag(editB, gridBagLayout, c);
         c.gridy++;
+        if (GUIPreferences.getInstance().getShowScenarioEditor()) {
+            addBag(scenarioEditorB, gridBagLayout, c);
+            c.gridy++;
+        }
         addBag(skinEditB, gridBagLayout, c);
         c.gridy++;
         c.insets = new Insets(4, 4, 15, 12);
@@ -981,6 +996,16 @@ public class MegaMekGUI implements IPreferenceChangeListener {
         controller.boardEditor = editor;
         launch(editor.getFrame());
         editor.loadBoard(new File(boardFile));
+    }
+
+    /**
+     * Display the scenario editor. Its Test Play hands back a saved scenario file, which is hosted as if it had been
+     * picked with Host Scenario.
+     */
+    void showScenarioEditor() {
+        ScenarioEditorFrame scenarioEditor = new ScenarioEditorFrame(scenarioFile -> scenario(scenarioFile.getPath()));
+        launch(scenarioEditor);
+        scenarioEditor.setVisible(true);
     }
 
     void showSkinEditor() {
@@ -1735,6 +1760,9 @@ public class MegaMekGUI implements IPreferenceChangeListener {
             case ClientGUI.MAIN_SKIN_NEW:
                 showSkinEditor();
                 break;
+            case SCENARIO_EDITOR:
+                showScenarioEditor();
+                break;
             case ClientGUI.BOARD_OPEN:
                 showEditorOpen();
                 break;
@@ -1823,6 +1851,13 @@ public class MegaMekGUI implements IPreferenceChangeListener {
                 break;
             case GUIPreferences.UI_THEME:
                 setLookAndFeel();
+                break;
+            case GUIPreferences.ADVANCED_SHOW_SCENARIO_EDITOR:
+                // The button is added or left out when the menu is built, so rebuild it
+                if (frame != null) {
+                    showMainMenu();
+                    frame.repaint();
+                }
                 break;
             case GUIPreferences.GUI_SCALE:
                 updateGuiScaling();

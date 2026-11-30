@@ -1228,7 +1228,8 @@ class CommonSettingsDialogTest {
             "AdvancedOptions.MoveStepDelay",
             "AdvancedOptions.ShowFPS",
             "AdvancedOptions.NoSaveNag",
-            "AdvancedOptions.SaveLobbyOnStart")) {
+            "AdvancedOptions.SaveLobbyOnStart",
+            "AdvancedOptions.ShowScenarioEditor")) {
             assertTrue(Messages.keyExists(keyBase + ".name"), keyBase);
             assertTrue(Messages.keyExists(keyBase + ".tooltip"), keyBase);
             assertFalse(Messages.getString(keyBase + ".name").isBlank(), keyBase);

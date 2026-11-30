@@ -253,6 +253,26 @@ public final class MinimapPanel extends JPanel implements IPreferenceChangeListe
         return getMinimapImage(board, MAX_ZOOM);
     }
 
+    /**
+     * Tells where a hex is drawn in an image from {@link #getMinimapImageMaxZoom(Board)}, so another view can draw
+     * on top of that image or find the hex under the mouse.
+     *
+     * @param x the hex column, counted from 0
+     * @param y the hex row, counted from 0
+     *
+     * @return the pixel at the centre of that hex
+     */
+    public static Point getMaxZoomImageHexCenter(int x, int y) {
+        int pixelX = (x * (HEX_SIDE[MAX_ZOOM] + HEX_SIDE_BY_SIN30[MAX_ZOOM])) + MARGIN + HEX_SIDE[MAX_ZOOM];
+        int pixelY = (((2 * y) + 1 + (x % 2)) * HEX_SIDE_BY_COS30[MAX_ZOOM]) + MARGIN;
+        return new Point(pixelX, pixelY);
+    }
+
+    /** @return the length in pixels of a hex side in an image from {@link #getMinimapImageMaxZoom(Board)} */
+    public static int getMaxZoomImageHexSide() {
+        return HEX_SIDE[MAX_ZOOM];
+    }
+
     /** Returns a minimap image of the given board at the given zoom index. */
     public static BufferedImage getMinimapImage(Board board, int zoom) {
         Game game = new Game();

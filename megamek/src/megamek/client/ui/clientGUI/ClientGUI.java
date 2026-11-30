@@ -121,6 +121,7 @@ import megamek.client.ui.panels.WaitingForServerPanel;
 import megamek.client.ui.panels.phaseDisplay.*;
 import megamek.client.ui.panels.phaseDisplay.lobby.ChatLounge;
 import megamek.client.ui.panels.phaseDisplay.lobby.PlayerSettingsDialog;
+import megamek.client.ui.scenarioEditor.SaveAsScenarioDialog;
 import megamek.client.ui.tileset.EntityImage;
 import megamek.client.ui.tileset.MMStaticDirectoryManager;
 import megamek.client.ui.tileset.TilesetManager;
@@ -236,6 +237,7 @@ public class ClientGUI extends AbstractClientGUI
     public static final String FILE_UNITS_BROWSE = "fileUnitsBrowse";
     public static final String FILE_UNITS_OPEN = "fileUnitsOpen";
     public static final String FILE_UNITS_SAVE = "fileUnitsSave";
+    public static final String FILE_SAVE_AS_SCENARIO = "fileSaveAsScenario";
     public static final String FILE_UNITS_PASTE = "fileUnitsPaste";
     public static final String FILE_UNITS_COPY = "fileUnitsCopy";
     // endregion file menu
@@ -1434,6 +1436,12 @@ public class ClientGUI extends AbstractClientGUI
             case FILE_UNITS_SAVE:
                 ignoreHotKeys = true;
                 doSaveUnit();
+                ignoreHotKeys = false;
+                break;
+            case FILE_SAVE_AS_SCENARIO:
+                ignoreHotKeys = true;
+                SaveAsScenarioDialog.saveLobby(getFrame(), client.getGame(), client.getMapSettings(),
+                      client.getLocalPlayerNumber());
                 ignoreHotKeys = false;
                 break;
             case FILE_UNITS_PASTE:

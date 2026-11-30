@@ -144,6 +144,7 @@ public class CommonMenuBar extends JMenuBar implements ActionListener, IPreferen
     private final JMenuItem fileUnitsPaste = new JMenuItem(getString("CommonMenuBar.fileUnitsPaste"));
     private final JMenuItem fileUnitsCopy = new JMenuItem(getString("CommonMenuBar.fileUnitsCopy"));
     private final JMenuItem fileUnitsSave = new JMenuItem(getString("CommonMenuBar.fileUnitsSave"));
+    private final JMenuItem fileSaveAsScenario = new JMenuItem(getString("CommonMenuBar.fileSaveAsScenario"));
     private final JMenuItem fileUnitsBrowse = new JMenuItem(getString("CommonMenuBar.fileUnitsBrowse"));
 
     // The Board menu
@@ -308,6 +309,8 @@ public class CommonMenuBar extends JMenuBar implements ActionListener, IPreferen
         initMenuItem(fileUnitsReinforce, menu, FILE_UNITS_REINFORCE);
         initMenuItem(isMainMenu ? fileCreateRandom : fileUnitsReinforceRAT, menu, FILE_UNITS_REINFORCE_RAT);
         initMenuItem(fileUnitsSave, menu, FILE_UNITS_SAVE);
+        initMenuItem(fileSaveAsScenario, menu, FILE_SAVE_AS_SCENARIO);
+        fileSaveAsScenario.setToolTipText(getString("CommonMenuBar.fileSaveAsScenario.tooltip"));
         menu.addSeparator();
 
         initMenuItem(gameAllMgBurstOn, menu, GAME_ALL_MG_BURST_ON);
@@ -636,6 +639,9 @@ public class CommonMenuBar extends JMenuBar implements ActionListener, IPreferen
         fileUnitsReinforceRAT.setEnabled(isNotVictory
               && (isMainMenu || isLobby || (isInGame && localPlayerHoldsGameMasterRole)));
         fileUnitsSave.setEnabled(isLobby || (isInGame && canSave));
+        // part of the Scenario Editor, so it is shown only when that is switched on in the Advanced settings
+        fileSaveAsScenario.setVisible(GUIPreferences.getInstance().getShowScenarioEditor());
+        fileSaveAsScenario.setEnabled(isLobby);
         fileUnitsBrowse.setEnabled(isMainMenu);
         boardSaveAsImageUnits.setEnabled(isInGame);
         gamePlayerList.setEnabled(isInGame);

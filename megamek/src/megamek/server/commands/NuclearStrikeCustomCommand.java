@@ -36,6 +36,7 @@ package megamek.server.commands;
 import java.util.List;
 import java.util.Optional;
 
+import jakarta.annotation.Nullable;
 import megamek.client.ui.Messages;
 import megamek.common.Player;
 import megamek.common.actions.NukeDetonatedAction;
@@ -63,10 +64,31 @@ import megamek.server.totalWarfare.TWGameManager;
  */
 public class NuclearStrikeCustomCommand extends ClientServerCommand {
 
+    /** A 50-megaton device, the largest the rules allow, deals 10,000,000 at Ground Zero (IO:AE p.171). */
+    public static final int MAXIMUM_IMPACT_DAMAGE = 10_000_000;
+
+    /** A 50-megaton air burst's secondary radius is 2,456 hexes (IO:AE p.171). */
+    public static final int MAXIMUM_SECONDARY_RADIUS = 3_000;
+
+    /** A 50-megaton device's crater is 14 levels deep (IO:AE p.171). */
+    public static final int MAXIMUM_CRATER_DEPTH = 14;
+
     /** Creates new NukeCommand */
     public NuclearStrikeCustomCommand(Server server, TWGameManager gameManager) {
-        super(server, gameManager, "nsc", Messages.getString("Gamemaster.cmd.nukeCommand.help"),
+        this(server, gameManager, "nsc", Messages.getString("Gamemaster.cmd.nukeCommand.help"),
               Messages.getString("Gamemaster.cmd.nukeCommand.longName"));
+    }
+
+    /**
+     * For a strike command that builds its numbers another way, such as from a yield.
+     *
+     * @param name     the command name typed after the slash
+     * @param help     the help text
+     * @param longName the name shown in menus and notices
+     */
+    protected NuclearStrikeCustomCommand(Server server, TWGameManager gameManager, String name, String help,
+          String longName) {
+        super(server, gameManager, name, help, longName);
     }
 
     @Override
@@ -74,10 +96,14 @@ public class NuclearStrikeCustomCommand extends ClientServerCommand {
         return List.of(
               new CoordXArgument("x", Messages.getString("Gamemaster.cmd.x")),
               new CoordYArgument("y", Messages.getString("Gamemaster.cmd.y")),
-              new IntegerArgument("dmg", Messages.getString("Gamemaster.cmd.nukeCommand.dmg"), 0, 1_000_000),
-              new IntegerArgument("deg", Messages.getString("Gamemaster.cmd.nukeCommand.deg"), 0, 1_000_000),
-              new IntegerArgument("radius", Messages.getString("Gamemaster.cmd.nukeCommand.radius"), 1, 1000),
-              new IntegerArgument("depth", Messages.getString("Gamemaster.cmd.nukeCommand.depth"), 0, 9),
+              new IntegerArgument("dmg", Messages.getString("Gamemaster.cmd.nukeCommand.dmg"), 0,
+                    MAXIMUM_IMPACT_DAMAGE),
+              new IntegerArgument("deg", Messages.getString("Gamemaster.cmd.nukeCommand.deg"), 0,
+                    MAXIMUM_IMPACT_DAMAGE),
+              new IntegerArgument("radius", Messages.getString("Gamemaster.cmd.nukeCommand.radius"), 1,
+                    MAXIMUM_SECONDARY_RADIUS),
+              new IntegerArgument("depth", Messages.getString("Gamemaster.cmd.nukeCommand.depth"), 0,
+                    MAXIMUM_CRATER_DEPTH),
               new OptionalIntegerArgument("playerID", Messages.getString("Gamemaster.cmd.playerID")),
               new OptionalIntegerArgument("round", Messages.getString("NuclearStrike.cmd.round"), 0,
                     Integer.MAX_VALUE),
@@ -98,8 +124,8 @@ public class NuclearStrikeCustomCommand extends ClientServerCommand {
         if (!isGM(connId)) {
             // Check to make sure nuking is allowed by game options!
             if (!server.getGame().getOptions().booleanOption(OptionsConstants.ALLOWED_NUCLEAR_WEAPONS)) {
-                logger.info("[Nukes] /nsc refused for connection {}: nuclear weapons are off and the sender "
-                      + "is not the GM", connId);
+                logger.info("[Nukes] /{} refused for connection {}: nuclear weapons are off and the sender "
+                      + "is not the GM", getName(), connId);
                 new NuclearStrikeNotifications(gameManager).announceDisabled(connId);
                 server.sendServerChat(connId, Messages.getString("Gamemaster.cmd.nuke.error.disabled"));
                 return;
@@ -119,12 +145,11 @@ public class NuclearStrikeCustomCommand extends ClientServerCommand {
         if (detonationRound == ROUND_REFUSED) {
             return;
         }
-        ScheduledNuke nuke = new ScheduledNuke(groundZero, boardId,
-              NuclearBlastProfile.custom((int) args.get("dmg").getValue(),
-                    (int) args.get("deg").getValue(),
-                    (int) args.get("radius").getValue(),
-                    (int) args.get("depth").getValue(),
-                    (NuclearBurstMode) args.get("burst").getValue()),
+        NuclearBlastProfile profile = buildProfile(connId, args);
+        if (profile == null) {
+            return;
+        }
+        ScheduledNuke nuke = new ScheduledNuke(groundZero, boardId, profile,
               null,
               firingPlayerId(connId, playerID),
               detonationRound);
@@ -141,5 +166,18 @@ public class NuclearStrikeCustomCommand extends ClientServerCommand {
         gameManager.addScheduledNuke(nuke);
         server.sendServerChat(connId, Messages.getString("Gamemaster.cmd.nuke.success"));
         announceGameMasterStrike(gameManager, connId, getLongName());
+    }
+
+    /**
+     * The detonation's numbers, as the GM typed them.
+     *
+     * @return the profile, or {@code null} if the arguments cannot make one; the sender has been told why
+     */
+    protected @Nullable NuclearBlastProfile buildProfile(int connId, Arguments args) {
+        return NuclearBlastProfile.custom((int) args.get("dmg").getValue(),
+              (int) args.get("deg").getValue(),
+              (int) args.get("radius").getValue(),
+              (int) args.get("depth").getValue(),
+              (NuclearBurstMode) args.get("burst").getValue());
     }
 }

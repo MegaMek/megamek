@@ -75,7 +75,9 @@ import megamek.common.board.Coords;
 import megamek.common.equipment.enums.NuclearBurstMode;
 import megamek.common.equipment.enums.NuclearWeaponType;
 import megamek.logging.MMLogger;
+import megamek.server.commands.NuclearStrikeCustomCommand;
 import megamek.server.nuclear.NuclearBlastProfile;
+import megamek.server.nuclear.NuclearYield;
 import megamek.server.nuclear.ScheduledNuke;
 
 /**
@@ -96,6 +98,8 @@ public class NuclearStrikeDialog extends JDialog {
 
     private static final String BOOK_CARD = "book";
     private static final String CUSTOM_CARD = "custom";
+    private static final String YIELD_CARD = "yield";
+    private static final double DEFAULT_YIELD_KILOTONS = 20.0;
 
     private final ClientGUI clientGUI;
     private final JTextField hexField = new JTextField(6);
@@ -113,11 +117,18 @@ public class NuclearStrikeDialog extends JDialog {
     private final JLabel roughValue = new JLabel();
     private final JLabel reachLabel = new JLabel();
     private final JLabel customRadiusLabel = new JLabel();
+    private final JLabel yieldFiguresLabel = new JLabel();
     private final JLabel errorLabel = new JLabel(" ");
-    private final JSpinner impactSpinner = new JSpinner(new SpinnerNumberModel(1_000, 1, 1_000_000, 100));
-    private final JSpinner dropSpinner = new JSpinner(new SpinnerNumberModel(23, 1, 1_000_000, 1));
-    private final JSpinner secondarySpinner = new JSpinner(new SpinnerNumberModel(85, 1, 1_000, 1));
-    private final JSpinner craterSpinner = new JSpinner(new SpinnerNumberModel(1, 0, 9, 1));
+    private final JSpinner impactSpinner = new JSpinner(new SpinnerNumberModel(1_000, 1,
+          NuclearStrikeCustomCommand.MAXIMUM_IMPACT_DAMAGE, 100));
+    private final JSpinner dropSpinner = new JSpinner(new SpinnerNumberModel(23, 1,
+          NuclearStrikeCustomCommand.MAXIMUM_IMPACT_DAMAGE, 1));
+    private final JSpinner secondarySpinner = new JSpinner(new SpinnerNumberModel(85, 1,
+          NuclearStrikeCustomCommand.MAXIMUM_SECONDARY_RADIUS, 1));
+    private final JSpinner craterSpinner = new JSpinner(new SpinnerNumberModel(1, 0,
+          NuclearStrikeCustomCommand.MAXIMUM_CRATER_DEPTH, 1));
+    private final JSpinner yieldSpinner = new JSpinner(new SpinnerNumberModel(DEFAULT_YIELD_KILOTONS,
+          NuclearYield.MINIMUM_KILOTONS, NuclearYield.MAXIMUM_KILOTONS, 1.0));
     private final int earliestRound;
     private final JSpinner roundSpinner;
 
@@ -285,9 +296,10 @@ public class NuclearStrikeDialog extends JDialog {
         JPanel panel = section("NuclearStrike.dialog.warhead");
         panel.add(new JLabel(Messages.getString("NuclearStrike.dialog.weapon")), cell(0, 0));
         for (NuclearWeaponType weaponType : NuclearWeaponType.values()) {
-            warheadChoice.addItem(new WarheadChoice(weaponType));
+            warheadChoice.addItem(new WarheadChoice(weaponType, false));
         }
-        warheadChoice.addItem(new WarheadChoice(null));
+        warheadChoice.addItem(new WarheadChoice(null, false));
+        warheadChoice.addItem(new WarheadChoice(null, true));
         warheadChoice.setSelectedIndex(NuclearWeaponType.DAVY_CROCKETT_M.ordinal());
         warheadChoice.addActionListener(event -> refreshFigures());
         GridBagConstraints choiceCell = cell(1, 0);
@@ -326,6 +338,7 @@ public class NuclearStrikeDialog extends JDialog {
         bookCard.add(sourceLabel);
         warheadCards.add(bookCard, BOOK_CARD);
         warheadCards.add(customCard(), CUSTOM_CARD);
+        warheadCards.add(yieldCard(), YIELD_CARD);
         panel.add(warheadCards, wideCell(2));
         return panel;
     }
@@ -338,6 +351,15 @@ public class NuclearStrikeDialog extends JDialog {
         addSpinnerRow(card, 3, "NuclearStrike.dialog.craterDepth", craterSpinner);
         new FlatLafStyleBuilder().size(0.85).apply(customRadiusLabel);
         card.add(customRadiusLabel, wideCell(4));
+        return card;
+    }
+
+    /** A device built from its yield in kilotons (IO:AE p.171); the figures it works out are shown below. */
+    private JPanel yieldCard() {
+        JPanel card = new JPanel(new GridBagLayout());
+        addSpinnerRow(card, 0, "NuclearStrike.dialog.yield", yieldSpinner);
+        new FlatLafStyleBuilder().size(0.85).apply(yieldFiguresLabel);
+        card.add(yieldFiguresLabel, wideCell(1));
         return card;
     }
 
@@ -428,6 +450,10 @@ public class NuclearStrikeDialog extends JDialog {
         return (WarheadChoice) warheadChoice.getSelectedItem();
     }
 
+    private double selectedKilotons() {
+        return ((Number) yieldSpinner.getValue()).doubleValue();
+    }
+
     private NuclearBurstMode selectedBurstMode() {
         BurstChoice choice = (BurstChoice) burstChoice.getSelectedItem();
         return (choice == null) ? NuclearBurstMode.GROUND : choice.burstMode();
@@ -437,6 +463,9 @@ public class NuclearStrikeDialog extends JDialog {
         NuclearWeaponType weaponType = selectedWarhead().weaponType();
         if (weaponType != null) {
             return NuclearBlastProfile.of(weaponType, selectedBurstMode());
+        }
+        if (selectedWarhead().fromYield()) {
+            return NuclearYield.profile(selectedKilotons(), selectedBurstMode());
         }
         return NuclearBlastProfile.custom((int) impactSpinner.getValue(), (int) dropSpinner.getValue(),
               (int) secondarySpinner.getValue(), (int) craterSpinner.getValue(), selectedBurstMode());
@@ -463,10 +492,19 @@ public class NuclearStrikeDialog extends JDialog {
     /** Shows the selected warhead's figures and how much of this map its blast reaches. */
     private void refreshFigures() {
         refreshBurstChoice();
-        boolean isCustom = selectedWarhead().weaponType() == null;
-        ((CardLayout) warheadCards.getLayout()).show(warheadCards, isCustom ? CUSTOM_CARD : BOOK_CARD);
+        boolean isYield = selectedWarhead().fromYield();
+        boolean isCustom = (selectedWarhead().weaponType() == null) && !isYield;
+        String card = isYield ? YIELD_CARD : (isCustom ? CUSTOM_CARD : BOOK_CARD);
+        ((CardLayout) warheadCards.getLayout()).show(warheadCards, card);
         NuclearBlastProfile profile = selectedProfile();
-        if (isCustom) {
+        if (isYield) {
+            String figures = Messages.getString("NuclearStrike.dialog.yieldFigures",
+                  String.format("%,d", profile.impactDamage()), String.format("%,d", profile.damageReduction()),
+                  profile.blastRadius(), profile.secondaryRadius(), profile.craterDepth(), profile.blastHeight(),
+                  profile.secondaryHeight());
+            yieldFiguresLabel.setText("<html><div style='width:" + UIUtil.scaleForGUI(300) + "px'>" + figures
+                  + "</div></html>");
+        } else if (isCustom) {
             customRadiusLabel.setText(Messages.getString("NuclearStrike.dialog.customRadius",
                   profile.impactDamage(), profile.damageReduction(), profile.blastRadius()));
         } else {
@@ -568,6 +606,9 @@ public class NuclearStrikeDialog extends JDialog {
         StringBuilder command = new StringBuilder();
         if (weaponType != null) {
             command.append("/ns x=").append(column).append(" y=").append(row).append(" type=").append(weaponType.name());
+        } else if (selectedWarhead().fromYield()) {
+            command.append("/nsy x=").append(column).append(" y=").append(row)
+                  .append(" yield=").append(selectedKilotons());
         } else {
             command.append("/nsc x=").append(column).append(" y=").append(row)
                   .append(" dmg=").append(impactSpinner.getValue())
@@ -589,10 +630,16 @@ public class NuclearStrikeDialog extends JDialog {
         dispose();
     }
 
-    /** A warhead in the list: a standard weapon, or {@code null} for a custom device. */
-    private record WarheadChoice(@Nullable NuclearWeaponType weaponType) {
+    /**
+     * A warhead in the list: a standard weapon, or {@code null} for a custom device, built either from four numbers or
+     * from a yield.
+     */
+    private record WarheadChoice(@Nullable NuclearWeaponType weaponType, boolean fromYield) {
         @Override
         public String toString() {
+            if (fromYield) {
+                return Messages.getString("NuclearStrike.dialog.customYield");
+            }
             return (weaponType == null)
                   ? Messages.getString("NuclearStrike.dialog.custom")
                   : Messages.getString("NuclearStrike.dialog.weaponEntry", weaponType.getDisplayName(),

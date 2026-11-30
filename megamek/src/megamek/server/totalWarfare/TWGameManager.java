@@ -419,6 +419,7 @@ public class TWGameManager extends AbstractGameManager {
         commands.add(new EndGameCommand(server, this));
         commands.add(new NuclearStrikeCommand(server, this));
         commands.add(new NuclearStrikeCustomCommand(server, this));
+        commands.add(new NuclearStrikeYieldCommand(server, this));
         return commands;
     }
 

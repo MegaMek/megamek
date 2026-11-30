@@ -37,7 +37,10 @@ import java.awt.FlowLayout;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -52,12 +55,15 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
+import megamek.client.AbstractClient;
+import megamek.client.bot.BotClient;
 import megamek.client.ui.util.UIUtil;
 import megamek.common.Configuration;
 import megamek.common.Player;
 import megamek.common.game.Game;
 import megamek.common.loaders.MapSettings;
 import megamek.common.scenario.editor.ScenarioFromGame;
+import megamek.common.scenario.editor.ScenarioFromGame.BotSetup;
 import megamek.common.scenario.editor.ScenarioFromGame.Note;
 import megamek.common.scenario.editor.ScenarioFromGame.Result;
 import megamek.common.scenario.editor.ScenarioFromGame.Settings;
@@ -140,8 +146,10 @@ public final class SaveAsScenarioDialog extends JDialog {
      * @param game          the game as the lobby shows it
      * @param mapSettings   the lobby's map settings
      * @param localPlayerId the player at this computer, offered as the side written first
+     * @param localBots     the bots running on this computer, whose settings are saved with their sides
      */
-    public static void saveLobby(JFrame owner, Game game, MapSettings mapSettings, int localPlayerId) {
+    public static void saveLobby(JFrame owner, Game game, MapSettings mapSettings, int localPlayerId,
+          Collection<AbstractClient> localBots) {
         List<Player> sides = new ArrayList<>();
         for (Player player : game.getPlayersList()) {
             if (!player.isObserver() && !game.getPlayerEntities(player, false).isEmpty()) {
@@ -169,7 +177,8 @@ public final class SaveAsScenarioDialog extends JDialog {
         }
         Player firstSide = (Player) dialog.firstSideCombo.getSelectedItem();
         Settings settings = new Settings(dialog.nameField.getText(), dialog.briefingArea.getText(),
-              dialog.singlePlayerBox.isSelected(), (firstSide == null) ? localPlayerId : firstSide.getId());
+              dialog.singlePlayerBox.isSelected(), (firstSide == null) ? localPlayerId : firstSide.getId(),
+              botSetups(localBots));
         try {
             Result result = ScenarioFromGame.write(game, mapSettings, settings, chooser.getSelectedFile());
             JOptionPane.showMessageDialog(owner, resultText(result),
@@ -181,6 +190,16 @@ public final class SaveAsScenarioDialog extends JDialog {
                         String.valueOf(exception.getMessage())),
                   Messages.getString("ScenarioEditor.saveFailed.title"), JOptionPane.ERROR_MESSAGE);
         }
+    }
+
+    private static Map<Integer, BotSetup> botSetups(Collection<AbstractClient> localBots) {
+        Map<Integer, BotSetup> setups = new HashMap<>();
+        for (AbstractClient localBot : localBots) {
+            if (localBot instanceof BotClient bot) {
+                setups.put(bot.getLocalPlayerNumber(), new BotSetup(bot.getAIType(), bot.getBehaviorSettings()));
+            }
+        }
+        return setups;
     }
 
     /** Says where the scenario went, what to do next, and what the file could not hold. */

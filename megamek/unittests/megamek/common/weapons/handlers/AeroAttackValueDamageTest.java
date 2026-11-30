@@ -76,6 +76,7 @@ import megamek.common.units.Crew;
 import megamek.common.units.CrewType;
 import megamek.common.units.Dropship;
 import megamek.common.units.Entity;
+import megamek.common.units.FighterSquadron;
 import megamek.common.units.IBuilding;
 import megamek.common.units.Mek;
 import megamek.common.units.Targetable;
@@ -670,8 +671,15 @@ class AeroAttackValueDamageTest extends GameBoardTestCase {
         assertEquals(2, target.getCap0Armor() - target.getCapArmor(), "0 + 5 and 10 + 5 mark off 2 capital armor");
     }
 
+    /** Puts the target in a squadron of one: only a squadron and the fighters in it are capital fighters. */
     private void makeTargetACapitalFighter() {
         game.getOptions().getOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER).setValue(true);
+        FighterSquadron squadron = new FighterSquadron("Target Squadron");
+        squadron.setGame(game);
+        squadron.setId(game.getNextEntityId());
+        squadron.setOwner(target.getOwner());
+        game.addEntity(squadron);
+        squadron.load(target, false);
         target.autoSetCapArmor();
         target.autoSetFatalThresh();
         assertTrue(target.isCapitalFighter());

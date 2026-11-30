@@ -136,7 +136,7 @@ class SquadronDamageFollowUpsTest {
     @Test
     @DisplayName("A fighter that is already destroyed makes no Fatal Threshold roll")
     void destroyedFighterMakesNoFatalThresholdRoll() {
-        Aero fighter = createFighter();
+        Aero fighter = (Aero) createSquadron(1).getSubEntities().getFirst();
         fighter.autoSetCapArmor();
         fighter.autoSetFatalThresh();
         fighter.setCurrentDamage(fighter.getFatalThresh() + 10);
@@ -157,7 +157,7 @@ class SquadronDamageFollowUpsTest {
     @Test
     @DisplayName("A live fighter over its Fatal Threshold still rolls")
     void liveFighterStillRollsItsFatalThreshold() {
-        Aero fighter = createFighter();
+        Aero fighter = (Aero) createSquadron(1).getSubEntities().getFirst();
         fighter.autoSetCapArmor();
         fighter.autoSetFatalThresh();
         fighter.setCurrentDamage(fighter.getFatalThresh() + 10);

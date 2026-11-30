@@ -41,6 +41,7 @@ import java.util.function.Predicate;
 
 import jakarta.annotation.Nullable;
 import megamek.common.scenario.Scenario;
+import megamek.common.scenario.ScenarioKeyChecker;
 import megamek.common.scenario.ScenarioLoader;
 import megamek.logging.MMLogger;
 
@@ -82,6 +83,14 @@ public final class ScenarioChecker {
             checkFaction(faction, factionNames, problems);
             for (ScenarioUnit unit : faction.getUnits()) {
                 checkUnit(unit, isKnownUnit, unitIds, problems);
+            }
+        }
+        for (ScenarioKeyChecker.UnknownKey unknownKey : document.unknownKeys()) {
+            if (unknownKey.suggestion() == null) {
+                problems.add(ScenarioProblem.of(ScenarioProblem.Kind.UNKNOWN_KEY, unknownKey.location()));
+            } else {
+                problems.add(ScenarioProblem.of(ScenarioProblem.Kind.UNKNOWN_KEY_WITH_SUGGESTION,
+                      unknownKey.location(), unknownKey.suggestion()));
             }
         }
         if (document.getCommentLineCount() > 0) {

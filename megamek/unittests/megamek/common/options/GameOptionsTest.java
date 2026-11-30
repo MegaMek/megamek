@@ -214,6 +214,25 @@ class GameOptionsTest {
               testMe.stringOption(OptionsConstants.ADVANCED_NEURAL_INTERFACE_MODE));
     }
 
+    /**
+     * An options file saved before the "Single Fighters not Capital" option was removed still loads: the old entry is
+     * dropped and the options saved beside it are applied.
+     */
+    @Test
+    void loadingASavedSingleFightersNotCapitalOptionDropsIt() {
+        File file = tempDirectory.resolve("removed-single-no-cap.xml").toFile();
+        Vector<IBasicOption> saved = new Vector<>();
+        saved.add(new BasicOption(REMOVED_SINGLE_NO_CAP, true));
+        saved.add(new BasicOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER, true));
+        GameOptions.saveOptions(saved, file.getAbsolutePath());
+
+        Vector<IOption> changed = testMe.loadOptions(file, false);
+
+        assertNull(testMe.getOption(REMOVED_SINGLE_NO_CAP));
+        assertTrue(testMe.booleanOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER));
+        assertEquals(1, changed.size(), "only the option that is still registered is reported");
+    }
+
     /** The campaign-file loader does the same fold, even with the switch written before the setting. */
     @Test
     void fillingFromCampaignXmlRaisesOffWhenManeiDominiWasOn() throws Exception {
@@ -256,6 +275,7 @@ class GameOptionsTest {
 
     /** The name the retired switch was saved under, spelled out so the test does not depend on the constant. */
     private static final String LEGACY_MANEI_DOMINI = "manei_domini";
+    private static final String REMOVED_SINGLE_NO_CAP = "single_no_cap";
 
     private static String gameOptionNode(String name, String value) {
         return "<gameOption><name>" + name + "</name><value>" + value + "</value></gameOption>";

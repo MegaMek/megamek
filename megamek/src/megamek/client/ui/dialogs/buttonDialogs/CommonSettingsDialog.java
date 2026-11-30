@@ -406,6 +406,7 @@ public class CommonSettingsDialog extends AbstractButtonDialog
     private JCheckBox advancedShowDrawTime;
     private JCheckBox advancedSkipSavePrompt;
     private JCheckBox advancedSaveLobbyOnStart;
+    private JCheckBox advancedShowScenarioEditor;
     private JSpinner advancedLobbyBackupsToKeep;
     /** Upper limit of the "Lobby backups to keep" field; {@code 0} means keep every backup. */
     private static final int MAX_LOBBY_BACKUPS_TO_KEEP = 1000;
@@ -4631,8 +4632,9 @@ public class CommonSettingsDialog extends AbstractButtonDialog
         advancedShowDrawTime = advancedCheckBox("AdvancedOptions.ShowFPS");
         advancedSkipSavePrompt = advancedCheckBox("AdvancedOptions.NoSaveNag");
         advancedSaveLobbyOnStart = advancedCheckBox("AdvancedOptions.SaveLobbyOnStart");
+        advancedShowScenarioEditor = advancedCheckBox("AdvancedOptions.ShowScenarioEditor");
         comps.add(List.of(createAdvancedSafetyGrid(
-              advancedShowDrawTime, advancedSkipSavePrompt, advancedSaveLobbyOnStart)));
+              advancedShowDrawTime, advancedSkipSavePrompt, advancedSaveLobbyOnStart, advancedShowScenarioEditor)));
         advancedLobbyBackupsToKeep = createBoundedIntegerSpinner(
               GUIP.getLobbyBackupsToKeep(), 0, MAX_LOBBY_BACKUPS_TO_KEEP, 1);
         JLabel lobbyBackupsToKeepLabel = advancedFieldLabel(
@@ -4667,10 +4669,12 @@ public class CommonSettingsDialog extends AbstractButtonDialog
     }
 
     static SettingsFormPanel createAdvancedSafetyGrid(JCheckBox drawTime, JCheckBox skipSavePrompt,
-        JCheckBox saveLobby) {
+        JCheckBox saveLobby, JCheckBox... moreOptions) {
         SettingsFormPanel grid = new SettingsFormPanel(
               "CommonSettingsAdvancedSafetyGrid", SettingsFormPanel.DEFAULT_LABEL_WIDTH, 0);
-        grid.addEqualWidthComponentGrid(2, drawTime, skipSavePrompt, saveLobby);
+        List<JComponent> options = new ArrayList<>(List.of(drawTime, skipSavePrompt, saveLobby));
+        options.addAll(List.of(moreOptions));
+        grid.addEqualWidthComponentGrid(2, options.toArray(new JComponent[0]));
         return grid;
     }
 
@@ -4717,6 +4721,7 @@ public class CommonSettingsDialog extends AbstractButtonDialog
         advancedShowDrawTime.setSelected(GUIP.getShowFPS());
         advancedSkipSavePrompt.setSelected(GUIP.getNoSaveNag());
         advancedSaveLobbyOnStart.setSelected(GUIP.getSaveLobbyOnStart());
+        advancedShowScenarioEditor.setSelected(GUIP.getShowScenarioEditor());
         advancedLobbyBackupsToKeep.setValue(Math.clamp(GUIP.getLobbyBackupsToKeep(), 0, MAX_LOBBY_BACKUPS_TO_KEEP));
     }
 
@@ -4737,6 +4742,8 @@ public class CommonSettingsDialog extends AbstractButtonDialog
         GUIP.setValue(GUIPreferences.ADVANCED_NO_SAVE_NAG, advancedSkipSavePrompt.isSelected());
         GUIP.setValue(GUIPreferences.ADVANCED_SAVE_LOBBY_ON_START,
             advancedSaveLobbyOnStart.isSelected());
+        GUIP.setValue(GUIPreferences.ADVANCED_SHOW_SCENARIO_EDITOR,
+            advancedShowScenarioEditor.isSelected());
         GUIP.setValue(GUIPreferences.ADVANCED_LOBBY_BACKUPS_TO_KEEP,
             (int) advancedLobbyBackupsToKeep.getValue());
     }

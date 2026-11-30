@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2005 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2005-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2005-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -36,8 +36,11 @@ package megamek.server;
 
 import java.io.File;
 import java.io.FileReader;
+import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.util.Properties;
 
+import jakarta.annotation.Nullable;
 import megamek.common.commandLine.AbstractCommandLineParser;
 import megamek.common.commandLine.ClientServerCommandLineParser;
 import megamek.common.commandLine.MegaMekCommandLineFlag;
@@ -94,6 +97,25 @@ public class DedicatedServer {
         File gameFile = resolver.getSaveGameFile();
         if (gameFile != null) {
             server.loadGame(gameFile);
+        }
+
+        startStatusService(server, resolver.statusAddress);
+    }
+
+    /**
+     * Starts the {@code -statusport} web service if it was asked for. A failure is logged and the game server keeps
+     * running, since the status page is optional.
+     */
+    private static void startStatusService(Server server, @Nullable InetSocketAddress statusAddress) {
+        if (statusAddress == null) {
+            logger.debug("[ServerStatus] Not started: no -statusport given");
+            return;
+        }
+        try {
+            server.startStatusService(statusAddress);
+        } catch (IOException exception) {
+            logger.warn("[ServerStatus] Could not listen on {}; the game server runs without /status. Is the port"
+                  + " already in use?", statusAddress, exception);
         }
     }
 }

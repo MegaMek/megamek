@@ -44,6 +44,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
@@ -90,6 +91,8 @@ import megamek.common.util.EmailService;
 import megamek.common.util.SerializationHelper;
 import megamek.logging.MMLogger;
 import megamek.server.commands.ServerCommand;
+import megamek.server.status.ServerStatus;
+import megamek.server.status.ServerStatusService;
 
 /**
  * @author Ben Mazur
@@ -201,6 +204,9 @@ public class Server implements Runnable {
     private String serverAccessKey = null;
 
     private Timer serverBrowserUpdateTimer = null;
+
+    /** The {@code -statusport} web service; {@code null} unless a dedicated server asked for it. */
+    private @Nullable ServerStatusService statusService = null;
 
     /**
      * Used to ensure only one thread at a time is accessing this particular instance of the server.
@@ -490,6 +496,28 @@ public class Server implements Runnable {
     }
 
     /**
+     * Starts the status web service ({@code GET /status}) that reports whether anyone is playing. Used by a dedicated
+     * server started with {@code -statusport}; it stops when the server dies.
+     *
+     * @param address where to listen, from {@link ServerStatusService#parseAddress(String)}
+     *
+     * @throws IOException if the address can't be bound
+     */
+    public void startStatusService(InetSocketAddress address) throws IOException {
+        if (statusService != null) {
+            statusService.stop();
+        }
+        statusService = ServerStatusService.start(address, this::getStatus);
+    }
+
+    /**
+     * @return a snapshot of what this server is doing right now, with counts only and no player names
+     */
+    public ServerStatus getStatus() {
+        return ServerStatus.of(getGame(), connections.size(), isPassworded(), SuiteConstants.VERSION.toString());
+    }
+
+    /**
      * @return true if the password matches
      */
     public boolean isPassword(Object guess) {
@@ -547,6 +575,11 @@ public class Server implements Runnable {
         // Shutdown Email
         if (mailer != null) {
             mailer.shutdown();
+        }
+
+        if (statusService != null) {
+            statusService.stop();
+            statusService = null;
         }
 
         // Unregister Server Browser Setup

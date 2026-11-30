@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2022-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -34,6 +34,7 @@
 package megamek.common.commandLine;
 
 import java.io.File;
+import java.net.InetSocketAddress;
 
 import jakarta.annotation.Nullable;
 import megamek.MMConstants;
@@ -41,6 +42,7 @@ import megamek.client.ui.Messages;
 import megamek.common.Configuration;
 import megamek.logging.MMLogger;
 import megamek.server.Server;
+import megamek.server.status.ServerStatusService;
 
 public class ClientServerCommandLineParser extends AbstractCommandLineParser {
     private static final MMLogger logger = MMLogger.create(ClientServerCommandLineParser.class);
@@ -50,6 +52,7 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
     private boolean useDefaults;
     private String password;
     private String announceUrl;
+    private @Nullable InetSocketAddress statusAddress;
     private String mailProperties;
     private String serverAddress;
     private String playerName;
@@ -85,6 +88,13 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
     @Nullable
     public String getAnnounceUrl() {
         return announceUrl;
+    }
+
+    /**
+     * @return where the {@code -statusport} web service should listen, or {@code null} if it wasn't asked for
+     */
+    public @Nullable InetSocketAddress getStatusAddress() {
+        return statusAddress;
     }
 
     public boolean getRegister() {
@@ -154,6 +164,10 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
                                 nextToken();
                                 parsePassword();
                                 break;
+                            case STATUSPORT:
+                                nextToken();
+                                parseStatusPort();
+                                break;
                             case MAIL:
                                 nextToken();
                                 parseMail();
@@ -221,6 +235,17 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
         }
     }
 
+    private void parseStatusPort() throws ParseException {
+        if (getTokenType() != TOK_LITERAL) {
+            throw new ParseException("status port or host:port expected");
+        }
+        try {
+            statusAddress = ServerStatusService.parseAddress(getTokenValue());
+        } catch (IllegalArgumentException exception) {
+            throw new ParseException("status port: " + exception.getMessage());
+        }
+    }
+
     private void parsePassword() throws ParseException {
         if (getTokenType() == TOK_LITERAL) {
             password = Server.validatePassword(getTokenValue());
@@ -281,6 +306,8 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
         public final String playerName, serverAddress, password, announceUrl, mailPropertiesFile;
         public final boolean registerServer;
         public final int port;
+        /** Where the {@code -statusport} web service listens; {@code null} when it is off. */
+        public final @Nullable InetSocketAddress statusAddress;
         protected final String saveGameFileName;
 
         public Resolver(ClientServerCommandLineParser parser, String defaultPassword, int defaultPort,
@@ -344,6 +371,7 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
             this.announceUrl = announceUrl;
             this.registerServer = registerServer;
             this.mailPropertiesFile = mailPropertiesFile;
+            this.statusAddress = parser.getStatusAddress();
         }
 
         /**

@@ -41,6 +41,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -51,8 +52,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import megamek.client.ui.util.PlayerColour;
+import megamek.common.HitData;
 import megamek.common.Player;
 import megamek.common.Team;
+import megamek.common.ToHitData;
 import megamek.common.alphaStrike.ASGame;
 import megamek.common.alphaStrike.BattleForceSUA;
 import megamek.common.board.Board;
@@ -94,6 +97,7 @@ import megamek.common.util.C3Util;
 import megamek.logging.MMLogger;
 import megamek.server.IGameManager;
 import megamek.server.scriptedEvents.GameEndTriggeredEvent;
+import megamek.server.totalWarfare.TWGameManager;
 import megamek.server.victory.VictoryPointLevel;
 
 public class ScenarioV2 implements Scenario {
@@ -125,6 +129,16 @@ public class ScenarioV2 implements Scenario {
     private static final String AREA = "area";
     private static final String BOT = "bot";
     private static final String EVENTS = "events";
+    private static final String MINEFIELDS = "minefields";
+    private static final String DAMAGE_POINTS = "damagepoints";
+    /** Damage points are dealt in hits of this size, as the V1 scenario key {@code Damage} did. */
+    private static final int DAMAGE_CLUSTER_SIZE = 5;
+    private static final String MINEFIELDS_CONVENTIONAL = "conventional";
+    private static final String MINEFIELDS_COMMAND = "command";
+    private static final String MINEFIELDS_VIBRA = "vibra";
+    private static final String MINEFIELDS_ACTIVE = "active";
+    private static final String MINEFIELDS_INFERNO = "inferno";
+    private static final String MINEFIELDS_EMP = "emp";
 
     private final JsonNode node;
     private final File scenariofile;
@@ -132,6 +146,15 @@ public class ScenarioV2 implements Scenario {
     private final Map<String, BotParser.BotInfo> botInfo = new HashMap<>();
 
     private final List<HexArea> deploymentAreas = new ArrayList<>();
+
+    /** Damage from {@code damagepoints:} keys, dealt once a game manager exists; see {@link #applyDamage}. */
+    private final List<DamagePointsPlan> damagePointsPlans = new ArrayList<>();
+
+    /**
+     * @param entity the unit to damage
+     * @param points how many points of damage to deal, in hits of up to {@link #DAMAGE_CLUSTER_SIZE}
+     */
+    private record DamagePointsPlan(Entity entity, int points) {}
 
     private static final ObjectMapper yamlMapper = new ObjectMapper(new YAMLFactory());
 
@@ -480,6 +503,44 @@ public class ScenarioV2 implements Scenario {
         player.setStartingPos(dir);
     }
 
+    /**
+     * Reads how many minefields of each kind the player may place, from the faction's {@code minefields:} key. Both a
+     * plain map ({@code minefields: {conventional: 2, vibra: 1}}) and a list of single entries are read.
+     */
+    private void parseMinefields(JsonNode playerNode, Player player) {
+        if (!playerNode.has(MINEFIELDS)) {
+            return;
+        }
+        JsonNode minefieldsNode = playerNode.get(MINEFIELDS);
+        if (minefieldsNode.isArray()) {
+            for (JsonNode entry : minefieldsNode) {
+                parseMinefieldCounts(entry, player);
+            }
+        } else {
+            parseMinefieldCounts(minefieldsNode, player);
+        }
+        logger.debug("[ScenarioMinefields] {}: conventional {}, command {}, vibra {}, active {}, inferno {}, EMP {}",
+              player.getName(), player.getNbrMFConventional(), player.getNbrMFCommand(), player.getNbrMFVibra(),
+              player.getNbrMFActive(), player.getNbrMFInferno(), player.getNbrMFEMP());
+    }
+
+    private void parseMinefieldCounts(JsonNode countsNode, Player player) {
+        for (Iterator<String> kinds = countsNode.fieldNames(); kinds.hasNext(); ) {
+            String kind = kinds.next();
+            int count = Math.max(countsNode.get(kind).asInt(0), 0);
+            switch (kind.toLowerCase(Locale.ROOT)) {
+                case MINEFIELDS_CONVENTIONAL -> player.setNbrMFConventional(count);
+                case MINEFIELDS_COMMAND -> player.setNbrMFCommand(count);
+                case MINEFIELDS_VIBRA -> player.setNbrMFVibra(count);
+                case MINEFIELDS_ACTIVE -> player.setNbrMFActive(count);
+                case MINEFIELDS_INFERNO -> player.setNbrMFInferno(count);
+                case MINEFIELDS_EMP -> player.setNbrMFEMP(count);
+                default -> throw new IllegalArgumentException("Unknown minefield kind " + kind
+                      + "; use conventional, command, vibra, active, inferno or emp");
+            }
+        }
+    }
+
     private IGame selectGameType() {
         return switch (getGameType()) {
             case AS -> new ASGame();
@@ -490,7 +551,70 @@ public class ScenarioV2 implements Scenario {
 
     @Override
     public void applyDamage(IGameManager gameManager) {
-        // TODO
+        if (damagePointsPlans.isEmpty()) {
+            return;
+        }
+        if (!(gameManager instanceof TWGameManager twGameManager)) {
+            logger.warn("[ScenarioDamage] damagepoints is only available in Total Warfare games; ignoring");
+            return;
+        }
+        int totalPoints = 0;
+        for (DamagePointsPlan plan : damagePointsPlans) {
+            applyDamagePoints(twGameManager, plan);
+            totalPoints += plan.points();
+        }
+        logger.debug("[ScenarioDamage] {} damage points dealt to {} units", totalPoints, damagePointsPlans.size());
+    }
+
+    /**
+     * Deals a unit's {@code damagepoints:} as hits of {@link #DAMAGE_CLUSTER_SIZE} points (the last one may be
+     * smaller), each on a random location of the front hit table. This is what the V1 scenario key {@code Damage}
+     * did. Unlike {@code damage:}, the hits follow the normal damage rules, so they can cause critical hits and can
+     * destroy the unit.
+     */
+    private void applyDamagePoints(TWGameManager twGameManager, DamagePointsPlan plan) {
+        int remaining = plan.points();
+        while (remaining > 0) {
+            int cluster = Math.min(remaining, DAMAGE_CLUSTER_SIZE);
+            HitData hit = plan.entity().rollHitLocation(ToHitData.HIT_NORMAL, ToHitData.SIDE_FRONT);
+            twGameManager.damageEntity(plan.entity(), hit, cluster);
+            remaining -= cluster;
+        }
+    }
+
+    /**
+     * Notes the {@code damagepoints:} of each unit for {@link #applyDamage}. The unit nodes and the loaded units are
+     * matched by position, so nothing is noted when the two lists differ in length.
+     *
+     * @throws IllegalArgumentException when a value is not a number above 0
+     */
+    private void collectDamagePoints(JsonNode unitsNode, List<Entity> units) {
+        if (!unitsNode.isArray()) {
+            return;
+        }
+        boolean hasDamagePoints = false;
+        for (JsonNode unitNode : unitsNode) {
+            hasDamagePoints |= unitNode.has(DAMAGE_POINTS);
+        }
+        if (!hasDamagePoints) {
+            return;
+        }
+        if (unitsNode.size() != units.size()) {
+            logger.warn("[ScenarioDamage] {} unit entries gave {} units; damagepoints cannot be matched and is ignored",
+                  unitsNode.size(), units.size());
+            return;
+        }
+        for (int index = 0; index < units.size(); index++) {
+            JsonNode unitNode = unitsNode.get(index);
+            if (!unitNode.has(DAMAGE_POINTS)) {
+                continue;
+            }
+            JsonNode pointsNode = unitNode.get(DAMAGE_POINTS);
+            if (!pointsNode.canConvertToInt() || (pointsNode.asInt() <= 0)) {
+                throw new IllegalArgumentException("damagepoints takes a number above 0, not " + pointsNode.asText());
+            }
+            damagePointsPlans.add(new DamagePointsPlan(units.get(index), pointsNode.asInt()));
+        }
     }
 
     private List<Player> readPlayers(IGame game) throws ScenarioLoaderException, IOException {
@@ -552,7 +676,7 @@ public class ScenarioV2 implements Scenario {
                 player.setFleeZone(HexAreaDeserializer.parseShape(areaNode));
             }
 
-            // TODO minefields
+            parseMinefields(playerNode, player);
 
             // Carryables
             if (playerNode.has(OBJECTS) && (game instanceof AbstractGame)) {
@@ -596,6 +720,7 @@ public class ScenarioV2 implements Scenario {
                           .filter(o -> o instanceof Entity)
                           .map(o -> (Entity) o)
                           .collect(Collectors.toList());
+                    collectDamagePoints(unitsNode, units);
                     int entityId = Math.max(smallestFreeUnitID(units), game.getNextEntityId());
                     Map<Integer, Integer> forceMapping = new HashMap<>();
                     for (Entity unit : units) {

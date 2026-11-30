@@ -51,7 +51,7 @@ final class GameReplacer {
 
     /**
      * @param server      the server
-     * @param replacement puts the new game on the server and returns true, or returns false if it could not
+     * @param replacement puts the new game on the server and returns {@code true}, or returns {@code false} if it could not
      *
      * @return the result of the replacement
      */

@@ -135,21 +135,21 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
     }
 
     /**
-     * @return the master password given with -master_password, or null if none was given
+     * @return the master password given with -master_password, or {@code null} if none was given
      */
     public @Nullable String getMasterPassword() {
         return masterPassword;
     }
 
     /**
-     * @return the file named with -master_password_file, or null if none was given
+     * @return the file named with -master_password_file, or {@code null} if none was given
      */
     public @Nullable String getMasterPasswordFile() {
         return masterPasswordFile;
     }
 
     /**
-     * @return the scenario file name option value or <code>null</code> if it wasn't set
+     * @return the scenario file name option value or {@code null} if it wasn't set
      */
     public @Nullable String getScenarioFileName() {
         return scenarioFileName;
@@ -463,7 +463,7 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
          * absolute path, or relative to the current working directory) and then, for a relative name, in
          * ./savegames/.
          *
-         * @return File object if valid file, null if no saved game was requested or none could be found
+         * @return File object if valid file, {@code null} if no saved game was requested or none could be found
          */
         public @Nullable File getSaveGameFile() {
             if (saveGameFileName == null) {
@@ -493,7 +493,7 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
         }
 
         /**
-         * @return the scenario file name given with -scenario, or null if none was given. The server looks it up
+         * @return the scenario file name given with -scenario, or {@code null} if none was given. The server looks it up
          *       (see {@link megamek.server.ScenarioFiles}).
          */
         public @Nullable String getScenarioFileName() {

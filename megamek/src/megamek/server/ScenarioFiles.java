@@ -80,7 +80,7 @@ public final class ScenarioFiles {
 
     /**
      * @param status  the outcome
-     * @param file    the scenario file when found, otherwise null
+     * @param file    the scenario file when found, otherwise {@code null}
      * @param matches for {@link Status#AMBIGUOUS}, the scenarios (relative to the directory) the name could mean
      */
     public record Lookup(Status status, @Nullable File file, List<String> matches) {
@@ -101,7 +101,7 @@ public final class ScenarioFiles {
     }
 
     /**
-     * @return true when the file name ends in {@code .mms} (ignoring case)
+     * @return {@code true} when the file name ends in {@code .mms} (ignoring case)
      */
     public static boolean isScenarioName(String fileName) {
         return fileName.toLowerCase(Locale.ROOT).endsWith(SuiteConstants.SCENARIO_EXT);

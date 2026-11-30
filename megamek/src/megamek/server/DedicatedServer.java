@@ -183,7 +183,7 @@ public class DedicatedServer {
      * is the safer choice: a password given on the command line can be seen in the list of running programs and in
      * the shell's history.
      *
-     * @return the master password, or null if none was given
+     * @return the master password, or {@code null} if none was given
      *
      * @throws IllegalArgumentException when both options are given or the file is empty
      * @throws IOException              when the file cannot be read

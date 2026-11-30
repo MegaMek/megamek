@@ -548,7 +548,7 @@ public class Server implements Runnable {
     /**
      * Changes or removes the server password while the server runs. The password is never logged.
      *
-     * @param newPassword the new password, or null/blank to remove it
+     * @param newPassword the new password, or {@code null}/blank to remove it
      */
     public void setPassword(@Nullable String newPassword) {
         password = validatePassword(newPassword);
@@ -559,7 +559,7 @@ public class Server implements Runnable {
      * Sets the server owner's master password, which allows changing or removing the server password with
      * /serverPassword. It is never logged.
      *
-     * @param newMasterPassword the master password, or null/blank for none
+     * @param newMasterPassword the master password, or {@code null}/blank for none
      */
     public void setMasterPassword(@Nullable String newMasterPassword) {
         masterPassword = validatePassword(newMasterPassword);
@@ -569,14 +569,14 @@ public class Server implements Runnable {
     }
 
     /**
-     * @return true if the server owner set a master password
+     * @return {@code true} if the server owner set a master password
      */
     public boolean hasMasterPassword() {
         return masterPassword != null;
     }
 
     /**
-     * @return true if the guess is the master password; always false when there is none
+     * @return {@code true} if the guess is the master password; always {@code false} when there is none
      */
     public boolean isMasterPassword(@Nullable String guess) {
         String current = masterPassword;
@@ -1191,7 +1191,7 @@ public class Server implements Runnable {
      * @param connId   the connection of the player who claims
      * @param targetId the id of the ghost player to take over
      *
-     * @return true if the claim was made; false if the connection or the player does not exist, the target is not a
+     * @return {@code true} if the claim was made; {@code false} if the connection or the player does not exist, the target is not a
      *       ghost, or the claiming player still owns units
      */
     public boolean claimPlayer(int connId, int targetId) {

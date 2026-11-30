@@ -61,7 +61,7 @@ public final class SaveGameFiles {
     }
 
     /**
-     * @return true when the file name ends in {@code .sav} or {@code .sav.gz} (ignoring case)
+     * @return {@code true} when the file name ends in {@code .sav} or {@code .sav.gz} (ignoring case)
      */
     public static boolean isSaveGameName(String fileName) {
         String lower = fileName.toLowerCase(Locale.ROOT);
@@ -94,7 +94,7 @@ public final class SaveGameFiles {
      * @param directory the directory the name must stay inside (it need not exist yet)
      * @param name      a relative name such as {@code turn3} or {@code campaign/turn3}
      *
-     * @return the file, or null when the name is blank, absolute, or leads outside the directory
+     * @return the file, or {@code null} when the name is blank, absolute, or leads outside the directory
      */
     @Nullable
     public static File resolveInside(File directory, String name) {
@@ -130,7 +130,7 @@ public final class SaveGameFiles {
      * @param name      the saved game name, with or without {@code .sav} / {@code .sav.gz}, e.g.
      *                  {@code campaign/turn3}
      *
-     * @return the readable file, or null if there is none (or the name leads outside the directory)
+     * @return the readable file, or {@code null} if there is none (or the name leads outside the directory)
      */
     @Nullable
     public static File find(File directory, String name) {
@@ -151,7 +151,7 @@ public final class SaveGameFiles {
      * Looks for a saved game given on the command line, which may be any path the person starting the server can
      * read. Only the extension is filled in; no directory restriction applies.
      *
-     * @return the readable file, or null if there is none
+     * @return the readable file, or {@code null} if there is none
      */
     @Nullable
     public static File findPath(File path) {
@@ -185,7 +185,7 @@ public final class SaveGameFiles {
     }
 
     /**
-     * @return the names of the given files sorted alphabetically (ignoring case); empty for null
+     * @return the names of the given files sorted alphabetically (ignoring case); empty for {@code null}
      */
     public static List<String> sortedNames(@Nullable File[] files) {
         if (files == null) {

@@ -117,7 +117,7 @@ public abstract class ServerCommand {
      * @param args   the command's arguments as given to {@link #run(int, String[])}; args[0] is the command name
      * @param usage  how to use the command, shown when the password is missing or wrong
      *
-     * @return the arguments after the command name with the password removed, or null when the password check
+     * @return the arguments after the command name with the password removed, or {@code null} when the password check
      *       failed
      */
     protected @Nullable List<String> argumentsAfterServerPassword(int connId, String[] args, String usage) {

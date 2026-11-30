@@ -777,7 +777,7 @@ public class CapitalMissileBearingsOnlyHandler extends AmmoBayWeaponHandler {
                     weaponArmor = 40;
                 } else if (bayWeaponMountedType.getAtClass() == (WeaponType.CLASS_AR10) &&
                       (ammoType.hasFlag(AmmoType.F_AR10_WHITE_SHARK) ||
-                            ammoType.hasFlag(AmmoType.F_SANTA_ANNA))) {
+                            ammoType.hasFlag(AmmoType.F_SANTA_ANA))) {
                     weaponArmor = 30;
                 } else if (bayWeaponMountedType.getAtClass() == (WeaponType.CLASS_AR10) &&
                       ammoType.hasFlag(AmmoType.F_AR10_BARRACUDA)) {
@@ -829,14 +829,14 @@ public class CapitalMissileBearingsOnlyHandler extends AmmoBayWeaponHandler {
                     toReturn = 3;
                 } else if (ammoType.hasFlag(AmmoType.F_PEACEMAKER)) {
                     toReturn = 1000;
-                } else if (ammoType.hasFlag(AmmoType.F_SANTA_ANNA)) {
+                } else if (ammoType.hasFlag(AmmoType.F_SANTA_ANA)) {
                     toReturn = 100;
                 } else {
                     toReturn = 2;
                 }
             }
             // Nuclear Warheads for non-AR10 missiles
-            if (ammoType.hasFlag(AmmoType.F_SANTA_ANNA)) {
+            if (ammoType.hasFlag(AmmoType.F_SANTA_ANA)) {
                 toReturn = 100;
             } else if (ammoType.hasFlag(AmmoType.F_PEACEMAKER)) {
                 toReturn = 1000;
@@ -879,7 +879,7 @@ public class CapitalMissileBearingsOnlyHandler extends AmmoBayWeaponHandler {
                 currentArmor = 40;
             } else if (bayWeaponType.getAtClass() == (WeaponType.CLASS_AR10) &&
                   (ammoType.hasFlag(AmmoType.F_AR10_WHITE_SHARK) ||
-                        ammoType.hasFlag(AmmoType.F_SANTA_ANNA))) {
+                        ammoType.hasFlag(AmmoType.F_SANTA_ANA))) {
                 currentArmor = 30;
             } else if (bayWeaponType.getAtClass() == (WeaponType.CLASS_AR10) &&
                   ammoType.hasFlag(AmmoType.F_AR10_BARRACUDA)) {
@@ -927,8 +927,8 @@ public class CapitalMissileBearingsOnlyHandler extends AmmoBayWeaponHandler {
         }
 
         if (ammoType.getAmmoType() == AmmoType.AmmoTypeEnum.WHITE_SHARK || ammoType.hasFlag(AmmoType.F_AR10_WHITE_SHARK)
-              // Santa Anna, per IO rules
-              || ammoType.hasFlag(AmmoType.F_SANTA_ANNA)) {
+              // Santa Ana, per IO rules
+              || ammoType.hasFlag(AmmoType.F_SANTA_ANA)) {
             return 9;
         } else if (ammoType.getAmmoType() == AmmoType.AmmoTypeEnum.KRAKEN_T
               || ammoType.getAmmoType() == AmmoType.AmmoTypeEnum.KRAKENM
@@ -958,7 +958,7 @@ public class CapitalMissileBearingsOnlyHandler extends AmmoBayWeaponHandler {
                 currentAttackValue = 3;
             } else if (ammoType.hasFlag(AmmoType.F_PEACEMAKER)) {
                 currentAttackValue = 1000;
-            } else if (ammoType.hasFlag(AmmoType.F_SANTA_ANNA)) {
+            } else if (ammoType.hasFlag(AmmoType.F_SANTA_ANA)) {
                 currentAttackValue = 100;
             } else {
                 currentAttackValue = 2;
@@ -966,7 +966,7 @@ public class CapitalMissileBearingsOnlyHandler extends AmmoBayWeaponHandler {
         }
 
         // Nuclear Warheads for non-AR10 missiles
-        if (ammoType.hasFlag(AmmoType.F_SANTA_ANNA)) {
+        if (ammoType.hasFlag(AmmoType.F_SANTA_ANA)) {
             currentAttackValue = 100;
         } else if (ammoType.hasFlag(AmmoType.F_PEACEMAKER)) {
             currentAttackValue = 1000;

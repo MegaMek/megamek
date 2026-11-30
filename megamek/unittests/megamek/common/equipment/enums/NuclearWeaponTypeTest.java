@@ -57,8 +57,8 @@ class NuclearWeaponTypeTest {
     @Test
     void nuclearMissilesMapToTheirWeapon() {
         assertEquals(NuclearWeaponType.ALAMO, NuclearWeaponType.fromAmmo(ammo("Ammo Alamo")));
-        assertEquals(NuclearWeaponType.SANTA_ANA, NuclearWeaponType.fromAmmo(ammo("Ammo Santa Anna")));
-        assertEquals(NuclearWeaponType.SANTA_ANA, NuclearWeaponType.fromAmmo(ammo("Ammo AR10 Santa Anna")));
+        assertEquals(NuclearWeaponType.SANTA_ANA, NuclearWeaponType.fromAmmo(ammo("Ammo Santa Ana")));
+        assertEquals(NuclearWeaponType.SANTA_ANA, NuclearWeaponType.fromAmmo(ammo("Ammo AR10 Santa Ana")));
         assertEquals(NuclearWeaponType.PEACEMAKER, NuclearWeaponType.fromAmmo(ammo("Ammo Peacemaker")));
         assertEquals(NuclearWeaponType.PEACEMAKER, NuclearWeaponType.fromAmmo(ammo("Ammo AR10 Peacemaker")));
     }

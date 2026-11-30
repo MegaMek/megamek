@@ -32,14 +32,18 @@
  */
 package megamek.common.equipment;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import megamek.client.generator.TeamLoadOutGenerator;
 import megamek.common.SimpleTechLevel;
+import megamek.common.enums.TechRating;
 import megamek.common.equipment.AmmoType.AmmoTypeEnum;
 import megamek.common.equipment.AmmoType.Munitions;
+import megamek.common.equipment.enums.BombType.BombTypeEnum;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -91,5 +95,48 @@ class NuclearAmmoTest {
         AmmoType davyCrockett = longTomMunition(Munitions.M_DAVY_CROCKETT_M);
         assertFalse(legalForLoadOut(davyCrockett, false), "nuclear weapons off: not loaded");
         assertTrue(legalForLoadOut(davyCrockett, true), "nuclear weapons on: may be loaded");
+    }
+    @Test
+    void nuclearWeaponsHaveNoBattleValue() {
+        // IO:AE p.160: nuclear weapons receive no Battle Value
+        String[] nuclearAmmo = { "Ammo Alamo", "Ammo Santa Ana", "Ammo AR10 Santa Ana", "Ammo Peacemaker",
+              "Ammo AR10 Peacemaker" };
+        for (String internalName : nuclearAmmo) {
+            assertEquals(0.0, EquipmentType.get(internalName).getBV(null), internalName);
+        }
+        assertEquals(0.0, EquipmentType.get(BombTypeEnum.ALAMO.getInternalName()).getBV(null), "Alamo bomb");
+
+        AmmoType davyCrockett = longTomMunition(Munitions.M_DAVY_CROCKETT_M);
+        davyCrockett.updateBV();
+        assertEquals(0.0, davyCrockett.getBV(null), "Davy Crockett-M round");
+    }
+
+    @Test
+    void oldSantaAnnaNamesStillFindTheAmmo() {
+        // Saved units and MUL files written before the rename name the ammo "Santa Anna"
+        EquipmentType santaAna = EquipmentType.get("Ammo Santa Ana");
+        assertEquals("Santa Ana Ammo", santaAna.getName());
+        assertSame(santaAna, EquipmentType.get("Ammo Santa Anna"));
+        assertSame(EquipmentType.get("Ammo AR10 Santa Ana"), EquipmentType.get("Ammo AR10 Santa Anna"));
+    }
+
+    @Test
+    void techDataFollowsTheAlternateErasTable() {
+        // IO:AE p.57: Type Ib/Davy Crockett-M IS/E 2480 (TH); Type II/Alamo IS/E 2200 (TA)
+        AmmoType davyCrockett = longTomMunition(Munitions.M_DAVY_CROCKETT_M);
+        assertEquals(TechRating.E, davyCrockett.getTechRating());
+        assertEquals(2480, davyCrockett.getPrototypeDate());
+        EquipmentType alamoWeapon = EquipmentType.get(BombTypeEnum.ALAMO.getWeaponName());
+        assertEquals(TechRating.E, alamoWeapon.getTechRating());
+        assertEquals(2200, alamoWeapon.getPrototypeDate());
+    }
+
+    @Test
+    void nuclearAmmoExplodesAsItsCarrierMissile() {
+        // IO:AE pp.169-170: an ammo critical never sets off the warhead
+        assertEquals(4, AmmoMounted.conventionalCarrierDamage((AmmoType) EquipmentType.get("Ammo Peacemaker")));
+        assertEquals(4, AmmoMounted.conventionalCarrierDamage((AmmoType) EquipmentType.get("Ammo AR10 Peacemaker")));
+        assertEquals(3, AmmoMounted.conventionalCarrierDamage((AmmoType) EquipmentType.get("Ammo Santa Ana")));
+        assertEquals(2, AmmoMounted.conventionalCarrierDamage((AmmoType) EquipmentType.get("Ammo Alamo")));
     }
 }

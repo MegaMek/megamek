@@ -291,7 +291,10 @@ public class AmmoType extends EquipmentType {
     public static final AmmoTypeFlag F_AR10_KILLER_WHALE = AmmoTypeFlag.F_AR10_KILLER_WHALE; // Killer Whale type
     public static final AmmoTypeFlag F_AR10_BARRACUDA = AmmoTypeFlag.F_AR10_BARRACUDA; // barracuda type
     public static final AmmoTypeFlag F_NUCLEAR = AmmoTypeFlag.F_NUCLEAR; // Nuclear missile
-    public static final AmmoTypeFlag F_SANTA_ANNA = AmmoTypeFlag.F_SANTA_ANNA; // Santa Anna Missile
+    public static final AmmoTypeFlag F_SANTA_ANA = AmmoTypeFlag.F_SANTA_ANA; // Santa Ana Missile
+    /** @deprecated misspelled; use {@link #F_SANTA_ANA} */
+    @Deprecated(since = "0.51.01", forRemoval = true)
+    public static final AmmoTypeFlag F_SANTA_ANNA = F_SANTA_ANA;
     public static final AmmoTypeFlag F_PEACEMAKER = AmmoTypeFlag.F_PEACEMAKER; // Peacemaker Missile
     public static final AmmoTypeFlag F_TELE_MISSILE = AmmoTypeFlag.F_TELE_MISSILE; // Tele-Missile
     public static final AmmoTypeFlag F_CAP_MISSILE = AmmoTypeFlag.F_CAP_MISSILE; // Other Capital-Missile
@@ -1385,9 +1388,10 @@ public class AmmoType extends EquipmentType {
           "DC-M",
           5,
           Munitions.M_DAVY_CROCKETT_M,
-          new TechAdvancement(TechBase.IS).setTechRating(TechRating.D)
+          new TechAdvancement(TechBase.IS).setTechRating(TechRating.E)
                 .setAvailability(AvailabilityValue.F, AvailabilityValue.F, AvailabilityValue.F, AvailabilityValue.F)
-                .setISAdvancement(2412, DATE_NONE, DATE_NONE, 2830, 3044)
+                .setISAdvancement(2480)
+                .setPrototypeFactions(Faction.TH)
                 .setStaticTechLevel(SimpleTechLevel.EXPERIMENTAL),
           rulesRefs(SourceBookCode.IO_AE, 168));
 
@@ -3242,7 +3246,7 @@ public class AmmoType extends EquipmentType {
         EquipmentType.addType(AmmoType.createKillerWhaleAmmo());
         EquipmentType.addType(AmmoType.createPeacemakerAmmo());
         EquipmentType.addType(AmmoType.createWhiteSharkAmmo());
-        EquipmentType.addType(AmmoType.createSantaAnnaAmmo());
+        EquipmentType.addType(AmmoType.createSantaAnaAmmo());
         EquipmentType.addType(AmmoType.createBarracudaAmmo());
         EquipmentType.addType(AmmoType.createKillerWhaleTAmmo());
         EquipmentType.addType(AmmoType.createWhiteSharkTAmmo());
@@ -3250,7 +3254,7 @@ public class AmmoType extends EquipmentType {
         EquipmentType.addType(AmmoType.createAR10KillerWhaleAmmo());
         EquipmentType.addType(AmmoType.createAR10PeacemakerAmmo());
         EquipmentType.addType(AmmoType.createAR10WhiteSharkAmmo());
-        EquipmentType.addType(AmmoType.createAR10SantaAnnaAmmo());
+        EquipmentType.addType(AmmoType.createAR10SantaAnaAmmo());
         EquipmentType.addType(AmmoType.createAR10BarracudaAmmo());
         EquipmentType.addType(AmmoType.createAR10KillerWhaleTAmmo());
         EquipmentType.addType(AmmoType.createAR10WhiteSharkTAmmo());
@@ -16249,7 +16253,7 @@ public class AmmoType extends EquipmentType {
         ammo.ammoType = AmmoTypeEnum.AR10;
         ammo.tonnage = 50.0;
         ammo.shots = 1;
-        ammo.bv = 10000;
+        ammo.bv = 0; // Nuclear weapons have no Battle Value (IO:AE p.160)
         ammo.cost = 40000000;
         ammo.rulesRefs = rulesRefs(SourceBookCode.IO_AE, 170);
         ammo.flags = ammo.flags.or(F_AR10_KILLER_WHALE).or(F_NUCLEAR).or(F_CAP_MISSILE).or(F_PEACEMAKER);
@@ -16276,7 +16280,7 @@ public class AmmoType extends EquipmentType {
         ammo.ammoType = AmmoTypeEnum.KILLER_WHALE;
         ammo.tonnage = 50.0;
         ammo.shots = 1;
-        ammo.bv = 10000;
+        ammo.bv = 0; // Nuclear weapons have no Battle Value (IO:AE p.160)
         ammo.cost = 40000000;
         ammo.rulesRefs = rulesRefs(SourceBookCode.IO_AE, 170);
         ammo.flags = ammo.flags.or(F_NUCLEAR).or(F_CAP_MISSILE).or(F_PEACEMAKER);
@@ -16291,21 +16295,24 @@ public class AmmoType extends EquipmentType {
         return ammo;
     }
 
-    private static AmmoType createAR10SantaAnnaAmmo() {
+    private static AmmoType createAR10SantaAnaAmmo() {
         AmmoType ammo = new AmmoType();
 
-        ammo.name = "AR10 Santa Anna Ammo";
+        ammo.name = "AR10 Santa Ana Ammo";
         ammo.shortName = "SA-N";
-        ammo.setInternalName("Ammo AR10 Santa Anna");
+        ammo.setInternalName("Ammo AR10 Santa Ana");
+        // The old spelling stays a lookup name so saved units and MUL files still load it
+        ammo.addLookupName("Ammo AR10 Santa Anna");
+        ammo.addLookupName("AR10 Santa Anna Ammo");
         ammo.addLookupName("AR10 SantaAnna Ammo");
         ammo.damagePerShot = 100;
         ammo.ammoType = AmmoTypeEnum.AR10;
         ammo.tonnage = 40.0;
         ammo.shots = 1;
-        ammo.bv = 1000;
+        ammo.bv = 0; // Nuclear weapons have no Battle Value (IO:AE p.160)
         ammo.cost = 15000000;
         ammo.rulesRefs = rulesRefs(SourceBookCode.IO_AE, 169);
-        ammo.flags = ammo.flags.or(F_AR10_WHITE_SHARK).or(F_NUCLEAR).or(F_CAP_MISSILE).or(F_SANTA_ANNA);
+        ammo.flags = ammo.flags.or(F_AR10_WHITE_SHARK).or(F_NUCLEAR).or(F_CAP_MISSILE).or(F_SANTA_ANA);
         ammo.capital = true;
 
         ammo.techAdvancement.setTechBase(TechBase.IS)
@@ -16317,22 +16324,25 @@ public class AmmoType extends EquipmentType {
         return ammo;
     }
 
-    private static AmmoType createSantaAnnaAmmo() {
+    private static AmmoType createSantaAnaAmmo() {
         AmmoType ammo = new AmmoType();
 
-        ammo.name = "Santa Anna Ammo";
-        ammo.setInternalName("Ammo Santa Anna");
+        ammo.name = "Santa Ana Ammo";
+        ammo.setInternalName("Ammo Santa Ana");
+        // The old spelling stays a lookup name so saved units and MUL files still load it
+        ammo.addLookupName("Ammo Santa Anna");
+        ammo.addLookupName("Santa Anna Ammo");
         ammo.addLookupName("SantaAnna Ammo");
         ammo.addLookupName("CLSantaAnna Ammo");
-        ammo.shortName = "Santa Anna";
+        ammo.shortName = "Santa Ana";
         ammo.damagePerShot = 100;
         ammo.ammoType = AmmoTypeEnum.WHITE_SHARK;
         ammo.tonnage = 40.0;
         ammo.shots = 1;
-        ammo.bv = 1000;
+        ammo.bv = 0; // Nuclear weapons have no Battle Value (IO:AE p.160)
         ammo.cost = 15000000;
         ammo.rulesRefs = rulesRefs(SourceBookCode.IO_AE, 169);
-        ammo.flags = ammo.flags.or(F_NUCLEAR).or(F_CAP_MISSILE).or(F_SANTA_ANNA);
+        ammo.flags = ammo.flags.or(F_NUCLEAR).or(F_CAP_MISSILE).or(F_SANTA_ANA);
         ammo.capital = true;
 
         ammo.techAdvancement.setTechBase(TechBase.IS)
@@ -16354,7 +16364,7 @@ public class AmmoType extends EquipmentType {
         ammo.rackSize = 1;
         ammo.ammoType = AmmoTypeEnum.ALAMO;
         ammo.shots = 1;
-        ammo.bv = 100;
+        ammo.bv = 0; // Nuclear weapons have no Battle Value (IO:AE p.160)
         ammo.cost = 1000000;
         ammo.rulesRefs = rulesRefs(SourceBookCode.IO_AE, 169);
         ammo.flags = ammo.flags.or(F_NUCLEAR);
@@ -16370,6 +16380,11 @@ public class AmmoType extends EquipmentType {
     }
 
     public void updateBV() {
+        if (isNuclear()) {
+            // Nuclear weapons have no Battle Value (IO:AE p.160), whatever their base ammo is worth
+            this.bv = 0;
+            return;
+        }
         double ammoBVAdjusted = Game.rulesManager.getRulesAmmo().getAmmoBVAdjusted(this);
         this.bv = Math.round(ammoBVAdjusted * 1000.0) / 1000.0;
     }

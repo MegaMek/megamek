@@ -43,9 +43,14 @@ import megamek.common.equipment.enums.BombType.BombTypeEnum;
 import megamek.common.units.Entity;
 
 public class AmmoMounted extends Mounted<AmmoType> {
+    /** Capital missile damage per shot, used when nuclear ammo explodes as its carrier missile. */
+    private static final int BARRACUDA_DAMAGE = 2;
+    private static final int WHITE_SHARK_DAMAGE = 3;
+    private static final int KILLER_WHALE_DAMAGE = 4;
+
 
     private boolean halfLoadAmmo = false;
-    
+
     public AmmoMounted(Entity entity, AmmoType type) {
         super(entity, type);
 
@@ -68,7 +73,7 @@ public class AmmoMounted extends Mounted<AmmoType> {
     public void setHalfLoadAmmo(boolean bHalfLoad) {
         halfLoadAmmo = bHalfLoad;
     }
-    
+
     /**
      * Change the type of ammo in this bin
      *
@@ -100,6 +105,12 @@ public class AmmoMounted extends Mounted<AmmoType> {
             rackSize = 1;
         }
 
+        // A critical hit never sets off a nuclear warhead (IO:AE pp.169-170): the round explodes as the missile that
+        // carries it. A Peacemaker bin explodes like Killer Whale ammo, not for 1,000 a missile.
+        if (getType().hasFlag(AmmoType.F_NUCLEAR)) {
+            damagePerShot = conventionalCarrierDamage(getType());
+        }
+
         //Screen launchers need a rack size. Damage is 15 per TW p251
         if (getType().getAmmoType() == AmmoType.AmmoTypeEnum.SCREEN_LAUNCHER) {
             rackSize = 1;
@@ -128,6 +139,22 @@ public class AmmoMounted extends Mounted<AmmoType> {
         }
 
         return damagePerShot * rackSize * getBaseShotsLeft();
+    }
+
+    /**
+     * @param ammoType nuclear ammo
+     *
+     * @return the damage per shot of the conventional missile that carries the warhead: Killer Whale 4 for the
+     *       Peacemaker, White Shark 3 for the Santa Ana, Barracuda 2 for the Alamo
+     */
+    static int conventionalCarrierDamage(AmmoType ammoType) {
+        if (ammoType.hasFlag(AmmoType.F_PEACEMAKER)) {
+            return KILLER_WHALE_DAMAGE;
+        }
+        if (ammoType.hasFlag(AmmoType.F_SANTA_ANA)) {
+            return WHITE_SHARK_DAMAGE;
+        }
+        return BARRACUDA_DAMAGE;
     }
 
     /**

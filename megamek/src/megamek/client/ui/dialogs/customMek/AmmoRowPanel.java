@@ -198,7 +198,7 @@ class AmmoRowPanel implements ChangeListener {
             String tele = ammoType.hasFlag(AmmoType.F_TELE_MISSILE) ? "-T" : "";
             if (ammoType.hasFlag(AmmoType.F_PEACEMAKER)) {
                 return Messages.getString("CustomMekDialog.Peacemaker") + tele;
-            } else if (ammoType.hasFlag(AmmoType.F_SANTA_ANNA)) {
+            } else if (ammoType.hasFlag(AmmoType.F_SANTA_ANA)) {
                 return Messages.getString("CustomMekDialog.SantaAnna") + tele;
             } else if (ammoType.hasFlag(AmmoType.F_AR10_KILLER_WHALE)) {
                 return Messages.getString("CustomMekDialog.KillerWhale") + tele;

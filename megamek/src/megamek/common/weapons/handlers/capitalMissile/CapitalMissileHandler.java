@@ -367,7 +367,7 @@ public class CapitalMissileHandler extends AmmoWeaponHandler {
                 } else if (ammoType.hasFlag(AmmoType.F_PEACEMAKER)) {
                     av = 1000;
                     armor = 40;
-                } else if (ammoType.hasFlag(AmmoType.F_SANTA_ANNA)) {
+                } else if (ammoType.hasFlag(AmmoType.F_SANTA_ANA)) {
                     av = 100;
                     armor = 30;
                 } else {
@@ -388,7 +388,7 @@ public class CapitalMissileHandler extends AmmoWeaponHandler {
                 }
             }
             //Nuclear Warheads for non-AR10 missiles
-            if (ammoType.hasFlag(AmmoType.F_SANTA_ANNA)) {
+            if (ammoType.hasFlag(AmmoType.F_SANTA_ANA)) {
                 av = 100;
             } else if (ammoType.hasFlag(AmmoType.F_PEACEMAKER)) {
                 av = 1000;
@@ -431,14 +431,14 @@ public class CapitalMissileHandler extends AmmoWeaponHandler {
                     toReturn = 3;
                 } else if (ammoType.hasFlag(AmmoType.F_PEACEMAKER)) {
                     toReturn = 1000;
-                } else if (ammoType.hasFlag(AmmoType.F_SANTA_ANNA)) {
+                } else if (ammoType.hasFlag(AmmoType.F_SANTA_ANA)) {
                     toReturn = 100;
                 } else {
                     toReturn = 2;
                 }
             }
             //Nuclear Warheads for non-AR10 missiles
-            if (ammoType.hasFlag(AmmoType.F_SANTA_ANNA)) {
+            if (ammoType.hasFlag(AmmoType.F_SANTA_ANA)) {
                 toReturn = 100;
             } else if (ammoType.hasFlag(AmmoType.F_PEACEMAKER)) {
                 toReturn = 1000;
@@ -490,8 +490,8 @@ public class CapitalMissileHandler extends AmmoWeaponHandler {
         if (ammoType.getAmmoType() == AmmoType.AmmoTypeEnum.WHITE_SHARK
               || ammoType.getAmmoType() == AmmoType.AmmoTypeEnum.WHITE_SHARK_T
               || ammoType.hasFlag(AmmoType.F_AR10_WHITE_SHARK)
-              // Santa Anna, per IO rules
-              || ammoType.hasFlag(AmmoType.F_SANTA_ANNA)) {
+              // Santa Ana, per IO rules
+              || ammoType.hasFlag(AmmoType.F_SANTA_ANA)) {
             return 9;
         } else if (ammoType.getAmmoType() == AmmoType.AmmoTypeEnum.KRAKEN_T
               || ammoType.getAmmoType() == AmmoType.AmmoTypeEnum.KRAKENM

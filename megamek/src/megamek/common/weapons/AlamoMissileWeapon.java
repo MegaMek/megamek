@@ -36,7 +36,9 @@ package megamek.common.weapons;
 
 import java.io.Serial;
 
+import megamek.common.SimpleTechLevel;
 import megamek.common.enums.AvailabilityValue;
+import megamek.common.enums.Faction;
 import megamek.common.enums.TechBase;
 import megamek.common.enums.TechRating;
 import megamek.common.equipment.AmmoType;
@@ -73,10 +75,13 @@ public class AlamoMissileWeapon extends CapitalMissileWeapon {
         maxRange = RANGE_MED;
         ammoType = AmmoType.AmmoTypeEnum.ALAMO;
         capital = true;
+        // IO:AE p.57: Type II/Alamo, IS/E, FFFF, prototype 2200 (TA)
         techAdvancement.setTechBase(TechBase.IS)
-              .setISAdvancement(3071, DATE_NONE, DATE_NONE)
-              .setTechRating(TechRating.C)
-              .setAvailability(AvailabilityValue.E, AvailabilityValue.E, AvailabilityValue.E, AvailabilityValue.E);
+              .setISAdvancement(2200)
+              .setPrototypeFactions(Faction.TA)
+              .setTechRating(TechRating.E)
+              .setAvailability(AvailabilityValue.F, AvailabilityValue.F, AvailabilityValue.F, AvailabilityValue.F)
+              .setStaticTechLevel(SimpleTechLevel.EXPERIMENTAL);
     }
 
     /**

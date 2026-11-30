@@ -39,8 +39,10 @@ import static megamek.common.jacksonAdapters.MMUReader.requireFields;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationContext;
@@ -58,7 +60,9 @@ import megamek.common.equipment.BombLoadout;
 import megamek.common.equipment.Mounted;
 import megamek.common.equipment.enums.BombType;
 import megamek.common.icons.Camouflage;
+import megamek.common.loaders.MekFileParser;
 import megamek.common.loaders.MekSummary;
+import megamek.common.options.IOption;
 import megamek.common.scenario.Scenario;
 import megamek.common.scenario.ScenarioLoaderException;
 import megamek.common.units.Aero;
@@ -95,6 +99,9 @@ public class EntityDeserializer extends StdDeserializer<Entity> {
     private static final String INTERNAL = "internal";
     private static final String EXTERNAL = "external";
     private static final String FORCE = "force";
+    /** A unit file kept with the scenario, for a design that is not in the unit list. */
+    static final String UNIT_FILE = "unitfile";
+    private static final String QUIRKS = "quirks";
     private static final String CRITS = "crits";
     private static final String AMMO = "ammo";
     private static final String SLOT = "slot";
@@ -143,6 +150,7 @@ public class EntityDeserializer extends StdDeserializer<Entity> {
         assignPreExistingDamage(entity, node);
         assignBombs(entity, node);
         assignFleeArea(entity, node);
+        assignQuirks(entity, node);
         return entity;
     }
 
@@ -154,11 +162,49 @@ public class EntityDeserializer extends StdDeserializer<Entity> {
 
     private Entity loadEntity(JsonNode node) {
         String fullName = node.get(FULL_NAME).textValue();
+        if (node.hasNonNull(UNIT_FILE)) {
+            return loadEntityFromFile(new File(node.get(UNIT_FILE).textValue()), fullName);
+        }
         Entity entity = MekSummary.loadEntity(fullName);
         if (entity == null) {
             throw new IllegalArgumentException("Could not retrieve unit " + fullName + " from cache!");
         }
         return entity;
+    }
+
+    /**
+     * Loads a unit from a unit file kept with the scenario ({@code unitfile:}), for a design that is not in the unit
+     * list. {@link MMUReader} has already turned the path into one from the scenario's folder.
+     */
+    private Entity loadEntityFromFile(File unitFile, String fullName) {
+        try {
+            return new MekFileParser(unitFile).getEntity();
+        } catch (Exception exception) {
+            throw new IllegalArgumentException("Could not load unit " + fullName + " from " + unitFile, exception);
+        }
+    }
+
+    /**
+     * Sets the unit's quirks to exactly the ones listed in {@code quirks:}, by their option names. Quirks the unit's
+     * own file gives it and the list leaves out are switched off.
+     */
+    private void assignQuirks(Entity entity, JsonNode node) {
+        if (!node.has(QUIRKS)) {
+            return;
+        }
+        Set<String> wanted = new HashSet<>();
+        for (JsonNode quirkNode : node.get(QUIRKS)) {
+            String quirkName = quirkNode.asText();
+            if (entity.getQuirks().getOption(quirkName) == null) {
+                throw new IllegalArgumentException("Unknown quirk " + quirkName + " for " + entity);
+            }
+            wanted.add(quirkName);
+        }
+        for (IOption quirk : entity.getQuirks().getOptionsList()) {
+            if (quirk.getType() == IOption.BOOLEAN) {
+                quirk.setValue(wanted.contains(quirk.getName()));
+            }
+        }
     }
 
     private void assignPosition(Entity entity, JsonNode node) {

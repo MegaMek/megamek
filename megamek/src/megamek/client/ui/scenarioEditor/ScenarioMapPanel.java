@@ -111,6 +111,7 @@ final class ScenarioMapPanel extends JComponent {
     private static final int EDGE_DEPTH_HEXES = 3;
     private static final int ZONE_ALPHA = 60;
     private static final int RING_ALPHA = 70;
+    private static final double MIN_SCALE = 0.05;
     private static final double MAX_SCALE = 3.0;
     private static final double COS_30 = Math.sqrt(3) / 2;
     private static final Color SELECTION_COLOR = new Color(255, 221, 51);
@@ -199,7 +200,7 @@ final class ScenarioMapPanel extends JComponent {
         }
         double fitWidth = (double) getWidth() / boardImage.getWidth();
         double fitHeight = (double) getHeight() / boardImage.getHeight();
-        return Math.max(0.05, Math.min(MAX_SCALE, Math.min(fitWidth, fitHeight)));
+        return Math.clamp(Math.min(fitWidth, fitHeight), MIN_SCALE, MAX_SCALE);
     }
 
     private int offsetX() {
@@ -234,10 +235,10 @@ final class ScenarioMapPanel extends JComponent {
         double nearestDistance = side;
         for (int column = guessColumn - 1; column <= (guessColumn + 1); column++) {
             for (int row = guessRow - 1; row <= (guessRow + 1); row++) {
-                if ((column < 0) || (row < 0) || (column >= board.getWidth()) || (row >= board.getHeight())) {
+                HexPosition candidate = new HexPosition(column + 1, row + 1);
+                if (!isOnBoard(candidate)) {
                     continue;
                 }
-                HexPosition candidate = new HexPosition(column + 1, row + 1);
                 double distance = centerOf(candidate).distance(point);
                 if (distance < nearestDistance) {
                     nearestDistance = distance;
@@ -268,8 +269,12 @@ final class ScenarioMapPanel extends JComponent {
     }
 
     private boolean isOnBoard(HexPosition hex) {
-        return (board != null) && (hex.x() >= 1) && (hex.y() >= 1) && (hex.x() <= board.getWidth())
-              && (hex.y() <= board.getHeight());
+        if (board == null) {
+            return false;
+        }
+        boolean isColumnOnBoard = (hex.x() >= 1) && (hex.x() <= board.getWidth());
+        boolean isRowOnBoard = (hex.y() >= 1) && (hex.y() <= board.getHeight());
+        return isColumnOnBoard && isRowOnBoard;
     }
 
     private Polygon hexShape(HexPosition hex) {

@@ -134,6 +134,28 @@ class ScenarioKeysTest {
     }
 
     @Test
+    void keysWrittenInAnotherCaseAreRenamedSoTheLoaderReadsThem() throws Exception {
+        JsonNode scenario = YAML.readTree(WELL_FORMED.replace("controlRadius: 1", "controlradius: 1")
+              .replace("forcedwithdraw: false", "ForcedWithdraw: false"));
+
+        List<String> renamed = ScenarioKeyChecker.fixKeyCase(scenario);
+
+        assertEquals(List.of("factions[0].bot.ForcedWithdraw -> forcedwithdraw",
+              "factions[0].objectives[0].controlradius -> controlRadius"), renamed);
+        assertEquals(1, scenario.get("factions").get(0).get("objectives").get(0).get("controlRadius").asInt());
+        assertEquals(List.of(), ScenarioKeyChecker.findUnknownKeys(scenario));
+    }
+
+    @Test
+    void keyInAnotherCaseIsLeftAloneWhenTheProperOneIsThereToo() throws Exception {
+        JsonNode scenario = YAML.readTree(WELL_FORMED.replace("controlRadius: 1", "controlRadius: 1\n"
+              + "    controlradius: 2"));
+
+        assertEquals(List.of(), ScenarioKeyChecker.fixKeyCase(scenario));
+        assertEquals(1, scenario.get("factions").get(0).get("objectives").get(0).get("controlRadius").asInt());
+    }
+
+    @Test
     void keyInTheWrongBlockIsUnknownThere() throws Exception {
         JsonNode scenario = YAML.readTree(WELL_FORMED.replace("- name: Defenders", "- name: Defenders\n"
               + "  facing: 3"));

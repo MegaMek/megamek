@@ -66,14 +66,15 @@ final class ScenarioLinksWriter {
         List<Integer> companyMasters = new ArrayList<>();
         for (Entity unit : units) {
             Entity master = unit.getC3Master();
-            boolean hasMasterInFile = (master != null) && (master.getId() != unit.getId()) && units.contains(master);
+            boolean hasOtherUnitAsMaster = (master != null) && (master.getId() != unit.getId());
+            boolean hasMasterInFile = hasOtherUnitAsMaster && units.contains(master);
             if (hasMasterInFile) {
-                slavesByMaster.computeIfAbsent(master.getId(), id -> new ArrayList<>()).add(unit.getId() + idShift);
+                slavesByMaster.computeIfAbsent(master.getId(), masterId -> new ArrayList<>()).add(unit.getId() + idShift);
                 if (unit.hasC3M() && !companyMasters.contains(master.getId())) {
                     companyMasters.add(master.getId());
                 }
             } else if (unit.hasNhC3() && (unit.getC3NetId() != null)) {
-                membersByNetwork.computeIfAbsent(unit.getC3NetId(), id -> new ArrayList<>())
+                membersByNetwork.computeIfAbsent(unit.getC3NetId(), networkId -> new ArrayList<>())
                       .add(unit.getId() + idShift);
             }
         }
@@ -119,7 +120,7 @@ final class ScenarioLinksWriter {
         for (Entity unit : units) {
             int carrierId = unit.getTransportId();
             if (carrierId != Entity.NONE) {
-                carriedByCarrier.computeIfAbsent(carrierId + idShift, id -> new ArrayList<>())
+                carriedByCarrier.computeIfAbsent(carrierId + idShift, carrier -> new ArrayList<>())
                       .add(unit.getId() + idShift);
             }
         }

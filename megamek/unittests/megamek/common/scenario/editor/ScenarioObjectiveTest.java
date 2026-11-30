@@ -45,6 +45,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import megamek.common.board.Board;
+import megamek.common.board.Coords;
+import megamek.common.game.Game;
+import megamek.common.scenario.ScenarioLoader;
 import megamek.common.scenario.editor.ScenarioObjective.Scheme;
 import megamek.common.scenario.editor.ScenarioProblem.Kind;
 import org.junit.jupiter.api.Test;
@@ -163,6 +166,53 @@ class ScenarioObjectiveTest {
         ScenarioProblem result = ScenarioChecker.loadCheck(document, tempDir.toFile());
 
         assertEquals(Kind.LOADS, result.kind(), String.valueOf(result.arguments()));
+    }
+
+    @Test
+    void newFlagIsWrittenWithTheHexKeyThatCountsLikeTheBoard() throws Exception {
+        ScenarioDocument document = ScenarioDocument.fromYaml(WITH_OBJECTIVES);
+        ScenarioObjective relay = document.getFactions().get(1).addObjective("Comms Relay");
+        relay.setPosition(new HexPosition(9, 15));
+
+        assertTrue(document.toYaml().contains("hex: [9, 15]"), document.toYaml());
+        assertEquals(new HexPosition(9, 15), relay.getPosition());
+        assertEquals(new HexPosition(9, 15), firstObjective(document).getPosition(),
+              "and the old at: [8, 14] of the first flag is the same hex");
+    }
+
+    @Test
+    void hexKeyIsReadAsAListOrAsTheHexNumberInQuotes() throws Exception {
+        ScenarioDocument asList = ScenarioDocument.fromYaml(WITH_OBJECTIVES.replace("at: [ 8, 14 ]",
+              "hex: [ 9, 15 ]"));
+        ScenarioDocument asNumber = ScenarioDocument.fromYaml(WITH_OBJECTIVES.replace("at: [ 8, 14 ]",
+              "hex: \"0915\""));
+
+        assertEquals(new HexPosition(9, 15), firstObjective(asList).getPosition());
+        assertEquals(new HexPosition(9, 15), firstObjective(asNumber).getPosition());
+    }
+
+    @Test
+    void loaderPutsAHexKeyFlagOnTheHexTheBoardShows() throws Exception {
+        Files.copy(TEST_BOARD.toPath(), tempDir.resolve(TEST_BOARD.getName()));
+        File file = tempDir.resolve("hex.mms").toFile();
+        Files.writeString(file.toPath(), WITH_OBJECTIVES.replace("board.board", TEST_BOARD.getName())
+              .replace("at: [ 8, 14 ]", "hex: \"0304\""));
+
+        Game game = (Game) new ScenarioLoader(file).load().createGame();
+
+        assertEquals(1, game.getGroundObjects(new Coords(2, 3)).size(), "hex 0304 is column 3, row 4");
+    }
+
+    @Test
+    void bareHexNumberIsRefusedBecauseYamlMayReadItInBaseEight() throws Exception {
+        Files.copy(TEST_BOARD.toPath(), tempDir.resolve(TEST_BOARD.getName()));
+        File file = tempDir.resolve("bare.mms").toFile();
+        Files.writeString(file.toPath(), WITH_OBJECTIVES.replace("board.board", TEST_BOARD.getName())
+              .replace("at: [ 8, 14 ]", "hex: 0304"));
+
+        ScenarioProblem result = ScenarioChecker.loadCheck(ScenarioDocument.load(file), tempDir.toFile());
+
+        assertEquals(Kind.LOAD_FAILED, result.kind());
     }
 
     @Test

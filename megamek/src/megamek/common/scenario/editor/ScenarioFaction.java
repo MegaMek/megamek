@@ -96,7 +96,9 @@ public final class ScenarioFaction {
      */
     public boolean isDeployEdgeEditable() {
         JsonNode deployNode = node.get(DEPLOY);
-        return (deployNode == null) || deployNode.isTextual() || (deployNode.isObject() && !deployNode.has("area"));
+        boolean isMissingOrEdgeName = (deployNode == null) || deployNode.isTextual();
+        boolean isBlockWithoutArea = (deployNode != null) && deployNode.isObject() && !deployNode.has("area");
+        return isMissingOrEdgeName || isBlockWithoutArea;
     }
 
     /** @return the deploy edge, such as {@code N} or {@code SW (deep)}, or {@code null} when none is given */

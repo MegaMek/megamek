@@ -42,12 +42,16 @@ import jakarta.annotation.Nullable;
  * it. Setters change single keys; keys the editor does not show (payout, hold turns, variants and the rest) stay as
  * the file has them.
  *
- * <p>The file counts an objective's hex from zero ({@code at: [8, 14]} is hex 0915), unlike a unit's hex. This class
- * hides that: it gives and takes the hex as the board shows it.</p>
+ * <p>The file has two ways to give the hex: {@code hex: [9, 15]} counts from 1 as the board and a unit's hex do, and
+ * the older {@code at: [8, 14]} counts from 0. This class hides that: it gives and takes the hex as the board shows
+ * it.</p>
  */
 public final class ScenarioObjective {
 
     static final String NAME = "name";
+    /** The hex as the board shows it, counted from 1. */
+    static final String HEX = "hex";
+    /** The old way to give the hex, counted from 0. */
     static final String AT = "at";
     static final String X = "x";
     static final String Y = "y";
@@ -103,35 +107,42 @@ public final class ScenarioObjective {
      */
     @Nullable
     public HexPosition getPosition() {
-        JsonNode atNode = node.get(AT);
-        if ((atNode != null) && atNode.isArray() && (atNode.size() == 2) && atNode.get(0).canConvertToInt()
-              && atNode.get(1).canConvertToInt()) {
-            return new HexPosition(atNode.get(0).asInt() + 1, atNode.get(1).asInt() + 1);
+        JsonNode hexNode = node.get(HEX);
+        if (hexNode != null) {
+            HexPosition fromList = HexPosition.fromPair(hexNode, 0);
+            return (fromList != null) ? fromList : HexPosition.parse(hexNode.isTextual() ? hexNode.asText() : null);
         }
-        if ((atNode == null) && node.path(X).canConvertToInt() && node.path(Y).canConvertToInt()) {
-            return new HexPosition(node.get(X).asInt() + 1, node.get(Y).asInt() + 1);
+        if (node.has(AT)) {
+            return HexPosition.fromPair(node.get(AT), 1);
         }
-        return null;
+        boolean hasSeparateKeys = node.path(X).canConvertToInt() && node.path(Y).canConvertToInt();
+        return hasSeparateKeys ? new HexPosition(node.get(X).asInt() + 1, node.get(Y).asInt() + 1) : null;
     }
 
     /**
-     * Sets the flag's hex. A file that uses {@code x:} and {@code y:} keeps that form.
+     * Sets the flag's hex. A file that uses the old {@code at:} or {@code x:} and {@code y:}, which count from 0,
+     * keeps that form; a flag with no hex yet gets {@code hex:}, which counts from 1 as the board does.
      *
      * @param position the hex as the board shows it, or {@code null} to remove it
      */
     public void setPosition(@Nullable HexPosition position) {
         boolean usesSeparateKeys = !node.has(AT) && (node.has(X) || node.has(Y));
         if (position == null) {
+            node.remove(HEX);
             node.remove(AT);
             node.remove(X);
             node.remove(Y);
-        } else if (usesSeparateKeys) {
+        } else if (node.has(AT) && !node.has(HEX)) {
+            ArrayNode zeroBased = node.putArray(AT);
+            zeroBased.add(position.x() - 1);
+            zeroBased.add(position.y() - 1);
+        } else if (usesSeparateKeys && !node.has(HEX)) {
             node.put(X, position.x() - 1);
             node.put(Y, position.y() - 1);
         } else {
-            ArrayNode shortForm = node.putArray(AT);
-            shortForm.add(position.x() - 1);
-            shortForm.add(position.y() - 1);
+            ArrayNode asOnTheBoard = node.putArray(HEX);
+            asOnTheBoard.add(position.x());
+            asOnTheBoard.add(position.y());
         }
     }
 

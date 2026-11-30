@@ -32,6 +32,7 @@
  */
 package megamek.common.scenario.editor;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.annotation.Nullable;
 
 /**
@@ -54,16 +55,44 @@ public record HexPosition(int x, int y) {
             return null;
         }
         String digits = hexNumber.trim();
-        if ((digits.length() < 4) || ((digits.length() % 2) != 0) || !isAllDigits(digits)) {
+        boolean hasHexNumberLength = (digits.length() >= 4) && ((digits.length() % 2) == 0);
+        if (!hasHexNumberLength || !isAllDigits(digits)) {
             return null;
         }
         int half = digits.length() / 2;
-        int column = Integer.parseInt(digits.substring(0, half));
-        int row = Integer.parseInt(digits.substring(half));
+        int column;
+        int row;
+        try {
+            column = Integer.parseInt(digits.substring(0, half));
+            row = Integer.parseInt(digits.substring(half));
+        } catch (NumberFormatException exception) {
+            // all digits, but too many of them to be a number
+            return null;
+        }
         if ((column < 1) || (row < 1)) {
             return null;
         }
         return new HexPosition(column, row);
+    }
+
+    /**
+     * Reads a hex written as a list of two whole numbers, such as {@code [ 8, 16 ]}.
+     *
+     * @param pairNode the node to read, or {@code null}
+     * @param shift    what to add to each number: 0 when the file counts from 1 as the board does, 1 when it
+     *                 counts from 0
+     *
+     * @return the hex as the board shows it, or {@code null} when the node is not such a list
+     */
+    @Nullable
+    static HexPosition fromPair(@Nullable JsonNode pairNode, int shift) {
+        boolean isPair = (pairNode != null) && pairNode.isArray() && (pairNode.size() == 2);
+        if (!isPair) {
+            return null;
+        }
+        boolean hasWholeNumbers = pairNode.get(0).canConvertToInt() && pairNode.get(1).canConvertToInt();
+        return hasWholeNumbers ? new HexPosition(pairNode.get(0).asInt() + shift, pairNode.get(1).asInt() + shift)
+              : null;
     }
 
     private static boolean isAllDigits(String text) {

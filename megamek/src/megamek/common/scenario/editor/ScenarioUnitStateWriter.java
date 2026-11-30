@@ -32,13 +32,19 @@
  */
 package megamek.common.scenario.editor;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import jakarta.annotation.Nullable;
 import megamek.common.CriticalSlot;
 import megamek.common.equipment.AmmoMounted;
 import megamek.common.equipment.BombLoadout;
 import megamek.common.equipment.Mounted;
 import megamek.common.equipment.enums.BombType.BombTypeEnum;
+import megamek.common.options.IOption;
 import megamek.common.units.Entity;
 import megamek.common.units.IAero;
 import megamek.common.units.IBomber;
@@ -141,6 +147,39 @@ final class ScenarioUnitStateWriter {
         if (unit instanceof Mek) {
             writeAmmo(unitNode, unit);
         }
+    }
+
+    /**
+     * Writes the unit's quirks when they differ from the ones its own file gives it, so a quirk added or removed in
+     * the lobby survives.
+     *
+     * @param unitNode the unit's node in the scenario
+     * @param unit     the unit as the lobby has it
+     * @param fresh    the same unit as it loads from the unit list, or {@code null} when it cannot be loaded
+     */
+    static void writeQuirks(ObjectNode unitNode, Entity unit, @Nullable Entity fresh) {
+        if (fresh == null) {
+            return;
+        }
+        List<String> quirksNow = activeQuirks(unit);
+        if (quirksNow.equals(activeQuirks(fresh))) {
+            return;
+        }
+        ArrayNode quirksNode = unitNode.putArray("quirks");
+        for (String quirkName : quirksNow) {
+            quirksNode.add(quirkName);
+        }
+    }
+
+    private static List<String> activeQuirks(Entity unit) {
+        List<String> names = new ArrayList<>();
+        for (IOption quirk : unit.getQuirks().getOptionsList()) {
+            if ((quirk.getType() == IOption.BOOLEAN) && quirk.booleanValue()) {
+                names.add(quirk.getName());
+            }
+        }
+        Collections.sort(names);
+        return names;
     }
 
     /** A location the unit does not have at all reports a negative full value; that is not damage. */

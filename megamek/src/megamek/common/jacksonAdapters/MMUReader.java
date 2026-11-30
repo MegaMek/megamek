@@ -156,6 +156,14 @@ public final class MMUReader {
             }
         }
 
+        if (node.hasNonNull(EntityDeserializer.UNIT_FILE) && (node instanceof ObjectNode unitNode)) {
+            // a unit file is kept with the scenario; the unit reader does not know where the scenario is
+            File unitFile = new File(node.get(EntityDeserializer.UNIT_FILE).textValue());
+            if (!unitFile.isAbsolute()) {
+                unitNode.put(EntityDeserializer.UNIT_FILE, new File(currentDirectory, unitFile.getPath()).getPath());
+            }
+        }
+
         if (objectType != null) {
             // When the object type such as AlphaStrikeElement.class is given, read it directly as such an object
             return List.of(yamlMapper.treeToValue(node, objectType));

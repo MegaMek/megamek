@@ -141,14 +141,13 @@ public final class ScenarioUnit {
         if (atNode == null) {
             return null;
         }
-        if (atNode.isArray() && (atNode.size() == 2) && atNode.get(0).canConvertToInt()
-              && atNode.get(1).canConvertToInt()) {
-            return new HexPosition(atNode.get(0).asInt(), atNode.get(1).asInt());
+        HexPosition fromList = HexPosition.fromPair(atNode, 0);
+        if (fromList != null) {
+            return fromList;
         }
-        if (atNode.isObject() && atNode.path(X).canConvertToInt() && atNode.path(Y).canConvertToInt()) {
-            return new HexPosition(atNode.get(X).asInt(), atNode.get(Y).asInt());
-        }
-        return null;
+        boolean hasBothNumbers = atNode.path(X).canConvertToInt() && atNode.path(Y).canConvertToInt();
+        return (atNode.isObject() && hasBothNumbers) ? new HexPosition(atNode.get(X).asInt(), atNode.get(Y).asInt())
+              : null;
     }
 
     /**

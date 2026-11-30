@@ -138,6 +138,11 @@ public class ScenarioV2 implements Scenario {
     ScenarioV2(File scenariofile) throws IOException {
         this.scenariofile = scenariofile;
         node = yamlMapper.readTree(scenariofile);
+        List<String> renamedKeys = ScenarioKeyChecker.fixKeyCase(node);
+        if (!renamedKeys.isEmpty()) {
+            logger.info("[ScenarioKeys] {}: read {} key(s) written in another case: {}", scenariofile.getName(),
+                  renamedKeys.size(), renamedKeys);
+        }
     }
 
     @Override
@@ -294,21 +299,10 @@ public class ScenarioV2 implements Scenario {
      */
     private void warnAboutUnknownKeys() {
         List<ScenarioKeyChecker.UnknownKey> unknownKeys = ScenarioKeyChecker.findUnknownKeys(node);
-        if (unknownKeys.isEmpty()) {
-            return;
+        if (!unknownKeys.isEmpty()) {
+            logger.warn("[ScenarioKeys] {} has {} key(s) the loader does not know and ignores: {}",
+                  scenariofile.getName(), unknownKeys.size(), ScenarioKeyChecker.describe(unknownKeys));
         }
-        StringBuilder list = new StringBuilder();
-        for (ScenarioKeyChecker.UnknownKey unknownKey : unknownKeys) {
-            if (!list.isEmpty()) {
-                list.append(", ");
-            }
-            list.append(unknownKey.location());
-            if (unknownKey.suggestion() != null) {
-                list.append(" (did you mean ").append(unknownKey.suggestion()).append("?)");
-            }
-        }
-        logger.warn("[ScenarioKeys] {} has {} key(s) the loader does not know and ignores: {}",
-              scenariofile.getName(), unknownKeys.size(), list);
     }
 
     /**

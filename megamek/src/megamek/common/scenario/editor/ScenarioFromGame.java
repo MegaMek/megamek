@@ -58,6 +58,7 @@ import megamek.common.icons.Camouflage;
 import megamek.common.icons.Portrait;
 import megamek.common.interfaces.IStartingPositions;
 import megamek.common.loaders.MapSettings;
+import megamek.common.loaders.MekSummary;
 import megamek.common.loaders.MekSummaryCache;
 import megamek.common.options.GameOptions;
 import megamek.common.options.IBasicOption;
@@ -88,6 +89,7 @@ public final class ScenarioFromGame {
     private static final String SCENARIO_SUFFIX = ".mms";
     private static final String BOARD_SUFFIX = ".board";
     private static final String OPTIONS_SUFFIX = "_options.xml";
+    private static final String UNITS_SUFFIX = "_units";
     private static final int DEFAULT_START_WIDTH = 3;
     /** Lobby ids start at 0, which the editor reads as "no id", so every id in the file is one higher. */
     private static final int ID_SHIFT = 1;
@@ -106,13 +108,9 @@ public final class ScenarioFromGame {
         MINEFIELDS,
         /** A bot runs on another computer, so its settings are not known here and were not saved. Argument: the bot. */
         BOT_SETTINGS,
-        /** A unit is not in the unit list under its name, so the scenario will not load it. Argument: the unit. */
+        /** A unit is not in the unit list and its design could not be saved as a file either. Argument: the unit. */
         UNIT_NOT_IN_LIST,
-        /** A unit has more than one crew member; only the first was saved. Argument: the unit. */
-        EXTRA_CREW,
-        /** A unit's own camo was not saved; it uses its side's. Argument: the unit. */
-        UNIT_CAMO,
-        /** Changes made in a unit's Customize window, other than the pilot, were not saved. */
+        /** Ammo types and weapon settings changed in a unit's Customize window were not saved. */
         CUSTOMIZATION
     }
 
@@ -166,6 +164,7 @@ public final class ScenarioFromGame {
     private final List<Note> notes = new ArrayList<>();
     private final Set<NoteKind> generalNotes = new HashSet<>();
     private final List<Entity> writtenUnits = new ArrayList<>();
+    private File unitFolder = new File(".");
 
     private ScenarioFromGame(Game game, MapSettings mapSettings, Settings settings) {
         this.game = game;
@@ -208,6 +207,7 @@ public final class ScenarioFromGame {
     }
 
     private ObjectNode buildTree(File target) throws IOException {
+        unitFolder = new File(target.getAbsoluteFile().getParentFile(), baseName(target) + UNITS_SUFFIX);
         ObjectNode root = NODES.objectNode();
         root.put(Scenario.MMS_VERSION, 2);
         root.put(Scenario.NAME, settings.name().trim());
@@ -398,7 +398,18 @@ public final class ScenarioFromGame {
         unitNode.put(ScenarioUnit.ID, unit.getId() + ID_SHIFT);
         writtenUnits.add(unit);
         if (MekSummaryCache.getInstance().getMek(fullName) == null) {
-            notes.add(new Note(NoteKind.UNIT_NOT_IN_LIST, fullName));
+            String unitFile = ScenarioUnitFileWriter.write(unit, fullName, unitFolder);
+            if (unitFile == null) {
+                notes.add(new Note(NoteKind.UNIT_NOT_IN_LIST, fullName));
+            } else {
+                unitNode.put("unitfile", unitFolder.getName() + "/" + unitFile);
+            }
+        } else {
+            ScenarioUnitStateWriter.writeQuirks(unitNode, unit, MekSummary.loadEntity(fullName));
+        }
+        if (!unit.getCamouflage().hasDefaultCategory()) {
+            unitNode.put(Scenario.PARAM_CAMO,
+                  iconPath(unit.getCamouflage().getCategory(), unit.getCamouflage().getFilename()));
         }
         if (unit.getDeployRound() > 0) {
             unitNode.put(ScenarioUnit.DEPLOYMENT_ROUND, unit.getDeployRound());
@@ -417,20 +428,17 @@ public final class ScenarioFromGame {
             unitNode.put(ScenarioUnit.STATUS, ScenarioUnit.Status.HIDDEN.fileWord());
         }
         ScenarioUnitStateWriter.writePlacement(unitNode, unit, mapSettings.getMedium() == MapSettings.MEDIUM_GROUND);
-        writeCrew(unitNode, unit, fullName);
+        writeCrew(unitNode, unit);
         ScenarioUnitStateWriter.writeBombs(unitNode, unit);
         ScenarioUnitStateWriter.writeDamage(unitNode, unit);
-        noteWhatAUnitLoses(unit, fullName);
+        noteWhatAUnitLoses();
         return unitNode;
     }
 
-    private void writeCrew(ObjectNode unitNode, Entity unit, String fullName) {
+    private void writeCrew(ObjectNode unitNode, Entity unit) {
         Crew crew = unit.getCrew();
         if (crew == null) {
             return;
-        }
-        if (crew.getSlotCount() > 1) {
-            notes.add(new Note(NoteKind.EXTRA_CREW, fullName));
         }
         ObjectNode crewNode = unitNode.putObject("crew");
         crewNode.put("name", crew.getName(0));
@@ -457,6 +465,21 @@ public final class ScenarioFromGame {
         }
         if (!abilities.isEmpty()) {
             crewNode.set("abilities", abilities);
+        }
+        if (crew.getSlotCount() > 1) {
+            ArrayNode others = crewNode.putArray("others");
+            for (int seat = 1; seat < crew.getSlotCount(); seat++) {
+                ObjectNode member = others.addObject();
+                member.put("name", crew.getName(seat));
+                if (!crew.getNickname(seat).isBlank()) {
+                    member.put("callsign", crew.getNickname(seat));
+                }
+                member.put("gunnery", crew.getGunnery(seat));
+                member.put("piloting", crew.getPiloting(seat));
+                if (crew.getHits(seat) > 0) {
+                    member.put("hits", crew.getHits(seat));
+                }
+            }
         }
     }
 
@@ -486,10 +509,7 @@ public final class ScenarioFromGame {
         }
     }
 
-    private void noteWhatAUnitLoses(Entity unit, String fullName) {
-        if (!unit.getCamouflage().hasDefaultCategory()) {
-            notes.add(new Note(NoteKind.UNIT_CAMO, fullName));
-        }
+    private void noteWhatAUnitLoses() {
         if (generalNotes.add(NoteKind.CUSTOMIZATION)) {
             notes.add(new Note(NoteKind.CUSTOMIZATION, ""));
         }

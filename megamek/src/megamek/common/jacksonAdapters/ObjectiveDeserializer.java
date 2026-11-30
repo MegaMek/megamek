@@ -71,6 +71,8 @@ public final class ObjectiveDeserializer {
 
     private static final String NAME = "name";
     private static final String AT = "at";
+    /** The hex as the board shows it, counted from 1; {@code at} counts from 0. */
+    private static final String HEX = "hex";
     private static final String X = "x";
     private static final String Y = "y";
     private static final String CONTROL_RADIUS = "controlRadius";
@@ -182,6 +184,9 @@ public final class ObjectiveDeserializer {
 
     private static Coords readPosition(ObjectiveMarker marker, JsonNode node) {
         try {
+            if (node.has(HEX)) {
+                return CoordsDeserializer.parseHex(node.get(HEX));
+            }
             if (node.has(AT)) {
                 List<Integer> xyList = new ArrayList<>();
                 node.get(AT).elements().forEachRemaining(coordinateNode -> xyList.add(coordinateNode.asInt()));

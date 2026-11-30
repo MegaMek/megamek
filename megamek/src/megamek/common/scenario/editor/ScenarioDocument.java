@@ -38,6 +38,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -65,6 +67,9 @@ public final class ScenarioDocument {
     static final String PARAM_MAP = "map";
     static final String PARAM_MAPS = "maps";
     static final String MAP_FILE = "file";
+    /** The keys whose value names a file: a board, a list of boards, game options, a unit file and so on. */
+    private static final Set<String> FILE_KEYS = Set.of(PARAM_MAP, PARAM_MAPS, MAP_FILE, "boards", "surprise",
+          "unitfile", "include", "camo", "image");
 
     private static final ObjectMapper YAML_MAPPER = new ObjectMapper(new YAMLFactory());
 
@@ -260,6 +265,47 @@ public final class ScenarioDocument {
             return BoardDeserializer.parse(mapNode.deepCopy(), basePath);
         } catch (RuntimeException exception) {
             throw new ScenarioEditorException(String.valueOf(exception.getMessage()), exception);
+        }
+    }
+
+    /**
+     * Finds the files this scenario names that sit in its own folder: boards, the game options file, unit files,
+     * included unit lists and camo images. A file it names that is not there (a board from the boards folder, a camo
+     * from the camo folder) is not listed.
+     *
+     * @param directory the folder the scenario is saved in
+     *
+     * @return the files' paths from that folder, with forward slashes, each once, in the order found
+     */
+    public List<String> filesBesideTheScenario(File directory) {
+        List<String> named = new ArrayList<>();
+        collectNamedFiles(root, false, named);
+        List<String> found = new ArrayList<>();
+        for (String name : named) {
+            String relativePath = name.replace('\\', '/');
+            boolean isInsideFolder = !relativePath.startsWith("/") && !relativePath.contains("..");
+            if (isInsideFolder && !found.contains(relativePath) && new File(directory, relativePath).isFile()) {
+                found.add(relativePath);
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Collects the values of the keys that name a file. Under such a key a text names a file, alone or in a list;
+     * elsewhere a text is just a text.
+     */
+    private static void collectNamedFiles(JsonNode node, boolean isUnderFileKey, List<String> named) {
+        if (node.isTextual() && isUnderFileKey) {
+            named.add(node.asText());
+        } else if (node.isArray()) {
+            for (JsonNode element : node) {
+                collectNamedFiles(element, isUnderFileKey, named);
+            }
+        } else if (node.isObject()) {
+            for (Map.Entry<String, JsonNode> entry : node.properties()) {
+                collectNamedFiles(entry.getValue(), FILE_KEYS.contains(entry.getKey()), named);
+            }
         }
     }
 

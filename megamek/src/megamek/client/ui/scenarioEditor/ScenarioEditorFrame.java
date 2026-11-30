@@ -91,6 +91,7 @@ import megamek.common.scenario.editor.ScenarioChecker;
 import megamek.common.scenario.editor.ScenarioDocument;
 import megamek.common.scenario.editor.ScenarioEditorException;
 import megamek.common.scenario.editor.ScenarioFaction;
+import megamek.common.scenario.editor.ScenarioPack;
 import megamek.common.scenario.editor.ScenarioProblem;
 import megamek.logging.MMLogger;
 
@@ -184,6 +185,9 @@ public final class ScenarioEditorFrame extends JFrame {
         fileMenu.add(menuItem("ScenarioEditor.open", KeyEvent.VK_O, event -> openScenario()));
         fileMenu.add(menuItem("ScenarioEditor.save", KeyEvent.VK_S, event -> save()));
         fileMenu.add(menuItem("ScenarioEditor.saveAs", 0, event -> saveAs()));
+        fileMenu.addSeparator();
+        fileMenu.add(menuItem("ScenarioEditor.openPack", 0, event -> openPack()));
+        fileMenu.add(menuItem("ScenarioEditor.exportPack", 0, event -> exportPack()));
         fileMenu.addSeparator();
         fileMenu.add(menuItem("ScenarioEditor.close", 0, event -> closeEditor()));
         JMenuBar menuBar = new JMenuBar();
@@ -521,6 +525,70 @@ public final class ScenarioEditorFrame extends JFrame {
                   Messages.getString("ScenarioEditor.openFailed", chosen.getName(), exception.getMessage()),
                   Messages.getString("ScenarioEditor.openFailed.title"), JOptionPane.ERROR_MESSAGE);
         }
+    }
+
+    /** Unpacks a scenario pack into a folder of its own in the scenarios folder and opens the scenario. */
+    private void openPack() {
+        if (!confirmUnsavedChanges()) {
+            return;
+        }
+        JFileChooser chooser = packChooser();
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        File pack = chooser.getSelectedFile();
+        String folderName = pack.getName().replaceFirst("(?i)\\.zip$", "");
+        File folder = new File(Configuration.scenariosDir(), folderName);
+        if (folder.exists()) {
+            LOGGER.info("[ScenarioEditor] Pack {} not opened: the folder {} exists", pack, folder);
+            JOptionPane.showMessageDialog(this, Messages.getString("ScenarioEditor.pack.folderExists", folderName),
+                  Messages.getString("ScenarioEditor.pack.exported.title"), JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        try {
+            File scenario = ScenarioPack.unpack(pack, folder);
+            showDocument(ScenarioDocument.load(scenario), scenario);
+            LOGGER.info("[ScenarioEditor] Opened pack {} as {}", pack, scenario);
+        } catch (IOException | ScenarioEditorException exception) {
+            LOGGER.info("[ScenarioEditor] Could not open pack {}: {}", pack, exception.getMessage());
+            JOptionPane.showMessageDialog(this,
+                  Messages.getString("ScenarioEditor.pack.failed", String.valueOf(exception.getMessage())),
+                  Messages.getString("ScenarioEditor.pack.exported.title"), JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    /** Writes the saved scenario and the files it needs from its folder into one zip file. */
+    private void exportPack() {
+        File file = session.file();
+        if (isDirty || (file == null)) {
+            JOptionPane.showMessageDialog(this, Messages.getString("ScenarioEditor.pack.saveFirst"),
+                  Messages.getString("ScenarioEditor.pack.exported.title"), JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        JFileChooser chooser = packChooser();
+        chooser.setSelectedFile(new File(file.getName().replaceFirst("(?i)\\.mms$", "") + ".zip"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        File pack = chooser.getSelectedFile();
+        try {
+            List<String> packed = ScenarioPack.pack(file, pack);
+            JOptionPane.showMessageDialog(this, Messages.getString("ScenarioEditor.pack.exported", packed.size(),
+                        pack.getName(), String.join("\n", packed)),
+                  Messages.getString("ScenarioEditor.pack.exported.title"), JOptionPane.INFORMATION_MESSAGE);
+        } catch (IOException | ScenarioEditorException exception) {
+            LOGGER.info("[ScenarioEditor] Could not write pack {}: {}", pack, exception.getMessage());
+            JOptionPane.showMessageDialog(this,
+                  Messages.getString("ScenarioEditor.pack.failed", String.valueOf(exception.getMessage())),
+                  Messages.getString("ScenarioEditor.pack.exported.title"), JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private JFileChooser packChooser() {
+        JFileChooser chooser = new JFileChooser(Configuration.scenariosDir());
+        chooser.setFileFilter(new FileNameExtensionFilter(Messages.getString("ScenarioEditor.pack.fileFilter"),
+              "zip"));
+        return chooser;
     }
 
     /** @return {@code true} when the scenario was saved */

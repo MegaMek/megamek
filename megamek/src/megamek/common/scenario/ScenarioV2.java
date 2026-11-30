@@ -193,6 +193,7 @@ public class ScenarioV2 implements Scenario {
     @Override
     public IGame createGame() throws IOException, ScenarioLoaderException {
         logger.info("Loading scenario from {}", scenariofile);
+        warnAboutUnknownKeys();
         IGame game = selectGameType();
         game.setPhase(GamePhase.STARTING_SCENARIO);
         parseOptions(game);
@@ -285,6 +286,29 @@ public class ScenarioV2 implements Scenario {
         // TODO: check the game for inconsistencies such as units outside board
         // coordinates
         return game;
+    }
+
+    /**
+     * A key the loader does not know is ignored, so a typo or a key in the wrong block quietly does nothing. This
+     * names every such key once, with the key that was probably meant.
+     */
+    private void warnAboutUnknownKeys() {
+        List<ScenarioKeyChecker.UnknownKey> unknownKeys = ScenarioKeyChecker.findUnknownKeys(node);
+        if (unknownKeys.isEmpty()) {
+            return;
+        }
+        StringBuilder list = new StringBuilder();
+        for (ScenarioKeyChecker.UnknownKey unknownKey : unknownKeys) {
+            if (!list.isEmpty()) {
+                list.append(", ");
+            }
+            list.append(unknownKey.location());
+            if (unknownKey.suggestion() != null) {
+                list.append(" (did you mean ").append(unknownKey.suggestion()).append("?)");
+            }
+        }
+        logger.warn("[ScenarioKeys] {} has {} key(s) the loader does not know and ignores: {}",
+              scenariofile.getName(), unknownKeys.size(), list);
     }
 
     /**

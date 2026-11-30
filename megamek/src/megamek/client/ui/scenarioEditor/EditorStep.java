@@ -66,7 +66,7 @@ enum EditorStep {
      */
     static EditorStep of(ScenarioProblem.Kind kind) {
         return switch (kind) {
-            case NO_NAME, COMMENTS_DROPPED, LOAD_FAILED, LOADS -> STORY;
+            case NO_NAME, COMMENTS_DROPPED, LOAD_FAILED, LOADS, UNKNOWN_KEY, UNKNOWN_KEY_WITH_SUGGESTION -> STORY;
             case NO_MAP -> BATTLEFIELD;
             case NO_FACTIONS, FACTION_NO_NAME, DUPLICATE_FACTION_NAME, FACTION_NO_UNITS, UNIT_NO_NAME,
                  UNIT_NOT_FOUND, DUPLICATE_UNIT_ID -> FORCES;

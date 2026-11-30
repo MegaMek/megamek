@@ -67,6 +67,8 @@ public record ScenarioProblem(Kind kind, List<String> arguments) {
         OBJECTIVE_NO_NAME(Severity.ERROR),
         OBJECTIVE_NO_HEX(Severity.ERROR),
         OBJECTIVES_SHARE_HEX(Severity.ERROR),
+        UNKNOWN_KEY(Severity.WARNING),
+        UNKNOWN_KEY_WITH_SUGGESTION(Severity.WARNING),
         COMMENTS_DROPPED(Severity.INFO),
         LOAD_FAILED(Severity.ERROR),
         LOADS(Severity.INFO);

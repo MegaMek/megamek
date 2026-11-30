@@ -42,11 +42,28 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import megamek.client.bot.AIType;
+import megamek.client.bot.princess.BehaviorSettings;
+import megamek.client.bot.princess.CardinalEdge;
+import megamek.client.bot.princess.CombatPosture;
 import megamek.common.Configuration;
+import megamek.common.CriticalSlot;
+import megamek.common.OffBoardDirection;
 import megamek.common.Player;
+import megamek.common.board.Board;
+import megamek.common.board.Coords;
+import megamek.common.equipment.AmmoMounted;
+import megamek.common.equipment.BombLoadout;
 import megamek.common.equipment.EquipmentType;
+import megamek.common.equipment.enums.BombType.BombTypeEnum;
 import megamek.common.game.Game;
+import megamek.common.jacksonAdapters.BotParser;
+import megamek.common.jacksonAdapters.BotParser.PrincessRecord;
 import megamek.common.loaders.MapSettings;
 import megamek.common.loaders.MekFileParser;
 import megamek.common.loaders.MekSummary;
@@ -57,11 +74,15 @@ import megamek.common.planetaryConditions.Weather;
 import megamek.common.planetaryConditions.Wind;
 import megamek.common.scenario.Scenario;
 import megamek.common.scenario.ScenarioLoader;
+import megamek.common.scenario.editor.ScenarioFromGame.BotSetup;
 import megamek.common.scenario.editor.ScenarioFromGame.Note;
 import megamek.common.scenario.editor.ScenarioFromGame.NoteKind;
 import megamek.common.scenario.editor.ScenarioFromGame.Result;
 import megamek.common.scenario.editor.ScenarioFromGame.Settings;
 import megamek.common.units.Entity;
+import megamek.common.units.IAero;
+import megamek.common.units.IBomber;
+import megamek.common.units.Mek;
 import megamek.server.ServerBoardHelper;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -195,6 +216,163 @@ class ScenarioFromGameTest {
         assertEquals(List.of(), ScenarioChecker.quickCheck(document, fullName -> true));
         assertEquals(1, document.getFactions().getFirst().getUnits().getFirst().getId(), "lobby id 0 becomes 1");
         assertEquals(1, document.loadBoards(tempDir.toFile()).size());
+    }
+
+    @Test
+    void unitStateAndLinksSurviveTheSave() throws Exception {
+        Game lobby = lobbyGame();
+        Player defenders = lobby.getPlayer(0);
+        Entity atlas = lobby.getEntity(0);
+        atlas.setArmor(atlas.getOArmor(Mek.LOC_CENTER_TORSO) - 7, Mek.LOC_CENTER_TORSO);
+        atlas.setInternal(atlas.getOInternal(Mek.LOC_LEFT_ARM) - 2, Mek.LOC_LEFT_ARM);
+        AmmoMounted firstBin = atlas.getAmmo().getFirst();
+        firstBin.setShotsLeft(3);
+
+        Entity master = loadUnit("Atlas AS7-CM");
+        master.setOwner(defenders);
+        master.setId(2);
+        lobby.addEntity(master);
+        Entity slave = loadUnit("Atlas AS7-C");
+        slave.setOwner(defenders);
+        slave.setId(3);
+        lobby.addEntity(slave);
+        slave.setC3Master(master, true);
+        Entity spotter = loadUnit("Locust LCT-1V");
+        spotter.setOwner(defenders);
+        spotter.setId(4);
+        spotter.setOffBoard(20, OffBoardDirection.SOUTH);
+        lobby.addEntity(spotter);
+        Entity fighter = loadUnit("Cheetah F-11");
+        fighter.setOwner(defenders);
+        fighter.setId(5);
+        fighter.setAltitude(4);
+        ((IAero) fighter).setCurrentVelocity(6);
+        lobby.addEntity(fighter);
+        File target = tempDir.resolve("State.mms").toFile();
+
+        Result result = ScenarioFromGame.write(lobby, mapSettings(), new Settings("State", "", true, 0), target);
+        Game loaded = (Game) loadScenario(result.scenarioFile()).createGame();
+
+        Entity loadedAtlas = loaded.getEntity(1);
+        assertEquals(atlas.getOArmor(Mek.LOC_CENTER_TORSO) - 7, loadedAtlas.getArmor(Mek.LOC_CENTER_TORSO));
+        assertEquals(atlas.getOInternal(Mek.LOC_LEFT_ARM) - 2, loadedAtlas.getInternal(Mek.LOC_LEFT_ARM));
+        assertEquals(atlas.getOArmor(Mek.LOC_HEAD), loadedAtlas.getArmor(Mek.LOC_HEAD), "untouched armor");
+        assertEquals(3, loadedAtlas.getAmmo().getFirst().getBaseShotsLeft());
+
+        Entity loadedSlave = loaded.getEntity(4);
+        assertNotNull(loadedSlave.getC3Master(), "the C3 slave is linked again");
+        assertEquals(3, loadedSlave.getC3Master().getId(), "to the master, whose file id is one higher");
+
+        Entity loadedSpotter = loaded.getEntity(5);
+        assertTrue(loadedSpotter.isOffBoard());
+        assertEquals(OffBoardDirection.SOUTH, loadedSpotter.getOffBoardDirection());
+        assertEquals(20, loadedSpotter.getOffBoardDistance());
+
+        Entity loadedFighter = loaded.getEntity(6);
+        assertEquals(4, loadedFighter.getAltitude());
+        assertEquals(6, ((IAero) loadedFighter).getCurrentVelocity());
+        assertEquals(List.of(), ScenarioFromGame.losses(result), "nothing of this is reported as lost any more");
+    }
+
+    @Test
+    void bombsAndCriticalHitsSurviveTheSave() throws Exception {
+        Game lobby = lobbyGame();
+        Entity atlas = lobby.getEntity(0);
+        int hitSlot = firstEquipmentSlot(atlas, Mek.LOC_RIGHT_TORSO);
+        atlas.getCritical(Mek.LOC_RIGHT_TORSO, hitSlot).setHit(true);
+        Entity fighter = loadUnit("Cheetah F-11");
+        fighter.setOwner(lobby.getPlayer(0));
+        fighter.setId(2);
+        BombLoadout bombs = new BombLoadout();
+        bombs.put(BombTypeEnum.HE, 2);
+        ((IBomber) fighter).setExtBombChoices(bombs);
+        lobby.addEntity(fighter);
+        File target = tempDir.resolve("Bombs.mms").toFile();
+
+        Result result = ScenarioFromGame.write(lobby, mapSettings(), new Settings("Bombs", "", true, 0), target);
+        Game loaded = (Game) loadScenario(result.scenarioFile()).createGame();
+
+        assertTrue(loaded.getEntity(1).getCritical(Mek.LOC_RIGHT_TORSO, hitSlot).isHit());
+        assertFalse(loaded.getEntity(1).getCritical(Mek.LOC_RIGHT_TORSO, hitSlot + 1).isHit());
+        JsonNode fighterNode = new ObjectMapper(new YAMLFactory()).readTree(result.scenarioFile())
+              .get("factions").get(0).get("units").get(1);
+        assertEquals(2, fighterNode.get("bombs").get("external").get("HE").asInt());
+        assertEquals(2, loaded.getEntity(3).getBombs().size(), "the loader mounted both bombs");
+    }
+
+    private static int firstEquipmentSlot(Entity unit, int location) {
+        for (int slot = 0; slot < unit.getNumberOfCriticalSlots(location); slot++) {
+            CriticalSlot criticalSlot = unit.getCritical(location, slot);
+            if ((criticalSlot != null) && (criticalSlot.getType() == CriticalSlot.TYPE_EQUIPMENT)) {
+                return slot;
+            }
+        }
+        throw new IllegalStateException("No equipment slot in location " + location);
+    }
+
+    @Test
+    void botSettingsAreWrittenAsTheLoaderReadsThem() throws Exception {
+        BehaviorSettings behavior = new BehaviorSettings();
+        behavior.setSelfPreservationIndex(8);
+        behavior.setBraveryIndex(2);
+        behavior.setForcedWithdrawal(false);
+        behavior.setRetreatEdge(CardinalEdge.EAST);
+        behavior.setCombatPosture(CombatPosture.DEFEND);
+        Game lobby = lobbyGame();
+        File target = tempDir.resolve("Bot.mms").toFile();
+
+        Result result = ScenarioFromGame.write(lobby, mapSettings(), new Settings("Bot", "", true, 0,
+              Map.of(1, new BotSetup(AIType.CASPAR, behavior))), target);
+
+        JsonNode botNode = new ObjectMapper(new YAMLFactory()).readTree(result.scenarioFile())
+              .get("factions").get(1).get("bot");
+        assertNotNull(botNode, "the second side carries a bot block");
+        PrincessRecord read = (PrincessRecord) BotParser.parse(botNode);
+        assertEquals(AIType.CASPAR, read.aiType());
+        assertEquals(8, read.behaviorSettings().getSelfPreservationIndex());
+        assertEquals(2, read.behaviorSettings().getBraveryIndex());
+        assertFalse(read.behaviorSettings().isForcedWithdrawal());
+        assertEquals(CardinalEdge.EAST, read.behaviorSettings().getRetreatEdge());
+        assertEquals(CombatPosture.DEFEND, read.behaviorSettings().getCombatPosture());
+        assertEquals(behavior.getFallShameIndex(), read.behaviorSettings().getFallShameIndex());
+        loadScenario(result.scenarioFile()).createGame();
+    }
+
+    @Test
+    void customStartRectangleBecomesADeploymentArea() throws Exception {
+        Game lobby = lobbyGame();
+        Player defenders = lobby.getPlayer(0);
+        defenders.setStartingPos(0);
+        defenders.setStartingAnyNWx(2);
+        defenders.setStartingAnyNWy(3);
+        defenders.setStartingAnySEx(9);
+        File target = tempDir.resolve("Area.mms").toFile();
+
+        Result result = ScenarioFromGame.write(lobby, mapSettings(), new Settings("Area", "", true, 0), target);
+        Game loaded = (Game) loadScenario(result.scenarioFile()).createGame();
+
+        String yaml = Files.readString(result.scenarioFile().toPath());
+        assertTrue(yaml.contains("rectangle:"), yaml);
+        Player loadedDefenders = loaded.getPlayersList().getFirst();
+        Board board = loaded.getBoard();
+        assertTrue(board.isLegalDeployment(new Coords(2, 3), loadedDefenders), "the north-west corner");
+        assertTrue(board.isLegalDeployment(new Coords(9, BOARD_HEIGHT - 1), loadedDefenders),
+              "an edge that was not set runs to the edge of the map");
+        assertFalse(board.isLegalDeployment(new Coords(1, 3), loadedDefenders), "west of the rectangle");
+        assertFalse(board.isLegalDeployment(new Coords(10, 5), loadedDefenders), "east of the rectangle");
+    }
+
+    @Test
+    void carriedUnitsAreWrittenUnderTheirCarrier() throws Exception {
+        Game lobby = lobbyGame();
+        lobby.getEntity(1).setTransportId(0);
+        File target = tempDir.resolve("Carried.mms").toFile();
+
+        Result result = ScenarioFromGame.write(lobby, mapSettings(), new Settings("Carried", "", true, 0), target);
+
+        JsonNode transports = new ObjectMapper(new YAMLFactory()).readTree(result.scenarioFile()).get("transports");
+        assertNotNull(transports);
+        assertEquals(2, transports.get("1").get(0).asInt(), "carrier 0 and carried unit 1, both one higher");
     }
 
     private static Game lobbyGame() throws Exception {

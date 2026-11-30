@@ -112,8 +112,7 @@ map:
 # Multiple maps
 maps:                                        # map and maps are 100% synonymous
   - file: AGoAC Maps/16x17 Grassland 2.board
-  - boardcolumns: 2                           # a 2x1 map, default: 1
-    boardrows: 1                              # default: 1
+  - cols: 2                                   # two boards side by side, default: 1; rows follow from the board count
     boards:
       - board1.board
       - board2.board
@@ -247,7 +246,7 @@ factions:
 
   - name: Player A
     team: 1                                   # default: each player goes into their own team
-    deploy: N                                 # default: same as the home edge
+    deploy: N                                 # default: Any (deploy anywhere)
     # or:
     deploy:
       edge: S
@@ -441,12 +440,12 @@ factions:
         weight: 0.08
 
   - name: "Player B"
-    home: "E"
+    deploy: "E"
 
     # Bots can be given specific settings
     bot:
-      # Optional: currently the only type is princess
-      type: princess
+      # Optional: which bot plays this faction, princess (the default) or caspar
+      ai: princess
       # Princess settings always are 0...10, see BehaviorSettings.java
       # Optional: how worried about enemy damage am I?
       selfpreservation: 5

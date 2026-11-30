@@ -394,7 +394,7 @@ public class CapitalMissileHandler extends AmmoWeaponHandler {
             nukeS2S = ammoType.hasFlag(AmmoType.F_NUCLEAR);
         }
         // For squadrons, total the missile armor for the launched volley
-        if (attackingEntity.isCapitalFighter()) {
+        if (firesAsCapitalFighter()) {
             armor = armor * numWeapons;
         }
         CapMissileArmor = armor - (int) counterAV;

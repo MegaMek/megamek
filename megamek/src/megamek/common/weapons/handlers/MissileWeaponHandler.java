@@ -330,7 +330,7 @@ public class MissileWeaponHandler extends AmmoWeaponHandler {
      * @return {@code true} if the infantry damage from {@link #calcDamagePerHit()} should be kept
      */
     private boolean usesInfantryDamageTable() {
-        return target.isConventionalInfantry() && !attackingEntity.isCapitalFighter();
+        return target.isConventionalInfantry() && !firesAsCapitalFighter();
     }
 
     /**
@@ -396,7 +396,7 @@ public class MissileWeaponHandler extends AmmoWeaponHandler {
         originalAV = av;
 
         // Point Defenses engage the missiles still aimed at us
-        if (attackingEntity.usesWeaponBays() || attackingEntity.isCapitalFighter()) {
+        if (attackingEntity.usesWeaponBays() || firesAsCapitalFighter()) {
             av = av - calcCounterAV();
         }
 
@@ -904,7 +904,7 @@ public class MissileWeaponHandler extends AmmoWeaponHandler {
                 vPhaseReport.addElement(r);
             }
 
-            if (!bMissed && amsEngaged && isThunderBolt() && !attackingEntity.isCapitalFighter()) {
+            if (!bMissed && amsEngaged && isThunderBolt() && !firesAsCapitalFighter()) {
                 // Thunderbolts are destroyed by AMS 50% of the time whether Aero Sanity is on
                 // or not
                 hits = calcHits(vPhaseReport);
@@ -923,7 +923,7 @@ public class MissileWeaponHandler extends AmmoWeaponHandler {
 
             // This is for aero attacks as attack value. Does not apply if Aero Sanity is on
             if (!game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AERO_SANITY)) {
-                if (!bMissed && amsEngaged && !isThunderBolt() && !attackingEntity.isCapitalFighter()) {
+                if (!bMissed && amsEngaged && !isThunderBolt() && !firesAsCapitalFighter()) {
                     // handle single AMS action against standard missiles
                     Roll diceRoll = Compute.rollD6(1);
                     r = new Report(3352);

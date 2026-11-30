@@ -61,6 +61,12 @@ public class PlasmaMFUKWeaponHandler extends EnergyWeaponHandler {
         generalDamageType = HitDamageType.DAMAGE_HEAT;
     }
 
+    /** The heat the target takes is rolled per hit, so the hit is not split. */
+    @Override
+    protected boolean canSplitIntoFivePointGroupings() {
+        return false;
+    }
+
     @Override
     protected void handleEntityDamage(Entity entityTarget, Vector<Report> vPhaseReport,
           IBuilding bldg, int hits, int nCluster, int bldgAbsorbs) {

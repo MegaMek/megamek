@@ -826,7 +826,7 @@ public class CLIATMHandler extends ATMHandler {
                     nDamPerHit = 1;
                     hits = attackValue;
                 } else {
-                    if (attackingEntity.isCapitalFighter()) {
+                    if (firesAsCapitalFighter()) {
                         bSalvo = true;
                         if (numWeapons > 1) {
                             numWeaponsHit = Compute.missilesHit(numWeapons,
@@ -1014,7 +1014,7 @@ public class CLIATMHandler extends ATMHandler {
      * @return {@code true} if the attack is resolved by counting IMP warheads
      */
     private boolean countsImprovedMagneticPulseWarheads(@Nullable Entity entityTarget) {
-        if (attackingEntity.isCapitalFighter()) {
+        if (firesAsCapitalFighter()) {
             return false;
         }
         return (entityTarget == null) || !entityTarget.isCapitalScale();

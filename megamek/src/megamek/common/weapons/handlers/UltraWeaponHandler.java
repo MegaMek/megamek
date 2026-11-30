@@ -303,7 +303,7 @@ public class UltraWeaponHandler extends AmmoWeaponHandler {
 
     @Override
     protected int calculateNumClusterAero(Entity entityTarget) {
-        if (usesClusterTable() && !weaponEntity.isCapitalFighter() && (entityTarget != null)
+        if (usesClusterTable() && !firesAsCapitalFighter() && (entityTarget != null)
               && !entityTarget.isCapitalScale()) {
             return (int) Math.ceil(attackValue / 2.0);
         } else {

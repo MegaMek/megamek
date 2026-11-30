@@ -65,6 +65,12 @@ public class ACAPHandler extends ACWeaponHandler {
         generalDamageType = HitDamageType.DAMAGE_ARMOR_PIERCING;
     }
 
+    /** The armor-piercing critical chance is rolled per hit, so the hit is not split. */
+    @Override
+    protected boolean canSplitIntoFivePointGroupings() {
+        return false;
+    }
+
     @Override
     protected void handleEntityDamage(Entity entityTarget, Vector<Report> vPhaseReport, IBuilding bldg, int hits,
           int nCluster, int bldgAbsorbs) {

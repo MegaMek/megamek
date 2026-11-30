@@ -128,12 +128,14 @@ public class AmmoWeaponHandler extends WeaponHandler {
      */
     @Override
     protected int getNumberWeapons() {
+        // A squadron fighter's single weapon fired at a ground target is one weapon, not the group
+        int weaponsInAttack = weaponAttackAction.isSquadronFighterWeapon() ? 1 : weapon.getNWeapons();
         if (ammo == null) {
             // shouldn't happen
-            return weapon.getNWeapons();
+            return weaponsInAttack;
         }
         int totalShots = weaponEntity.getTotalAmmoOfType(ammo.getType());
-        return Math.min(weapon.getNWeapons(),
+        return Math.min(weaponsInAttack,
               (int) Math.floor((double) totalShots / (double) weapon.getCurrentShots()));
     }
 

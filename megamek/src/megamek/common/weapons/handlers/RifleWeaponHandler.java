@@ -119,6 +119,12 @@ public class RifleWeaponHandler extends AmmoWeaponHandler {
         return (int) toReturn;
     }
 
+    /** The damage reduction against armored targets is applied per hit, so the hit is not split. */
+    @Override
+    protected boolean canSplitIntoFivePointGroupings() {
+        return false;
+    }
+
     @Override
     protected void handleEntityDamage(Entity entityTarget,
           Vector<Report> vPhaseReport, IBuilding bldg, int hits, int nCluster,

@@ -1441,7 +1441,8 @@ public class ClientGUI extends AbstractClientGUI
             case FILE_SAVE_AS_SCENARIO:
                 ignoreHotKeys = true;
                 SaveAsScenarioDialog.saveLobby(getFrame(), client.getGame(), client.getMapSettings(),
-                      client.getLocalPlayerNumber(), getLocalBots().values());
+                      client.getLocalPlayerNumber(), getLocalBots().values(),
+                      !client.getGame().getPhase().isLounge());
                 ignoreHotKeys = false;
                 break;
             case FILE_UNITS_PASTE:

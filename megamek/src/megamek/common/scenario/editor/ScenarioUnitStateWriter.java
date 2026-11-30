@@ -86,6 +86,54 @@ final class ScenarioUnitStateWriter {
     }
 
     /**
+     * Writes the hex the unit stands on and the way it faces, for a game that is being played. A unit that is not
+     * on the board (not deployed yet, or carried) gets no hex.
+     *
+     * @param unitNode the unit's node in the scenario
+     * @param unit     the unit
+     */
+    static void writePositionOnTheBoard(ObjectNode unitNode, Entity unit) {
+        boolean isOnTheBoard = unit.isDeployed() && (unit.getPosition() != null) && !unit.isOffBoard();
+        if (!isOnTheBoard || (unit.getTransportId() != Entity.NONE)) {
+            return;
+        }
+        ArrayNode hex = unitNode.putArray(ScenarioUnit.AT);
+        hex.add(unit.getPosition().getX() + 1);
+        hex.add(unit.getPosition().getY() + 1);
+        unitNode.put(ScenarioUnit.FACING, unit.getFacing());
+        // a unit already on the board is not a reinforcement any more
+        unitNode.remove(ScenarioUnit.DEPLOYMENT_ROUND);
+    }
+
+    /**
+     * @param unitNode the unit's node in the scenario
+     * @param unit     the unit; the states it is in (prone, hidden, shut down, hull down) are written
+     */
+    static void writeStatus(ObjectNode unitNode, Entity unit) {
+        List<String> states = new ArrayList<>();
+        if (unit.isProne()) {
+            states.add(ScenarioUnit.Status.PRONE.fileWord());
+        }
+        if (unit.isHidden()) {
+            states.add(ScenarioUnit.Status.HIDDEN.fileWord());
+        }
+        if (unit.isShutDown()) {
+            states.add(ScenarioUnit.Status.SHUTDOWN.fileWord());
+        }
+        if (unit.isHullDown()) {
+            states.add(ScenarioUnit.Status.HULLDOWN.fileWord());
+        }
+        if (states.size() == 1) {
+            unitNode.put(ScenarioUnit.STATUS, states.getFirst());
+        } else if (!states.isEmpty()) {
+            ArrayNode statusNode = unitNode.putArray(ScenarioUnit.STATUS);
+            for (String state : states) {
+                statusNode.add(state);
+            }
+        }
+    }
+
+    /**
      * @param unitNode the unit's node in the scenario
      * @param unit     the unit; nothing is written unless it carries bombs
      */

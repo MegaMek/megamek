@@ -147,9 +147,10 @@ public final class SaveAsScenarioDialog extends JDialog {
      * @param mapSettings   the lobby's map settings
      * @param localPlayerId the player at this computer, offered as the side written first
      * @param localBots     the bots running on this computer, whose settings are saved with their sides
+     * @param isInProgress  {@code true} when the game is being played, so units are saved where they stand
      */
     public static void saveLobby(JFrame owner, Game game, MapSettings mapSettings, int localPlayerId,
-          Collection<AbstractClient> localBots) {
+          Collection<AbstractClient> localBots, boolean isInProgress) {
         List<Player> sides = new ArrayList<>();
         for (Player player : game.getPlayersList()) {
             if (!player.isObserver() && !game.getPlayerEntities(player, false).isEmpty()) {
@@ -178,10 +179,11 @@ public final class SaveAsScenarioDialog extends JDialog {
         Player firstSide = (Player) dialog.firstSideCombo.getSelectedItem();
         Settings settings = new Settings(dialog.nameField.getText(), dialog.briefingArea.getText(),
               dialog.singlePlayerBox.isSelected(), (firstSide == null) ? localPlayerId : firstSide.getId(),
-              botSetups(localBots));
+              botSetups(localBots), isInProgress);
+        File target = inItsOwnFolder(chooser.getSelectedFile());
         try {
-            Result result = ScenarioFromGame.write(game, mapSettings, settings, chooser.getSelectedFile());
-            JOptionPane.showMessageDialog(owner, resultText(result),
+            Result result = ScenarioFromGame.write(game, mapSettings, settings, target);
+            JOptionPane.showMessageDialog(owner, resultText(result, isInProgress),
                   Messages.getString("ScenarioEditor.saveLobby.title"), JOptionPane.INFORMATION_MESSAGE);
         } catch (IOException | RuntimeException exception) {
             LOGGER.error(exception, "[SaveAsScenario] Could not save the lobby as {}", chooser.getSelectedFile());
@@ -190,6 +192,26 @@ public final class SaveAsScenarioDialog extends JDialog {
                         String.valueOf(exception.getMessage())),
                   Messages.getString("ScenarioEditor.saveFailed.title"), JOptionPane.ERROR_MESSAGE);
         }
+    }
+
+    /**
+     * A scenario with its board, options and unit files is kept in a folder of its own, named after it. A file the
+     * player already put into a folder of that name stays where it is.
+     */
+    private static File inItsOwnFolder(File chosen) {
+        String name = chosen.getName();
+        String baseName = name.toLowerCase().endsWith("." + SCENARIO_EXTENSION)
+              ? name.substring(0, name.length() - SCENARIO_EXTENSION.length() - 1) : name;
+        File parent = chosen.getAbsoluteFile().getParentFile();
+        if (parent.getName().equals(baseName)) {
+            return chosen;
+        }
+        File folder = new File(parent, baseName);
+        if (!folder.isDirectory() && !folder.mkdirs()) {
+            LOGGER.warn("[SaveAsScenario] Could not make the folder {}; saving beside it instead", folder);
+            return chosen;
+        }
+        return new File(folder, name);
     }
 
     private static Map<Integer, BotSetup> botSetups(Collection<AbstractClient> localBots) {
@@ -203,10 +225,11 @@ public final class SaveAsScenarioDialog extends JDialog {
     }
 
     /** Says where the scenario went, what to do next, and what the file could not hold. */
-    private static String resultText(Result result) {
+    private static String resultText(Result result, boolean isInProgress) {
         StringBuilder text = new StringBuilder(Messages.getString("ScenarioEditor.saveLobby.saved",
-              result.scenarioFile().getName()));
-        text.append("\n\n").append(Messages.getString("ScenarioEditor.saveLobby.next"));
+              result.scenarioFile().getName(), result.scenarioFile().getParentFile().getName()));
+        text.append("\n\n").append(Messages.getString(isInProgress ? "ScenarioEditor.saveLobby.nextInProgress"
+              : "ScenarioEditor.saveLobby.next"));
         List<Note> losses = ScenarioFromGame.losses(result);
         text.append("\n\n").append(Messages.getString(losses.isEmpty() ? "ScenarioEditor.saveLobby.nothingLost"
               : "ScenarioEditor.saveLobby.lost"));

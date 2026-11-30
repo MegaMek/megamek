@@ -143,7 +143,7 @@ class NuclearBlastDamage {
                 continue;
             }
             int damage = damageAfterBuilding(entity, entityPosition, damages[range], buildingStrengthBefore, vDesc);
-            damage = damageUnderwater(entity, damage, profile, vDesc);
+            damage = damageUnderwater(entity, damage, range, profile, vDesc);
             if ((range == 0) && isAnnihilatedAtGroundZero(entity, damage, vDesc)) {
                 blastedUnits.add(entity.getId());
                 continue;
@@ -381,19 +381,38 @@ class NuclearBlastDamage {
     }
 
     /**
-     * Under an air burst, a submerged unit takes the blast damage divided by its depth times 10 (Alternative
-     * Environments Table, IO:AE p.167; HammerGS, 2026-10-30). A Mek standing in depth 2 water 10 hexes from an Alamo
-     * air burst takes 820 / 20 = 41. A ground burst is unchanged.
+     * A submerged unit takes the blast through the water (Alternative Environments Table, IO:AE p.167). Under an air
+     * burst it takes the damage divided by its depth times 10 (HammerGS, 2026-10-30): a Mek in depth 2 water 10 hexes
+     * from an Alamo air burst takes 820 / 20 = 41. Under a ground burst the Damage Reduction is halved and the unit
+     * counts 1 extra hex for each full 5 levels of depth: the same Mek 10 hexes from an Alamo ground burst takes
+     * 1,000 - 115 = 885 instead of 770.
      *
      * @param damage the blast damage at the unit's hex
+     * @param range  hexes from Ground Zero
      *
      * @return the damage the unit takes
      */
-    private int damageUnderwater(Entity entity, int damage, NuclearBlastProfile profile, Vector<Report> vDesc) {
-        if (!profile.isAirBurst() || (damage == 0) || !entity.isUnderwater()) {
+    private int damageUnderwater(Entity entity, int damage, int range, NuclearBlastProfile profile,
+          Vector<Report> vDesc) {
+        if ((damage == 0) || !entity.isUnderwater()) {
             return damage;
         }
         int depth = Math.max(1, -entity.getElevation());
+        if (!profile.isAirBurst()) {
+            int underwaterDamage = profile.underwaterDamageAt(range, depth);
+            Report report = new Report(6568);
+            report.subject = entity.getId();
+            report.indent(2);
+            report.addDesc(entity);
+            report.add(depth);
+            report.add(damage);
+            report.add(underwaterDamage);
+            vDesc.addElement(report);
+            LOGGER.info("[Nukes] {} at depth {}, {} hex(es) out: under water the ground burst's damage reduction is "
+                        + "halved and depth adds {} hex(es), so it takes {} instead of {}", entity.getDisplayName(),
+                  depth, range, depth / NuclearBlastProfile.DEPTH_PER_EXTRA_HEX, underwaterDamage, damage);
+            return underwaterDamage;
+        }
         int reducedDamage = submergedDamage(damage, depth);
         Report report = new Report(6563);
         report.subject = entity.getId();

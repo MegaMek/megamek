@@ -1091,77 +1091,54 @@ public class Server implements Runnable {
      *                    nameToIdMap
      */
     public void remapConnIds(Map<String, Integer> nameToIdMap, Map<Integer, String> idToNameMap) {
-        // Keeps track of connections without Ids
-        List<AbstractConnection> unassignedConnections = new ArrayList<>();
-
-        // Keep track of which ids are used
+        // Work from the connections that actually exist. Players of the old game who were not connected (ghosts,
+        // such as scenario factions nobody had claimed) have no connection and need no remapping.
+        Map<Integer, AbstractConnection> unmatchedConnections = new HashMap<>(connectionIds);
+        Map<Integer, AbstractConnection> remappedConnections = new HashMap<>();
         Set<Integer> usedPlayerIds = new HashSet<>();
-        Set<String> currentPlayerNames = new HashSet<>();
+        List<Integer> changedIds = new ArrayList<>();
 
+        // A connected player whose name is in the new game takes that player over
         for (Player p : getGame().getPlayersList()) {
-            currentPlayerNames.add(p.getName());
-        }
-
-        // Map the old connection ID to new value
-        Map<Integer, Integer> connIdRemapping = new HashMap<>();
-        for (Player p : getGame().getPlayersList()) {
-            // Check to see if this player was already connected
-            Integer oldId = nameToIdMap.get(p.getName());
-            if ((oldId != null) && (oldId != p.getId())) {
-                connIdRemapping.put(oldId, p.getId());
-            }
-
-            // If the old and new Ids match, make sure we remove ghost status
-            if ((oldId != null) && (oldId == p.getId())) {
-                p.setGhost(false);
-            }
-
-            // Check to see if this player's ID is taken
-            String oldName = idToNameMap.get(p.getId());
-            if ((oldName != null) && !oldName.equals(p.getName())) {
-                // If this name doesn't belong to a current player, unassign it
-                if (!currentPlayerNames.contains(oldName)) {
-                    unassignedConnections.add(connectionIds.get(p.getId()));
-                    // Make sure we don't add this to unassigned connections twice
-                    connectionIds.remove(p.getId());
-                }
-                // If it does belong to a current player, it'll get handled
-                // when that player comes up
-            }
-            // Keep track of what Ids are used
             usedPlayerIds.add(p.getId());
+            Integer oldId = nameToIdMap.get(p.getName());
+            AbstractConnection conn = (oldId == null) ? null : unmatchedConnections.remove(oldId);
+            if (conn == null) {
+                // nobody is connected under this name; the player waits as a ghost until someone is
+                continue;
+            }
+            conn.setId(p.getId());
+            remappedConnections.put(p.getId(), conn);
+            p.setGhost(false);
+            if (oldId != p.getId()) {
+                changedIds.add(p.getId());
+            }
         }
 
-        // Remap old connection Ids to new ones
-        for (Entry<Integer, Integer> currentConnect : connIdRemapping.entrySet()) {
-            Integer newId = currentConnect.getValue();
-            AbstractConnection conn = connectionIds.get(currentConnect.getKey());
-            conn.setId(newId);
-
-            // If this ID is used, make sure we reassign that connection
-            if (connectionIds.containsKey(newId)) {
-                unassignedConnections.add(connectionIds.get(newId));
+        // Everyone else who is connected joins the new game as an observer, under an id nobody uses. Without this, a
+        // connection whose old id is not in the new game would be left without a player.
+        int nextFreeId = 0;
+        for (Entry<Integer, AbstractConnection> unmatched : unmatchedConnections.entrySet()) {
+            while (usedPlayerIds.contains(nextFreeId)) {
+                nextFreeId++;
             }
-            // Map the new ID
-            connectionIds.put(newId, conn);
-
-            getGame().getPlayer(newId).setGhost(false);
-            send(newId, new Packet(PacketCommand.LOCAL_PN, newId));
-        }
-
-        // It's possible we have players not in the saved game, add 'em
-        for (AbstractConnection conn : unassignedConnections) {
-            int newId = 0;
-
-            while (usedPlayerIds.contains(newId)) {
-                newId++;
+            int newId = nextFreeId;
+            usedPlayerIds.add(newId);
+            String name = idToNameMap.get(unmatched.getKey());
+            if ((name == null) || name.isBlank()) {
+                name = MMConstants.DEFAULT_PLAYER_NAME;
             }
-
-            String name = idToNameMap.get(conn.getId());
+            AbstractConnection conn = unmatched.getValue();
             conn.setId(newId);
-            Player newPlayer = addNewPlayer(newId, name, false);
+            remappedConnections.put(newId, conn);
+            Player newPlayer = addNewPlayer(newId, correctDupeName(name), false);
             newPlayer.setObserver(true);
-            connectionIds.put(newId, conn);
+            changedIds.add(newId);
+        }
+
+        connectionIds.clear();
+        connectionIds.putAll(remappedConnections);
+        for (int newId : changedIds) {
             send(newId, new Packet(PacketCommand.LOCAL_PN, newId));
         }
 

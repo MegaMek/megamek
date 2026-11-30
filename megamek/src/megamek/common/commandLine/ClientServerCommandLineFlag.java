@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2022-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -56,6 +56,8 @@ public enum ClientServerCommandLineFlag {
     MASTER_PASSWORD(Messages.getString("MegaMek.Help.MasterPassword"), true, false, false),
     MASTER_PASSWORD_FILE(Messages.getString("MegaMek.Help.MasterPasswordFile"), true, false, false),
     PASSWORD(Messages.getString("MegaMek.Help.Password"), true, false, true),
+    // dedicated server only option
+    STATUSPORT(Messages.getString("MegaMek.Help.StatusPort"), true, false, false),
     // client or host only options
     PLAYER_NAME(Messages.getString("MegaMek.Help.PlayerName"), false, true, true),
     // client only options

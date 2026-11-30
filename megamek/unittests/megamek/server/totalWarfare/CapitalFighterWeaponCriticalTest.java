@@ -144,9 +144,9 @@ class CapitalFighterWeaponCriticalTest {
     }
 
     @Test
-    @DisplayName("A lone capital fighter's wing hit halves its wing weapons")
-    void loneCapitalFighterWingHit() {
-        Entity fighter = createFighter();
+    @DisplayName("A wing hit on a squadron of one halves the fighter's wing weapons")
+    void squadronOfOneWingHit() {
+        Entity fighter = createSquadron(1).getSubEntities().getFirst();
 
         weaponCritical(fighter, Aero.LOC_LEFT_WING);
 

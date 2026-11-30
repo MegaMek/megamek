@@ -426,8 +426,11 @@ public class EntityDeserializer extends StdDeserializer<Entity> {
                             if ((cs.getType() == CriticalSlot.TYPE_SYSTEM) && (cs.getIndex() == Mek.SYSTEM_ENGINE)) {
                                 entity.engineHitsThisPhase++;
                             } else {
+                                // system slots other than the engine (gyro, sensors, actuators) have no equipment
                                 Mounted<?> mounted = cs.getMount();
-                                mounted.setDestroyed(true);
+                                if (mounted != null) {
+                                    mounted.setDestroyed(true);
+                                }
                             }
                         }
                     }

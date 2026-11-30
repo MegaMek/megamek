@@ -131,4 +131,26 @@ public abstract class ServerCommand {
         }
         return arguments.subList(0, arguments.size() - 1);
     }
+
+    /**
+     * @return the arguments after the command name (args[0])
+     */
+    protected static List<String> argumentsAfterCommand(String[] args) {
+        return Arrays.asList(args).subList(Math.min(1, args.length), args.length);
+    }
+
+    /**
+     * Joins the words of a file or folder name typed in chat. Names may contain spaces (which arrive as separate
+     * arguments) and may be put in quotes, which are removed; {@code \} is read as {@code /}.
+     *
+     * @return the name, or an empty String when none was given
+     */
+    protected static String nameFrom(List<String> words) {
+        String name = String.join(" ", words).trim();
+        if ((name.length() >= 2) && ((name.startsWith("\"") && name.endsWith("\""))
+              || (name.startsWith("'") && name.endsWith("'")))) {
+            name = name.substring(1, name.length() - 1).trim();
+        }
+        return name.replace('\\', '/');
+    }
 }

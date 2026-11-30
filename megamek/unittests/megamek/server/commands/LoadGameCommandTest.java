@@ -196,4 +196,14 @@ class LoadGameCommandTest {
 
         verify(server).sendServerChat(CONNECTION, Messages.getString("LoadGameCommand.noName"));
     }
+
+    @Test
+    void quotesAroundTheNameAreIgnored() throws IOException {
+        File save = create("my campaign.sav.gz");
+        when(server.loadGame(save, false)).thenReturn(true);
+
+        run("/load \"my campaign\"");
+
+        verify(server).loadGame(save, false);
+    }
 }

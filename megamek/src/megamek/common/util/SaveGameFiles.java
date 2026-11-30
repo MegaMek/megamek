@@ -198,13 +198,16 @@ public final class SaveGameFiles {
     }
 
     /**
-     * @return a file's path relative to the directory, with {@code /} between folders, for showing to players
+     * @return a file's path relative to the directory, with {@code /} between folders, for showing to players; empty
+     *       for the directory itself
      */
     public static String displayName(File directory, File file) {
         try {
             File root = directory.getCanonicalFile();
             File canonical = file.getCanonicalFile();
-            if (isInside(root, canonical) && !canonical.equals(root)) {
+            if (canonical.equals(root)) {
+                return "";
+            } else if (isInside(root, canonical)) {
                 return root.toPath().relativize(canonical.toPath()).toString().replace('\\', '/');
             }
         } catch (IOException ignored) {

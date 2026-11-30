@@ -123,4 +123,14 @@ class ListSavesCommandTest {
 
         verify(server).sendServerChat(CONNECTION, Messages.getString("ListSavesCommand.outsideDirectory", ".."));
     }
+
+    @Test
+    void theCurrentFolderListsTheTopFolder() throws IOException {
+        new File(directory, "game.sav.gz").createNewFile();
+
+        new ListSavesCommand(server, directory).run(CONNECTION, new String[] { "listSaves", "." });
+
+        verify(server).sendServerChat(CONNECTION, Messages.getString("ListSavesCommand.header", 1, 0));
+        verify(server).sendServerChat(CONNECTION, "  game.sav.gz");
+    }
 }

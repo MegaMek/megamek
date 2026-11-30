@@ -41,8 +41,6 @@
 
 package megamek.server.commands;
 
-import java.util.Arrays;
-
 import megamek.MMConstants;
 import megamek.client.ui.Messages;
 import megamek.common.util.SaveGameFiles;
@@ -67,8 +65,7 @@ public class SaveGameCommand extends ServerCommand {
      */
     @Override
     public void run(int connId, String[] args) {
-        String fileName = String.join(" ", Arrays.asList(args).subList(Math.min(1, args.length), args.length))
-              .trim().replace('\\', '/');
+        String fileName = nameFrom(argumentsAfterCommand(args));
         if (fileName.isEmpty()) {
             fileName = MMConstants.DEFAULT_SAVEGAME_NAME;
         }

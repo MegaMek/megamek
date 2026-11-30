@@ -85,7 +85,7 @@ public class LoadScenarioCommand extends ServerCommand {
             server.sendServerChat(connId, Messages.getString("LoadScenarioCommand.noName"));
             return;
         }
-        String name = String.join(" ", arguments).trim();
+        String name = nameFrom(arguments);
         ScenarioFiles.Lookup lookup = ScenarioFiles.find(scenarioDirectory, name);
         switch (lookup.status()) {
             case OUTSIDE_DIRECTORY ->

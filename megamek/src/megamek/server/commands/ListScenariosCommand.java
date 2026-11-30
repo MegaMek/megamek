@@ -33,7 +33,6 @@
 package megamek.server.commands;
 
 import java.io.File;
-import java.util.Arrays;
 import java.util.List;
 
 import megamek.client.ui.Messages;
@@ -63,8 +62,7 @@ public class ListScenariosCommand extends ServerCommand {
 
     @Override
     public void run(int connId, String[] args) {
-        String folderName = String.join(" ", Arrays.asList(args).subList(Math.min(1, args.length), args.length))
-              .trim();
+        String folderName = nameFrom(argumentsAfterCommand(args));
         File folder = folderName.isEmpty() ? scenarioDirectory
               : SaveGameFiles.resolveInside(scenarioDirectory, folderName);
         if (folder == null) {
@@ -82,7 +80,8 @@ public class ListScenariosCommand extends ServerCommand {
             server.sendServerChat(connId, Messages.getString("ListScenariosCommand.none"));
             return;
         }
-        String prefix = folderName.isEmpty() ? "" : SaveGameFiles.displayName(scenarioDirectory, folder) + "/";
+        String shownFolder = SaveGameFiles.displayName(scenarioDirectory, folder);
+        String prefix = shownFolder.isEmpty() ? "" : shownFolder + "/";
         server.sendServerChat(connId, Messages.getString("ListScenariosCommand.header",
               prefix.isEmpty() ? "scenarios" : prefix, scenarios.size(), folders.size()));
         for (String subFolder : folders) {

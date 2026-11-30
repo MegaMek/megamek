@@ -35,7 +35,6 @@
 package megamek.server.commands;
 
 import java.io.File;
-import java.util.Arrays;
 import java.util.List;
 
 import megamek.client.ui.Messages;
@@ -66,8 +65,7 @@ public class ListSavesCommand extends ServerCommand {
 
     @Override
     public void run(int connId, String[] args) {
-        String folderName = String.join(" ", Arrays.asList(args).subList(Math.min(1, args.length), args.length))
-              .trim();
+        String folderName = nameFrom(argumentsAfterCommand(args));
         File folder = folderName.isEmpty() ? saveGameDirectory
               : SaveGameFiles.resolveInside(saveGameDirectory, folderName);
         if (folder == null) {
@@ -87,8 +85,9 @@ public class ListSavesCommand extends ServerCommand {
             return;
         }
         // names are shown the way /load and /listSaves accept them, folder included
-        String prefix = folderName.isEmpty() ? "" : SaveGameFiles.displayName(saveGameDirectory, folder) + "/";
-        server.sendServerChat(connId, folderName.isEmpty()
+        String shownFolder = SaveGameFiles.displayName(saveGameDirectory, folder);
+        String prefix = shownFolder.isEmpty() ? "" : shownFolder + "/";
+        server.sendServerChat(connId, prefix.isEmpty()
               ? Messages.getString("ListSavesCommand.header", saveGames.size(), folders.size())
               : Messages.getString("ListSavesCommand.folderHeader", prefix, saveGames.size(), folders.size()));
         for (String subFolder : folders) {

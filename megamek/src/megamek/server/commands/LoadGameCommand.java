@@ -82,8 +82,7 @@ public class LoadGameCommand extends ServerCommand {
             server.sendServerChat(connId, Messages.getString("LoadGameCommand.noName"));
             return;
         }
-        // file names may contain spaces, which arrive here as separate arguments
-        String name = String.join(" ", arguments).trim();
+        String name = nameFrom(arguments);
         if (SaveGameFiles.resolveInside(saveGameDirectory, name) == null) {
             server.sendServerChat(connId, Messages.getString("LoadGameCommand.outsideDirectory", name));
             return;

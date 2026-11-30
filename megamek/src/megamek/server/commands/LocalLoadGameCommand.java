@@ -79,7 +79,7 @@ public class LocalLoadGameCommand extends ServerCommand {
             server.sendServerChat(connId, Messages.getString("LocalLoadGameCommand.noName"));
             return;
         }
-        String name = String.join(" ", arguments).trim().replace('\\', '/');
+        String name = nameFrom(arguments);
         // the client looks the file up in its own savegames directory; refuse names that would leave it
         if (SaveGameFiles.resolveInside(SaveGameFiles.saveGameDirectory(), name) == null) {
             server.sendServerChat(connId, Messages.getString("LoadGameCommand.outsideDirectory", name));

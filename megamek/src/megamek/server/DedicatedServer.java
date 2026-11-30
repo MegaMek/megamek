@@ -37,7 +37,10 @@ package megamek.server;
 import java.io.File;
 import java.io.FileReader;
 import java.util.Properties;
+import java.util.stream.Collectors;
 
+import megamek.MMConstants;
+import megamek.common.Player;
 import megamek.common.commandLine.AbstractCommandLineParser;
 import megamek.common.commandLine.ClientServerCommandLineParser;
 import megamek.common.commandLine.MegaMekCommandLineFlag;
@@ -57,6 +60,8 @@ public class DedicatedServer {
             parser.parse();
         } catch (AbstractCommandLineParser.ParseException e) {
             logger.error("Incorrect arguments:{}\n{}", e.getMessage(), parser.help());
+            System.exit(1);
+            return;
         }
 
         ClientServerCommandLineParser.Resolver resolver = parser.getResolver(
@@ -91,9 +96,29 @@ public class DedicatedServer {
             return;
         }
 
-        File gameFile = resolver.getSaveGameFile();
-        if (gameFile != null) {
-            server.loadGame(gameFile);
+        if (parser.getSaveGameFileName() != null) {
+            loadStartupGame(server, resolver.getSaveGameFile(), parser.getSaveGameFileName());
         }
+    }
+
+    /**
+     * Loads the saved game named on the command line. A dedicated server that was asked for a saved game but cannot
+     * load it stops instead of silently opening an empty lobby, so the admin notices before players join.
+     */
+    private static void loadStartupGame(Server server, File gameFile, String requestedName) {
+        if ((gameFile == null) || !server.loadGame(gameFile)) {
+            logger.error("Stopping the dedicated server: the saved game \"{}\" could not be loaded. Check the "
+                  + "name, and that the file is in the current directory or in ./{}/", requestedName,
+                  MMConstants.SAVEGAME_DIR);
+            server.die();
+            System.exit(1);
+            return;
+        }
+        String waitingFor = server.getGame().getPlayersList().stream()
+              .filter(Player::isGhost)
+              .map(Player::getName)
+              .collect(Collectors.joining(", "));
+        logger.info("Loaded saved game {}. Players must reconnect with exactly these names: {}",
+              gameFile.getAbsolutePath(), waitingFor.isEmpty() ? "(none)" : waitingFor);
     }
 }

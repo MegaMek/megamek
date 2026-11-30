@@ -35,47 +35,49 @@
 package megamek.server.commands;
 
 import java.io.File;
+import java.util.List;
 
-import megamek.MMConstants;
+import megamek.client.ui.Messages;
+import megamek.common.util.SaveGameFiles;
 import megamek.server.Server;
 
 /**
- * Lists all the save games in the savegames directory
+ * Lists the saved games in the server's savegames directory, to the player who asked.
  *
  * @author Taharqa
  * @since March 30, 2002, 7:35 PM
  */
 public class ListSavesCommand extends ServerCommand {
+    private final File saveGameDirectory;
 
-    /** Creates new WhoCommand */
     public ListSavesCommand(Server server) {
-        super(server, "listSaves",
-              "List all saved games in the saved games directory.");
+        this(server, SaveGameFiles.saveGameDirectory());
+    }
+
+    /**
+     * @param saveGameDirectory the directory to list; a parameter so that tests can use a temporary directory
+     */
+    ListSavesCommand(Server server, File saveGameDirectory) {
+        super(server, "listSaves", Messages.getString("ListSavesCommand.help"));
+        this.saveGameDirectory = saveGameDirectory;
     }
 
     @Override
     public void run(int connId, String[] args) {
-        File sDir = new File(MMConstants.SAVEGAME_DIR);
-        if (!sDir.exists()) {
-            server.sendServerChat("savegames directory not found.");
+        if (!saveGameDirectory.isDirectory()) {
+            server.sendServerChat(connId,
+                  Messages.getString("ListSavesCommand.noDirectory", saveGameDirectory.getAbsolutePath()));
+            return;
         }
-        server.sendServerChat(connId, "Listing all saved games...");
-        File[] saveGames = sDir.listFiles();
-        boolean listedAFile = false;
-
-        if (saveGames != null) {
-            for (File saveGame : saveGames) {
-                if (saveGame.isFile()) {
-                    if (saveGame.getName().endsWith(MMConstants.SAVE_FILE_EXT)
-                          || saveGame.getName().endsWith(MMConstants.SAVE_FILE_GZ_EXT)) {
-                        server.sendServerChat("  " + saveGame.getName());
-                        listedAFile = true;
-                    }
-                }
-            }
+        List<String> saveGames = SaveGameFiles.list(saveGameDirectory);
+        if (saveGames.isEmpty()) {
+            server.sendServerChat(connId, Messages.getString("ListSavesCommand.none"));
+            return;
         }
-        if (!listedAFile) {
-            server.sendServerChat("No saved games!");
+        server.sendServerChat(connId, Messages.getString("ListSavesCommand.header", saveGames.size()));
+        for (String saveGame : saveGames) {
+            server.sendServerChat(connId, "  " + saveGame);
         }
+        server.sendServerChat(connId, Messages.getString("ListSavesCommand.hint"));
     }
 }

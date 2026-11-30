@@ -39,6 +39,7 @@ import jakarta.annotation.Nullable;
 import megamek.MMConstants;
 import megamek.client.ui.Messages;
 import megamek.common.Configuration;
+import megamek.common.util.SaveGameFiles;
 import megamek.logging.MMLogger;
 import megamek.server.Server;
 
@@ -347,33 +348,39 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
         }
 
         /**
-         * path resolves the saveGameFileName arg if it was provided. If it is an absolute path, uses that, otherwise
-         * looks first in current working directory and then in ./savegame/
+         * Resolves the saveGameFileName arg if it was provided. The name may be given with or without its
+         * {@code .sav} / {@code .sav.gz} extension (see {@link SaveGameFiles}). It is looked for as given (an
+         * absolute path, or relative to the current working directory) and then, for a relative name, in
+         * ./savegames/.
          *
-         * @return File object if valid file, null if not
+         * @return File object if valid file, null if no saved game was requested or none could be found
          */
-        public File getSaveGameFile() {
+        public @Nullable File getSaveGameFile() {
             if (saveGameFileName == null) {
                 return null;
             }
-            File gameFile = new File(saveGameFileName);
-
-            if (gameFile.canRead()) {
-                return gameFile;
-            } else if (gameFile.isAbsolute()) {
-                logger.error("Unable to read savegame file: " + gameFile.getAbsolutePath());
-                return null;
-            } else {
-                String searched = '"' + gameFile.getAbsolutePath() + '"';
-                gameFile = new File("./savegames", saveGameFileName);
-                if (gameFile.canRead()) {
-                    return gameFile;
-                } else {
-                    searched += " or \"" + gameFile.getAbsolutePath() + '"';
-                    logger.error("Unable to read savegame file at " + searched);
-                    return null;
-                }
+            File asGiven = new File(saveGameFileName);
+            File found = findIn(asGiven);
+            if (found != null) {
+                return found;
             }
+            String searched = '"' + asGiven.getAbsolutePath() + '"';
+            if (!asGiven.isAbsolute()) {
+                File inSaveGames = new File(MMConstants.SAVEGAME_DIR, saveGameFileName);
+                found = findIn(inSaveGames);
+                if (found != null) {
+                    return found;
+                }
+                searched += " or \"" + inSaveGames.getAbsolutePath() + '"';
+            }
+            logger.error("Unable to find a readable saved game at {} (also tried adding .sav and .sav.gz)",
+                  searched);
+            return null;
+        }
+
+        private static @Nullable File findIn(File file) {
+            File directory = file.getAbsoluteFile().getParentFile();
+            return (directory == null) ? null : SaveGameFiles.find(directory, file.getName());
         }
     }
 }

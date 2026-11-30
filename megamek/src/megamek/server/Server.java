@@ -948,17 +948,11 @@ public class Server implements Runnable {
      * send a packet to the connection tells it load a locally saved game
      *
      * @param connId The <code>int</code> connection id to send to
-     * @param sFile  The <code>String</code> filename to use
+     * @param sFile  The <code>String</code> filename to use, with or without its .sav / .sav.gz ending; the client
+     *               finds the file (see {@link megamek.common.util.SaveGameFiles})
      */
     public void sendLoadGame(int connId, String sFile) {
-        String sFinalFile = sFile;
-        if (!sFinalFile.endsWith(MMConstants.SAVE_FILE_EXT) && !sFinalFile.endsWith(MMConstants.SAVE_FILE_GZ_EXT)) {
-            sFinalFile = sFile + MMConstants.SAVE_FILE_EXT;
-        }
-        if (!sFinalFile.endsWith(".gz")) {
-            sFinalFile = sFinalFile + ".gz";
-        }
-        send(connId, new Packet(PacketCommand.LOAD_SAVEGAME, sFinalFile));
+        send(connId, new Packet(PacketCommand.LOAD_SAVEGAME, sFile));
     }
 
     /**

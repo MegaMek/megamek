@@ -61,8 +61,15 @@ their turn.</p>
 console, without a &quot;host&quot; player in the game. People, including yourself, can join it like a game with a host. The
 dedicated server reads the password and port options from the <code>clientsettings.xml</code> file, or uses the default (no
 password and port 2346.) If you want the dedicated server to load a saved game, supply the filename at the end of
-<code>-dedicated</code> args, like this: <code>-dedicated savedgame.sav</code> or <code>-dedicated -port 2346 savedgame.sav</code>. To stop the server,
+<code>-dedicated</code> args, like this: <code>-dedicated savedgame.sav</code> or <code>-dedicated -port 2346 savedgame.sav</code>.
+The <code>.sav</code> or <code>.sav.gz</code> ending is optional. The file is looked for where you start the server and then in
+its <code>savegames</code> folder. If the saved game cannot be found or loaded, the server stops with an error instead of
+opening an empty lobby. Once it has loaded, the server log lists the player names from the save: players get their units
+back by connecting with exactly those names. To stop the server,
 you will need to tell the Java machine to halt execution, which is <code>CTRL + C</code> on most platforms.</p>
+<p>Players connected to a dedicated server can type <code>/listSaves</code> in the chat to see the saved games in the
+server's <code>savegames</code> folder, and <code>/load name</code> to load one (again, the ending is optional).
+<code>/localload name</code> uploads a saved game from your own <code>savegames</code> folder to the server and loads it.</p>
 <h2 id="playing-the-game">PLAYING THE GAME</h2>
 <h3 id="pre-game-lobby">Pre-game Lobby</h3>
 <p>Here you can chat, specify what units you wish to use, select map settings, declare starting positions, and change your

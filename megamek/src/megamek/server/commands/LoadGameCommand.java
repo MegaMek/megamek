@@ -35,23 +35,35 @@
 package megamek.server.commands;
 
 import java.io.File;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
-import megamek.MMConstants;
+import megamek.client.ui.Messages;
 import megamek.common.Player;
+import megamek.common.util.SaveGameFiles;
 import megamek.server.Server;
 
 /**
- * Loads a saved game on the server
+ * Loads a saved game from the server's savegames directory. The name may be given with or without its
+ * {@code .sav} / {@code .sav.gz} extension; see {@link SaveGameFiles}.
  *
  * @author Taharqa
  * @since November 19, 2008
  */
 public class LoadGameCommand extends ServerCommand {
+    private final File saveGameDirectory;
+
     public LoadGameCommand(Server server) {
-        super(server, "load",
-              "load a saved game from the savegames directory.  Usage: /load [filename]");
+        this(server, SaveGameFiles.saveGameDirectory());
+    }
+
+    /**
+     * @param saveGameDirectory the directory to load from; a parameter so that tests can use a temporary directory
+     */
+    LoadGameCommand(Server server, File saveGameDirectory) {
+        super(server, "load", Messages.getString("LoadGameCommand.help"));
+        this.saveGameDirectory = saveGameDirectory;
     }
 
     /**
@@ -60,27 +72,29 @@ public class LoadGameCommand extends ServerCommand {
     @Override
     public void run(int connId, String[] args) {
         if (!canRunRestrictedCommand(connId)) {
-            server.sendServerChat(connId,
-                  "Observers are restricted from loading games.");
+            server.sendServerChat(connId, Messages.getString("LoadGameCommand.restricted"));
             return;
         }
-        if (args.length > 1) {
-            String sFinalFile = args[1];
-            if (!sFinalFile.endsWith(MMConstants.SAVE_FILE_EXT)
-                  && !sFinalFile.endsWith(MMConstants.SAVE_FILE_GZ_EXT)) {
-                sFinalFile = sFinalFile + MMConstants.SAVE_FILE_EXT;
-            }
-            if (!sFinalFile.endsWith(MMConstants.GZ_FILE_EXT)) {
-                sFinalFile = sFinalFile + MMConstants.GZ_FILE_EXT;
-            }
-            load(new File(MMConstants.SAVEGAME_DIR, sFinalFile), connId);
-        } else {
-            server.sendServerChat(connId, "you must provide a file name");
+        if (args.length < 2) {
+            server.sendServerChat(connId, Messages.getString("LoadGameCommand.noName"));
+            return;
         }
+        // file names may contain spaces, which arrive here as separate arguments
+        String name = String.join(" ", Arrays.copyOfRange(args, 1, args.length)).trim();
+        if (!SaveGameFiles.isPlainFileName(name)) {
+            server.sendServerChat(connId, Messages.getString("LoadGameCommand.notPlainName", name));
+            return;
+        }
+        File file = SaveGameFiles.find(saveGameDirectory, name);
+        if (file == null) {
+            server.sendServerChat(connId, Messages.getString("LoadGameCommand.notFound", name));
+            return;
+        }
+        load(file, connId);
     }
 
     private void load(File f, int connId) {
-        server.sendServerChat(server.getPlayer(connId).getName() + " loaded a new game.");
+        String loaderName = server.getPlayer(connId).getName();
         // Keep track of the current id to name mapping
         Map<String, Integer> nameToIdMap = new HashMap<>();
         Map<Integer, String> idToNameMap = new HashMap<>();
@@ -90,11 +104,12 @@ public class LoadGameCommand extends ServerCommand {
         }
 
         if (!server.loadGame(f, false)) {
-            server.sendServerChat(f.getName() + " could not be loaded");
+            server.sendServerChat(connId, Messages.getString("LoadGameCommand.failed", f.getName()));
         } else {
             server.remapConnIds(nameToIdMap, idToNameMap);
             // update all the clients with the new game info
             server.forEachConnection(conn -> server.sendCurrentInfo(conn.getId()));
+            server.sendServerChat(Messages.getString("LoadGameCommand.loaded", loaderName, f.getName()));
         }
     }
 }

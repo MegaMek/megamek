@@ -45,6 +45,7 @@ import megamek.common.Report;
 import megamek.common.ToHitData;
 import megamek.common.board.Coords;
 import megamek.common.compute.Compute;
+import megamek.common.equipment.IArmorState;
 import megamek.common.game.Game;
 import megamek.common.rolls.PilotingRollData;
 import megamek.common.rolls.Roll;
@@ -152,7 +153,9 @@ class NuclearBlastDamage {
                 continue;
             }
             blastedUnits.add(entity.getId());
-            int damageTaken = applyClusters(entity, damage, entity.sideTable(groundZero), groundZero, vDesc);
+            int damageTaken = (range == 0)
+                  ? applyToEveryLocation(entity, damage, vDesc)
+                  : applyClusters(entity, damage, entity.sideTable(groundZero), groundZero, vDesc);
             addBlastHeat(entity, damageTaken, vDesc);
             Report.addNewline(vDesc);
         }
@@ -295,6 +298,52 @@ class NuclearBlastDamage {
      * @return the damage dealt before the unit was destroyed
      */
     private int applyClusters(Entity entity, int damage, int side, Coords groundZero, Vector<Report> vDesc) {
+        reportBlastHit(entity, damage, vDesc);
+        int table = (entity instanceof ProtoMek) ? ToHitData.HIT_SPECIAL_PROTO : ToHitData.HIT_NORMAL;
+        int damageDealt = 0;
+        while ((damageDealt < damage) && !entity.isDoomed() && !entity.isDestroyed()) {
+            int cluster = (entity instanceof Infantry) ? damage : Math.min(BLAST_CLUSTER_SIZE, damage - damageDealt);
+            HitData hit = entity.rollHitLocation(table, side);
+            vDesc.addAll(gameManager.damageEntity(entity, hit, cluster, false, DamageType.IGNORE_PASSENGER, false,
+                  true));
+            damageDealt += cluster;
+        }
+        LOGGER.info("[Nukes] {} at hex {} ({} hexes from Ground Zero) takes {} of {} blast damage{}",
+              entity.getDisplayName(), (entity.getPosition() == null) ? "-" : entity.getPosition().getBoardNum(),
+              (entity.getPosition() == null) ? "-" : groundZero.distance(entity.getPosition()), damageDealt,
+              damage, (entity.isDoomed() || entity.isDestroyed()) ? " and is destroyed" : "");
+        return damageDealt;
+    }
+
+    /**
+     * A unit that survives at Ground Zero takes the full impact damage in every location, rather than once in 5-point
+     * clusters (official ruling on the Elias, BattleTech forums topic 62336, 2018: "10 to every location. No autokills
+     * otherwise."). A unit with 120 armor in every location at Ground Zero of a Davy Crockett-M takes 100 in each.
+     *
+     * @return the damage dealt, every location counted, before the unit was destroyed
+     */
+    private int applyToEveryLocation(Entity entity, int damage, Vector<Report> vDesc) {
+        reportBlastHit(entity, damage, vDesc);
+        int damageDealt = 0;
+        int locationsHit = 0;
+        for (int location = 0; location < entity.locations(); location++) {
+            if (entity.isDoomed() || entity.isDestroyed()) {
+                break;
+            }
+            if (entity.getArmor(location) == IArmorState.ARMOR_NA) {
+                continue;
+            }
+            vDesc.addAll(gameManager.damageEntity(entity, new HitData(location), damage, false,
+                  DamageType.IGNORE_PASSENGER, false, true));
+            damageDealt += damage;
+            locationsHit++;
+        }
+        LOGGER.info("[Nukes] {} at Ground Zero takes {} in each of {} location(s){}", entity.getDisplayName(), damage,
+              locationsHit, (entity.isDoomed() || entity.isDestroyed()) ? " and is destroyed" : "");
+        return damageDealt;
+    }
+
+    private void reportBlastHit(Entity entity, int damage, Vector<Report> vDesc) {
         Report report = new Report(6175);
         report.subject = entity.getId();
         report.indent(2);
@@ -310,21 +359,6 @@ class NuclearBlastDamage {
             revealReport.addDesc(entity);
             vDesc.addElement(revealReport);
         }
-
-        int table = (entity instanceof ProtoMek) ? ToHitData.HIT_SPECIAL_PROTO : ToHitData.HIT_NORMAL;
-        int damageDealt = 0;
-        while ((damageDealt < damage) && !entity.isDoomed() && !entity.isDestroyed()) {
-            int cluster = (entity instanceof Infantry) ? damage : Math.min(BLAST_CLUSTER_SIZE, damage - damageDealt);
-            HitData hit = entity.rollHitLocation(table, side);
-            vDesc.addAll(gameManager.damageEntity(entity, hit, cluster, false, DamageType.IGNORE_PASSENGER, false,
-                  true));
-            damageDealt += cluster;
-        }
-        LOGGER.info("[Nukes] {} at hex {} ({} hexes from Ground Zero) takes {} of {} blast damage{}",
-              entity.getDisplayName(), (entity.getPosition() == null) ? "-" : entity.getPosition().getBoardNum(),
-              (entity.getPosition() == null) ? "-" : groundZero.distance(entity.getPosition()), damageDealt,
-              damage, (entity.isDoomed() || entity.isDestroyed()) ? " and is destroyed" : "");
-        return damageDealt;
     }
 
     /**

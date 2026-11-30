@@ -98,6 +98,12 @@ public final class ScenarioFromGame {
     public enum NoteKind {
         /** The map was saved as its own board file beside the scenario. */
         BOARD_SAVED,
+        /** The game is played on several boards; only the main one was saved. */
+        ONE_BOARD_ONLY,
+        /** A unit is destroyed or has left the board and was left out. Argument: the unit. */
+        UNIT_OUT_OF_PLAY,
+        /** Heat, movement and attacks of the current turn were not saved; units start the scenario fresh. */
+        TURN_STATE,
         /** The map is in space or the atmosphere, so only its size was saved. */
         MAP_SIZE_ONLY,
         /** A player with no units was left out. Argument: the player. */
@@ -132,13 +138,21 @@ public final class ScenarioFromGame {
      *                      scenario; any other id keeps the lobby's order
      * @param bots          the bots whose settings are known, by player id; a bot not in the map is saved without
      *                      settings and reported
+     * @param isInProgress  {@code true} to save a game that is being played: the board as it is now, and every unit
+     *                      on the hex it stands on; {@code false} to save a lobby, where units have no hexes yet
      */
     public record Settings(String name, String description, boolean singlePlayer, int firstPlayerId,
-          Map<Integer, BotSetup> bots) {
+          Map<Integer, BotSetup> bots, boolean isInProgress) {
 
-        /** A save with no bot settings known. */
+        /** A save of a lobby with no bot settings known. */
         public Settings(String name, String description, boolean singlePlayer, int firstPlayerId) {
-            this(name, description, singlePlayer, firstPlayerId, Map.of());
+            this(name, description, singlePlayer, firstPlayerId, Map.of(), false);
+        }
+
+        /** A save of a lobby. */
+        public Settings(String name, String description, boolean singlePlayer, int firstPlayerId,
+              Map<Integer, BotSetup> bots) {
+            this(name, description, singlePlayer, firstPlayerId, bots, false);
         }
     }
 
@@ -238,6 +252,9 @@ public final class ScenarioFromGame {
         ObjectNode mapNode = NODES.objectNode();
         int width = mapSettings.getBoardWidth() * mapSettings.getMapWidth();
         int height = mapSettings.getBoardHeight() * mapSettings.getMapHeight();
+        if (settings.isInProgress() && (game.getBoards().size() > 1)) {
+            notes.add(new Note(NoteKind.ONE_BOARD_ONLY, ""));
+        }
         if (mapSettings.getMedium() != MapSettings.MEDIUM_GROUND) {
             mapNode.put("type", (mapSettings.getMedium() == MapSettings.MEDIUM_SPACE) ? "space" : "lowaltitude");
             mapNode.put("width", width);
@@ -245,7 +262,8 @@ public final class ScenarioFromGame {
             notes.add(new Note(NoteKind.MAP_SIZE_ONLY, ""));
             return mapNode;
         }
-        Board board = ServerBoardHelper.getPossibleGameBoard(MapSettings.getInstance(mapSettings), false);
+        Board board = settings.isInProgress() ? game.getBoard()
+              : ServerBoardHelper.getPossibleGameBoard(MapSettings.getInstance(mapSettings), false);
         File boardFile = new File(target.getAbsoluteFile().getParentFile(), baseName(target) + BOARD_SUFFIX);
         try (OutputStream output = new FileOutputStream(boardFile)) {
             board.save(output);
@@ -323,7 +341,12 @@ public final class ScenarioFromGame {
         List<Entity> ordered = new ArrayList<>(units);
         ordered.sort((first, second) -> Integer.compare(first.getId(), second.getId()));
         for (Entity unit : ordered) {
-            unitList.add(writeUnit(unit));
+            boolean isOutOfPlay = unit.isDestroyed() || unit.isDoomed();
+            if (settings.isInProgress() && isOutOfPlay) {
+                notes.add(new Note(NoteKind.UNIT_OUT_OF_PLAY, unit.getShortNameRaw()));
+            } else {
+                unitList.add(writeUnit(unit));
+            }
         }
         return faction;
     }
@@ -424,10 +447,14 @@ public final class ScenarioFromGame {
         if ((unit instanceof Mek mek) && !mek.isAutoEject()) {
             unitNode.put("autoeject", false);
         }
-        if (unit.isHidden()) {
-            unitNode.put(ScenarioUnit.STATUS, ScenarioUnit.Status.HIDDEN.fileWord());
-        }
+        ScenarioUnitStateWriter.writeStatus(unitNode, unit);
         ScenarioUnitStateWriter.writePlacement(unitNode, unit, mapSettings.getMedium() == MapSettings.MEDIUM_GROUND);
+        if (settings.isInProgress()) {
+            ScenarioUnitStateWriter.writePositionOnTheBoard(unitNode, unit);
+            if (generalNotes.add(NoteKind.TURN_STATE)) {
+                notes.add(new Note(NoteKind.TURN_STATE, ""));
+            }
+        }
         writeCrew(unitNode, unit);
         ScenarioUnitStateWriter.writeBombs(unitNode, unit);
         ScenarioUnitStateWriter.writeDamage(unitNode, unit);

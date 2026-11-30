@@ -641,7 +641,7 @@ public class CommonMenuBar extends JMenuBar implements ActionListener, IPreferen
         fileUnitsSave.setEnabled(isLobby || (isInGame && canSave));
         // part of the Scenario Editor, so it is shown only when that is switched on in the Advanced settings
         fileSaveAsScenario.setVisible(GUIPreferences.getInstance().getShowScenarioEditor());
-        fileSaveAsScenario.setEnabled(isLobby);
+        fileSaveAsScenario.setEnabled(isLobby || isInGame);
         fileUnitsBrowse.setEnabled(isMainMenu);
         boardSaveAsImageUnits.setEnabled(isInGame);
         gamePlayerList.setEnabled(isInGame);

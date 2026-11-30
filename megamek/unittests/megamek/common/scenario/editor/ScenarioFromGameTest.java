@@ -364,6 +364,45 @@ class ScenarioFromGameTest {
     }
 
     @Test
+    void gameInProgressIsSavedWithUnitsWhereTheyStand() throws Exception {
+        Game running = lobbyGame();
+        Entity atlas = running.getEntity(0);
+        atlas.setPosition(new Coords(4, 6));
+        atlas.setFacing(2);
+        atlas.setDeployed(true);
+        atlas.setProne(true);
+        Entity locust = running.getEntity(1);
+        locust.setPosition(new Coords(10, 2));
+        locust.setFacing(5);
+        locust.setDeployed(true);
+        Entity wreck = loadUnit("Locust LCT-1V");
+        wreck.setOwner(running.getPlayer(1));
+        wreck.setId(2);
+        wreck.setDestroyed(true);
+        running.addEntity(wreck);
+        File target = tempDir.resolve("Running.mms").toFile();
+
+        Result result = ScenarioFromGame.write(running, mapSettings(), new Settings("Running", "", true, 0,
+              Map.of(), true), target);
+        Game loaded = (Game) loadScenario(result.scenarioFile()).createGame();
+
+        assertEquals(2, loaded.getEntitiesVector().size(), "the destroyed unit is left out");
+        Entity loadedAtlas = loaded.getEntity(1);
+        assertEquals(new Coords(4, 6), loadedAtlas.getPosition());
+        assertEquals(2, loadedAtlas.getFacing());
+        assertTrue(loadedAtlas.isProne());
+        Entity loadedLocust = loaded.getEntity(2);
+        assertEquals(new Coords(10, 2), loadedLocust.getPosition());
+        assertEquals(5, loadedLocust.getFacing());
+        assertEquals(0, loadedLocust.getDeployRound(), "a unit already on the board is not a reinforcement");
+        List<NoteKind> kinds = new ArrayList<>();
+        for (Note note : ScenarioFromGame.losses(result)) {
+            kinds.add(note.kind());
+        }
+        assertEquals(List.of(NoteKind.TURN_STATE, NoteKind.UNIT_OUT_OF_PLAY), kinds);
+    }
+
+    @Test
     void botSettingsAreWrittenAsTheLoaderReadsThem() throws Exception {
         BehaviorSettings behavior = new BehaviorSettings();
         behavior.setSelfPreservationIndex(8);

@@ -237,12 +237,13 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
 
     private void parseStatusPort() throws ParseException {
         if (getTokenType() != TOK_LITERAL) {
-            throw new ParseException("status port or host:port expected");
+            throw new ParseException("status port or host:port expected; options after -statusport were not read");
         }
         try {
             statusAddress = ServerStatusService.parseAddress(getTokenValue());
         } catch (IllegalArgumentException exception) {
-            throw new ParseException("status port: " + exception.getMessage());
+            throw new ParseException("status port: " + exception.getMessage()
+                  + "; options after -statusport were not read");
         }
     }
 

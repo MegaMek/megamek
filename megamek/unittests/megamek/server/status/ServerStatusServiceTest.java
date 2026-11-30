@@ -34,16 +34,19 @@
 package megamek.server.status;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.function.Supplier;
 
@@ -95,6 +98,13 @@ class ServerStatusServiceTest {
         assertThrows(IllegalArgumentException.class, () -> ServerStatusService.parseAddress("70000"));
         assertThrows(IllegalArgumentException.class, () -> ServerStatusService.parseAddress(":2347"));
         assertThrows(IllegalArgumentException.class, () -> ServerStatusService.parseAddress("0.0.0.0:"));
+    }
+
+    @Test
+    void ipv6WithoutBracketsIsRefused() {
+        assertThrows(IllegalArgumentException.class, () -> ServerStatusService.parseAddress("::1:2347"));
+        assertThrows(IllegalArgumentException.class, () -> ServerStatusService.parseAddress("::2347"));
+        assertThrows(IllegalArgumentException.class, () -> ServerStatusService.parseAddress("[::1]"));
     }
 
     // endregion parseAddress
@@ -171,6 +181,28 @@ class ServerStatusServiceTest {
 
         service = ServerStatusService.start(address, () -> LOBBY_STATUS);
         assertEquals(200, send("GET", "/status").statusCode());
+    }
+
+    @Test
+    void aClientThatNeverFinishesItsRequestDoesNotBlockOthers() throws Exception {
+        startOnFreePort(() -> LOBBY_STATUS);
+        InetSocketAddress address = service.getAddress();
+
+        try (Socket stalledClient = new Socket(address.getAddress(), address.getPort())) {
+            // Headers without the closing blank line: the JDK waits for the rest on a request thread.
+            stalledClient.getOutputStream()
+                  .write("GET /status HTTP/1.1\r\nHost: x\r\n".getBytes(StandardCharsets.US_ASCII));
+            stalledClient.getOutputStream().flush();
+
+            assertEquals(200, send("GET", "/status").statusCode());
+        }
+    }
+
+    @Test
+    void startingSetsARequestTimeLimit() throws Exception {
+        startOnFreePort(() -> LOBBY_STATUS);
+
+        assertNotNull(System.getProperty(ServerStatusService.REQUEST_TIMEOUT_PROPERTY));
     }
 
     // endregion serving

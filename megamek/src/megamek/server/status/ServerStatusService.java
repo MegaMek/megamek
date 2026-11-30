@@ -53,8 +53,13 @@ import megamek.logging.MMLogger;
  * it with the {@code -statusport} option so a web page can show whether anyone is playing.
  *
  * <p>It is meant to sit behind a web server on the same machine (nginx adds HTTPS and the browser access header), so
- * it binds to the loopback address unless told otherwise. It serves nothing but {@code /status}, never player names,
- * and its single thread is a daemon thread, so it can never keep the program running on its own.</p>
+ * it binds to the loopback address unless told otherwise. It serves nothing but {@code /status} and never player names,
+ * but anyone who can reach the port can read the version and whether the server has a password.</p>
+ *
+ * <p>Requests are handled on a small pool of daemon threads, and a request whose headers don't arrive within
+ * {@value #REQUEST_TIMEOUT_SECONDS} seconds is dropped, so a client that opens a connection and never finishes its
+ * request can't block the service. The JDK's own dispatcher thread is <b>not</b> a daemon: it keeps the program
+ * running until {@link #stop()} is called. {@code Server.die()} calls it.</p>
  */
 public final class ServerStatusService {
     private static final MMLogger LOGGER = MMLogger.create(ServerStatusService.class);
@@ -69,6 +74,15 @@ public final class ServerStatusService {
     private static final int HTTP_UNAVAILABLE = 503;
     /** Tells {@code sendResponseHeaders} that the response has no body. */
     private static final int NO_BODY = -1;
+    /** Request threads; more than one, so a single slow client can't hold the only thread. */
+    static final int REQUEST_THREADS = 4;
+    /** How long a client gets to send its whole request before the JDK closes the connection. */
+    public static final int REQUEST_TIMEOUT_SECONDS = 10;
+    /**
+     * The JDK setting for that limit. It is read once per program, when the first {@code HttpServer} is created, and
+     * applies to every {@code HttpServer}; nothing else in MegaMek uses one. Without it there is no limit.
+     */
+    static final String REQUEST_TIMEOUT_PROPERTY = "sun.net.httpserver.maxReqTime";
 
     private final HttpServer httpServer;
     private final ExecutorService executor;
@@ -90,8 +104,9 @@ public final class ServerStatusService {
      */
     public static ServerStatusService start(InetSocketAddress address, Supplier<ServerStatus> statusSupplier)
           throws IOException {
+        limitRequestTime();
         HttpServer httpServer = HttpServer.create(address, 0);
-        ExecutorService executor = Executors.newSingleThreadExecutor(runnable -> {
+        ExecutorService executor = Executors.newFixedThreadPool(REQUEST_THREADS, runnable -> {
             Thread thread = new Thread(runnable, "Server Status");
             thread.setDaemon(true);
             return thread;
@@ -101,6 +116,15 @@ public final class ServerStatusService {
         httpServer.start();
         LOGGER.info("[ServerStatus] Serving {} on {}", STATUS_PATH, httpServer.getAddress());
         return new ServerStatusService(httpServer, executor);
+    }
+
+    /**
+     * Sets the JDK's request time limit unless it was already set, for example with {@code -D} on the command line.
+     */
+    private static void limitRequestTime() {
+        if (System.getProperty(REQUEST_TIMEOUT_PROPERTY) == null) {
+            System.setProperty(REQUEST_TIMEOUT_PROPERTY, Integer.toString(REQUEST_TIMEOUT_SECONDS));
+        }
     }
 
     /**
@@ -122,14 +146,16 @@ public final class ServerStatusService {
     /**
      * Reads the {@code -statusport} value. A bare port listens on the loopback address only, which is the safe
      * choice behind a local web server. {@code host:port} listens on that address instead; inside a Docker container
-     * this must be {@code 0.0.0.0:port}, because a port mapping can't reach the container's own loopback. IPv6
-     * addresses go in brackets, as in {@code [::]:2347}.
+     * this must be {@code 0.0.0.0:port}, because a port mapping can't reach the container's own loopback; publish it
+     * on the host as {@code -p 127.0.0.1:port:port} so only the local web server can reach it. IPv6 addresses must go
+     * in brackets, as in {@code [::1]:2347}.
      *
      * @param text the option value, for example {@code 2347} or {@code 0.0.0.0:2347}
      *
      * @return the address to listen on
      *
-     * @throws IllegalArgumentException if the text is not a port or {@code host:port} with a port from 1 to 65535
+     * @throws IllegalArgumentException if the text is not a port or {@code host:port} with a port from 1 to 65535, or
+     *                                  has an IPv6 address without brackets
      */
     public static InetSocketAddress parseAddress(String text) {
         if ((text == null) || text.isBlank()) {
@@ -137,13 +163,15 @@ public final class ServerStatusService {
         }
         String trimmed = text.trim();
         int separator = trimmed.lastIndexOf(':');
-        boolean isIpv6WithoutPort = trimmed.startsWith("[") && trimmed.endsWith("]");
-        if ((separator < 0) || isIpv6WithoutPort) {
+        if (separator < 0) {
             return new InetSocketAddress(InetAddress.getLoopbackAddress(), parsePort(trimmed));
         }
         String host = trimmed.substring(0, separator);
-        if (host.startsWith("[") && host.endsWith("]")) {
+        boolean isBracketed = host.startsWith("[") && host.endsWith("]");
+        if (isBracketed) {
             host = host.substring(1, host.length() - 1);
+        } else if (host.contains(":")) {
+            throw new IllegalArgumentException("put an IPv6 address in brackets, as in [::1]:2347, not '" + text + "'");
         }
         if (host.isBlank()) {
             throw new IllegalArgumentException("host is missing before ':' in '" + text + "'");
@@ -183,7 +211,7 @@ public final class ServerStatusService {
             try {
                 body = toJson(statusSupplier.get()).getBytes(StandardCharsets.UTF_8);
             } catch (RuntimeException exception) {
-                LOGGER.warn("[ServerStatus] Could not read the server status", exception);
+                LOGGER.warn(exception, "[ServerStatus] Could not read the server status");
                 exchange.sendResponseHeaders(HTTP_UNAVAILABLE, NO_BODY);
                 return;
             }

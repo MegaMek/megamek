@@ -114,8 +114,8 @@ public class DedicatedServer {
         try {
             server.startStatusService(statusAddress);
         } catch (IOException exception) {
-            logger.warn("[ServerStatus] Could not listen on {}; the game server runs without /status. Is the port"
-                  + " already in use?", statusAddress, exception);
+            logger.warn(exception, "[ServerStatus] Could not listen on {}; the game server runs without /status. Is"
+                  + " the port already in use?", statusAddress);
         }
     }
 }

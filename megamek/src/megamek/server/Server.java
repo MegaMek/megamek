@@ -206,7 +206,7 @@ public class Server implements Runnable {
     private Timer serverBrowserUpdateTimer = null;
 
     /** The {@code -statusport} web service; {@code null} unless a dedicated server asked for it. */
-    private @Nullable ServerStatusService statusService = null;
+    private volatile @Nullable ServerStatusService statusService = null;
 
     /**
      * Used to ensure only one thread at a time is accessing this particular instance of the server.

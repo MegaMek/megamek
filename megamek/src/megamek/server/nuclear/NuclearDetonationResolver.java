@@ -37,6 +37,7 @@ import java.util.Set;
 import java.util.Vector;
 
 import megamek.common.Report;
+import megamek.common.board.Board;
 import megamek.common.board.Coords;
 import megamek.common.game.Game;
 import megamek.common.interfaces.IEntityRemovalConditions;
@@ -77,15 +78,20 @@ public class NuclearDetonationResolver {
     }
 
     /**
-     * Resolves a ground burst.
+     * Resolves a detonation. Only the units, terrain and buildings on Ground Zero's board are touched: a nuke at 0606
+     * on one ground map does not hit a Mek at 0606 on another. When that ground map lies inside a Low-Altitude Map,
+     * the blast also sweeps the airborne units there, from the low-altitude hex that holds the ground map (IO:AE
+     * p.166). A detonation on a Low-Altitude Map itself makes no crater, terrain damage or fires; only the airborne
+     * units there are struck.
      *
      * @param position the Ground Zero hex
+     * @param boardId  the board Ground Zero is on
      * @param profile  the detonation's damage, radii and crater depth
      * @param vDesc    a vector that contains the output report
      *
      * @return the number of units the detonation destroyed
      */
-    public int resolve(Coords position, NuclearBlastProfile profile, Vector<Report> vDesc) {
+    public int resolve(Coords position, int boardId, NuclearBlastProfile profile, Vector<Report> vDesc) {
         long startNanos = System.nanoTime();
         Set<Integer> standingBefore = new LinkedHashSet<>();
         for (Entity entity : game.getEntitiesVector()) {
@@ -111,85 +117,28 @@ public class NuclearDetonationResolver {
         vDesc.add(r);
 
         profile = applyAtmosphere(profile, vDesc);
+        Board board = game.getBoard(boardId);
+        boolean detonatesOnLowAltitudeMap = (board != null) && board.isLowAltitude();
         int craterRadius = profile.craterRadius();
-        LOGGER.info("[Nukes] Detonation at hex {}: {} burst, impact {}, damage reduction {}/hex, blast radius {}, "
-              + "secondary radius {}, crater depth {}, crater radius {}", position.getBoardNum(),
+        LOGGER.info("[Nukes] Detonation at hex {} on board {}: {} burst, impact {}, damage reduction {}/hex, blast "
+              + "radius {}, secondary radius {}, crater depth {}, crater radius {}", position.getBoardNum(), boardId,
               profile.burstMode(), profile.impactDamage(), profile.effectiveDamageReduction(), profile.blastRadius(),
               profile.secondaryRadius(), profile.craterDepth(), craterRadius);
-        NuclearTerrainEffects terrainEffects = new NuclearTerrainEffects(gameManager);
-        terrainEffects.crater(position, profile, changedHexes);
-
-        // This is technically part of cratering, but...
-        // Now we destroy all the units inside the cratering range.
-        for (Entity entity : game.getEntitiesVector()) {
-            // loaded units and off board units don't have a position,
-            // so we don't count 'em here
-            if ((entity.getTransportId() != Entity.NONE) || (entity.getPosition() == null)) {
-                continue;
-            }
-
-            // If it's too far away for this...
-            if (position.distance(entity.getPosition()) >= craterRadius) {
-                continue;
-            }
-
-            // If it's already destroyed...
-            if (entity.isDestroyed()) {
-                continue;
-            }
-
-            if (isAboveTheCrater(entity)) {
-                LOGGER.info("[Nukes] {} at hex {} flies above the crater ({} hexes from Ground Zero): blast height "
-                      + "decides its fate instead", entity.getDisplayName(), entity.getPosition().getBoardNum(),
-                      position.distance(entity.getPosition()));
-                continue;
-            }
-
-            LOGGER.info("[Nukes] {} at hex {} is inside the crater ({} hexes from Ground Zero): destroyed",
-                  entity.getDisplayName(), entity.getPosition().getBoardNum(), position.distance(entity.getPosition()));
-            vDesc.addAll(gameManager.destroyEntity(entity, "nuclear explosion proximity", false, false));
-            // Kill the crew
-            entity.getCrew().setDoomed(true);
-        }
-
-        // Then, do actual blast damage.
-        Vector<Report> tmpV = new Vector<>();
         Vector<Integer> blastedUnitsVec = new Vector<>();
-
-        new NuclearBlastDamage(gameManager).apply(position, profile, tmpV, blastedUnitsVec);
-        Report.indentAll(tmpV, 2);
-        vDesc.addAll(tmpV);
-
-        terrainEffects.clearGroundZero(position, profile, changedHexes);
-        terrainEffects.damageTerrain(position, profile, changedHexes);
-        new NuclearFires(gameManager).startFires(position, profile, changedHexes, vDesc);
-
-        gameManager.sendChangedHexes(changedHexes, 0);
-
-        // Lastly, do secondary effects.
-        NuclearSecondaryEffects secondaryEffects = new NuclearSecondaryEffects(gameManager);
-        for (Entity entity : game.getEntitiesVector()) {
-            if (entity.isDoomed() || entity.isDestroyed()) {
-                continue;
-            }
-            // A carried unit rolls at its carrier's hex and height (HammerGS, 2026-10-26)
-            Entity positioned = (entity.getTransportId() == Entity.NONE)
-                  ? entity
-                  : game.getEntity(entity.getTransportId());
-            // Off-board units have no position
-            if ((positioned == null) || (positioned.getPosition() == null)) {
-                continue;
-            }
-            if (position.distance(positioned.getPosition()) > profile.secondaryRadius()) {
-                continue;
-            }
-            if (!NuclearSecondaryEffects.isWithinSecondaryHeight(positioned, profile)) {
-                continue;
-            }
-            if (NuclearSecondaryEffects.isShieldedByWater(positioned, profile)) {
-                continue;
-            }
-            secondaryEffects.apply(entity, position, vDesc);
+        if (detonatesOnLowAltitudeMap) {
+            LOGGER.info("[Nukes] Board {} is a low-altitude map: no crater, ground blast, terrain damage or fires; "
+                  + "the blast sweeps the aircraft instead", boardId);
+            NuclearLowAltitudeBlast lowAltitudeBlast = new NuclearLowAltitudeBlast(gameManager, boardId);
+            Vector<Report> skyReports = new Vector<>();
+            lowAltitudeBlast.apply(position, profile, skyReports, blastedUnitsVec);
+            Report.indentAll(skyReports, 2);
+            vDesc.addAll(skyReports);
+            lowAltitudeBlast.applySecondaryEffects(position, profile, vDesc);
+        } else {
+            LOGGER.info("[Nukes] Board {} is a ground map: crater, ground blast, terrain damage and fires", boardId);
+            resolveOnGroundMap(position, boardId, profile, changedHexes, blastedUnitsVec, vDesc);
+            // Lastly, do secondary effects.
+            applyGroundSecondaryEffects(position, boardId, profile, vDesc);
         }
 
         LOGGER.info("[Nukes] Detonation at hex {} resolved in {} ms; {} changed hexes sent in one update",
@@ -250,5 +199,104 @@ public class NuclearDetonationResolver {
         report.add(adjusted.effectiveDamageReduction());
         vDesc.add(report);
         return adjusted;
+    }
+
+    /**
+     * The ground map's share of a detonation: the crater and the units in it, the blast, the terrain damage and the
+     * fires, with every changed hex sent to the clients in one update.
+     */
+    private void resolveOnGroundMap(Coords position, int boardId, NuclearBlastProfile profile,
+          Set<Coords> changedHexes, Vector<Integer> blastedUnitsVec, Vector<Report> vDesc) {
+        int craterRadius = profile.craterRadius();
+        NuclearTerrainEffects terrainEffects = new NuclearTerrainEffects(gameManager, boardId);
+        terrainEffects.crater(position, profile, changedHexes);
+
+        // This is technically part of cratering, but...
+        // Now we destroy all the units inside the cratering range.
+        for (Entity entity : game.getEntitiesVector()) {
+            // loaded units and off board units don't have a position,
+            // so we don't count 'em here
+            if ((entity.getTransportId() != Entity.NONE) || (entity.getPosition() == null)) {
+                continue;
+            }
+
+            // If it's too far away for this...
+            if (position.distance(entity.getPosition()) >= craterRadius) {
+                continue;
+            }
+
+            // If it's already destroyed...
+            if (entity.isDestroyed()) {
+                continue;
+            }
+
+            if (entity.getBoardId() != boardId) {
+                LOGGER.info("[Nukes] {} at hex {} is on board {}, not the crater's board {}: untouched",
+                      entity.getDisplayName(), entity.getPosition().getBoardNum(), entity.getBoardId(), boardId);
+                continue;
+            }
+
+            if (isAboveTheCrater(entity)) {
+                LOGGER.info("[Nukes] {} at hex {} flies above the crater ({} hexes from Ground Zero): blast height "
+                      + "decides its fate instead", entity.getDisplayName(), entity.getPosition().getBoardNum(),
+                      position.distance(entity.getPosition()));
+                continue;
+            }
+
+            LOGGER.info("[Nukes] {} at hex {} is inside the crater ({} hexes from Ground Zero): destroyed",
+                  entity.getDisplayName(), entity.getPosition().getBoardNum(), position.distance(entity.getPosition()));
+            vDesc.addAll(gameManager.destroyEntity(entity, "nuclear explosion proximity", false, false));
+            // Kill the crew
+            entity.getCrew().setDoomed(true);
+        }
+
+        // Then, do actual blast damage.
+        Vector<Report> tmpV = new Vector<>();
+
+        new NuclearBlastDamage(gameManager, boardId).apply(position, profile, tmpV, blastedUnitsVec);
+        Report.indentAll(tmpV, 2);
+        vDesc.addAll(tmpV);
+
+        terrainEffects.clearGroundZero(position, profile, changedHexes);
+        terrainEffects.damageTerrain(position, profile, changedHexes);
+        new NuclearFires(gameManager, boardId).startFires(position, profile, changedHexes, vDesc);
+
+        gameManager.sendChangedHexes(changedHexes, boardId);
+    }
+
+    /**
+     * Secondary effects for the units on the ground map, airborne ones included, out to the secondary radius.
+     */
+    private void applyGroundSecondaryEffects(Coords position, int boardId, NuclearBlastProfile profile,
+          Vector<Report> vDesc) {
+        NuclearSecondaryEffects secondaryEffects = new NuclearSecondaryEffects(gameManager);
+        for (Entity entity : game.getEntitiesVector()) {
+            if (entity.isDoomed() || entity.isDestroyed()) {
+                continue;
+            }
+            // A carried unit rolls at its carrier's hex and height (HammerGS, 2026-10-26)
+            Entity positioned = (entity.getTransportId() == Entity.NONE)
+                  ? entity
+                  : game.getEntity(entity.getTransportId());
+            // Off-board units have no position
+            if ((positioned == null) || (positioned.getPosition() == null)) {
+                continue;
+            }
+            if (positioned.getBoardId() != boardId) {
+                LOGGER.info("[Nukes] {} is on board {}, not the blast's board {}: no secondary effects",
+                      entity.getDisplayName(), positioned.getBoardId(), boardId);
+                continue;
+            }
+            if (position.distance(positioned.getPosition()) > profile.secondaryRadius()) {
+                continue;
+            }
+            if (!NuclearSecondaryEffects.isWithinSecondaryHeight(positioned, profile)) {
+                continue;
+            }
+            if (NuclearSecondaryEffects.isShieldedByWater(positioned, profile)) {
+                continue;
+            }
+            secondaryEffects.apply(entity, position, vDesc);
+        }
     }
 }

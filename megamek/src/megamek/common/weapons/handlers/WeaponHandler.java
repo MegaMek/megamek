@@ -627,18 +627,21 @@ public class WeaponHandler implements AttackHandler, Serializable {
         return true;
     }
 
+    /** SO:AAR p.29: the size of a Damage Value grouping for a squadron's Strike or Strafe attack. */
+    private static final int FIVE_POINT_GROUPING = 5;
+
     /**
      * SO:AAR p.29: damage from a squadron's Strike or Strafe attack is divided into 5-point Damage Value groupings.
      * Cluster weapons already land that way; this covers a single hit worth more than 5 points on a unit.
      */
     private boolean landsInFivePointGroupings(@Nullable Entity entityTarget, int hits, int nCluster) {
-        return weaponAttackAction.isSquadronFighterWeapon()
-              && (entityTarget != null)
-              && !entityTarget.isConventionalInfantry()
-              && (hits == 1)
-              && (nCluster == 1)
-              && (nDamPerHit > 5)
-              && canSplitIntoFivePointGroupings();
+        if (!weaponAttackAction.isSquadronFighterWeapon() || !canSplitIntoFivePointGroupings()) {
+            return false;
+        }
+        boolean isUnitThatTakesGroupings = (entityTarget != null) && !entityTarget.isConventionalInfantry();
+        boolean isSingleHit = (hits == 1) && (nCluster == 1);
+        boolean isLargerThanOneGrouping = nDamPerHit > FIVE_POINT_GROUPING;
+        return isUnitThatTakesGroupings && isSingleHit && isLargerThanOneGrouping;
     }
 
     protected int calculateNumClusterAero(Entity entityTarget) {
@@ -1217,7 +1220,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
                 vPhaseReport.addElement(report);
                 hits = nDamPerHit;
                 nDamPerHit = 1;
-                nCluster = 5;
+                nCluster = FIVE_POINT_GROUPING;
                 bSalvo = true;
             }
 

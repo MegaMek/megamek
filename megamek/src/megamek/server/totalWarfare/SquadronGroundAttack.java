@@ -35,6 +35,7 @@ package megamek.server.totalWarfare;
 import java.util.ArrayList;
 import java.util.List;
 
+import megamek.client.ui.Messages;
 import megamek.common.ToHitData;
 import megamek.common.actions.WeaponAttackAction;
 import megamek.common.equipment.AmmoMounted;
@@ -109,7 +110,9 @@ final class SquadronGroundAttack {
                     return handlers;
                 }
                 if (gunneryDifference != 0) {
-                    toHit.addModifier(gunneryDifference, share.fighter().getShortName() + " Gunnery");
+                    toHit.addModifier(gunneryDifference,
+                          Messages.getString("WeaponAttackAction.SquadronFighterGunnery",
+                                share.fighter().getShortName()));
                 }
                 AttackHandler handler = weaponType.getCorrectHandler(toHit, singleWeapon, game, manager);
                 if (handler != null) {

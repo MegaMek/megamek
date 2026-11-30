@@ -184,14 +184,12 @@ class SquadronGroundAttackTest extends GameBoardTestCase {
     }
 
     @Test
-    @DisplayName("A lone capital fighter fires each weapon of its group too")
-    void loneCapitalFighterFiresEveryWeapon() throws Exception {
-        AeroSpaceFighter fighter = createFighter(LASER, 3, 4);
-        placeInTheAir(fighter);
-        game.setPhase(GamePhase.FIRING);
+    @DisplayName("A squadron of one fires each weapon of its group too")
+    void squadronOfOneFiresEveryWeapon() throws Exception {
+        FighterSquadron squadron = createSquadron(LASER, 3, 4);
         BipedMek target = addMekTarget();
 
-        List<AttackHandler> handlers = fire(fighter, groupOf(fighter, LASER), target);
+        List<AttackHandler> handlers = fire(squadron, groupOf(squadron, LASER), target);
 
         assertEquals(3, handlers.size());
     }

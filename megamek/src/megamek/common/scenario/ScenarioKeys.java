@@ -289,6 +289,12 @@ public final class ScenarioKeys {
         add(keys, section, "commander", LOBBY, "true: the unit is its force's commander.");
         add(keys, section, "autoeject", LOBBY, "false switches automatic ejection off.");
         add(keys, section, "crew", LOBBY, "The pilot or crew; see the crew keys.");
+        add(keys, section, "camo", LOBBY, "The unit's own camo, as a path in the camo folder; without it the "
+              + "unit uses its faction's.");
+        add(keys, section, "unitfile", LOBBY, "A unit file kept with the scenario, for a design that is not in "
+              + "the unit list.");
+        add(keys, section, "quirks", LOBBY, "The unit's quirks, by their option names; quirks left out are "
+              + "switched off.");
         add(keys, section, "damage", EDITOR, "A starting damage level: none, light, moderate, heavy or random.");
         add(keys, section, "damagepoints", BY_HAND, "Random starting damage, as a number of 5-point hits.");
         add(keys, section, "remaining", LOBBY, "Armor and structure left, by location; see the remaining keys.");
@@ -311,6 +317,8 @@ public final class ScenarioKeys {
         add(keys, section, "portrait", LOBBY, "The pilot's portrait, as a path in the portraits folder.");
         add(keys, section, "edge", LOBBY, "Edge points; used only when the Edge game option is on.");
         add(keys, section, "abilities", LOBBY, "Special pilot abilities, by their option names.");
+        add(keys, section, "others", LOBBY, "The crew members after the first, in seat order, each with the "
+              + "crew keys.");
         add(keys, section, "skill", BY_HAND, "A single skill value, for Alpha Strike and Strategic BattleForce "
               + "units.");
 
@@ -365,8 +373,10 @@ public final class ScenarioKeys {
     private static void addObjectiveKeys(List<Key> keys) {
         Section section = Section.OBJECTIVE;
         add(keys, section, "name", EDITOR, "What the objective is called.");
-        add(keys, section, "at", EDITOR, "The hex the flag stands on, as [column, row] counted from 0, unlike "
-              + "a unit's hex.");
+        add(keys, section, "at", EDITOR, "The old way to give the flag's hex: [column, row] counted from 0. Use hex in new "
+              + "files.");
+        add(keys, section, "hex", EDITOR, "The hex the flag stands on as the board shows it: [column, row] "
+              + "counted from 1, or the hex number in quotes.");
         add(keys, section, "x", BY_HAND, "The flag's column, counted from 0; used with y in place of at.");
         add(keys, section, "y", BY_HAND, "The flag's row, counted from 0; used with x in place of at.");
         add(keys, section, "vp", EDITOR, "The victory points the objective is worth; 1 when missing.");
@@ -388,6 +398,8 @@ public final class ScenarioKeys {
         add(keys, section, "name", BY_HAND, "What the object is called.");
         add(keys, section, "weight", BY_HAND, "The object's weight in tons.");
         add(keys, section, "at", BY_HAND, "The hex the object lies on, as [column, row] counted from 0.");
+        add(keys, section, "hex", BY_HAND, "The hex the object lies on as the board shows it: [column, row] "
+              + "counted from 1, or the hex number in quotes.");
         add(keys, section, "x", BY_HAND, "The object's column, counted from 0.");
         add(keys, section, "y", BY_HAND, "The object's row, counted from 0.");
         add(keys, section, "status", BY_HAND, "invulnerable: the object cannot be destroyed.");

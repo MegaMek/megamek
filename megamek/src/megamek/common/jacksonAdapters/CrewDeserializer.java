@@ -58,6 +58,7 @@ public class CrewDeserializer {
     private static final String PORTRAIT = "portrait";
     private static final String EDGE = "edge";
     private static final String ABILITIES = "abilities";
+    private static final String OTHERS = "others";
 
     public static void parseCrew(JsonNode entityNode, Entity entity) {
         if (entityNode.has(CREW)) {
@@ -74,6 +75,45 @@ public class CrewDeserializer {
             assignPortrait(crew, crewNode);
             assignAbilities(crew, crewNode);
             assignEdge(crew, crewNode);
+            assignOtherCrewMembers(crew, crewNode);
+        }
+    }
+
+    /**
+     * Reads the crew members after the first from {@code others:}, a list in seat order. Each entry may give
+     * {@code name}, {@code callsign}, {@code gunnery}, {@code piloting}, {@code hits} and {@code portrait}. Entries
+     * past the unit's last seat are refused, so a list written for another unit is noticed.
+     */
+    private static void assignOtherCrewMembers(Crew crew, JsonNode crewNode) {
+        if (!crewNode.has(OTHERS)) {
+            return;
+        }
+        JsonNode othersNode = crewNode.get(OTHERS);
+        if (!othersNode.isArray() || (othersNode.size() >= crew.getSlotCount())) {
+            throw new IllegalArgumentException("others must be a list of at most " + (crew.getSlotCount() - 1)
+                  + " crew members for this unit");
+        }
+        for (int index = 0; index < othersNode.size(); index++) {
+            JsonNode memberNode = othersNode.get(index);
+            int seat = index + 1;
+            if (memberNode.has(NAME)) {
+                crew.setName(memberNode.get(NAME).textValue(), seat);
+            }
+            if (memberNode.has(CALLSIGN)) {
+                crew.setNickname(memberNode.get(CALLSIGN).textValue(), seat);
+            }
+            if (memberNode.has(GUNNERY)) {
+                crew.setGunnery(memberNode.get(GUNNERY).asInt(), seat);
+            }
+            if (memberNode.has(PILOTING)) {
+                crew.setPiloting(memberNode.get(PILOTING).asInt(), seat);
+            }
+            if (memberNode.has(HITS)) {
+                crew.setHits(memberNode.get(HITS).asInt(), seat);
+            }
+            if (memberNode.has(PORTRAIT)) {
+                crew.setPortrait(new Portrait(new File(memberNode.get(PORTRAIT).textValue())), seat);
+            }
         }
     }
 

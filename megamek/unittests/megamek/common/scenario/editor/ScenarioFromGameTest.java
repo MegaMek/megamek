@@ -62,6 +62,7 @@ import megamek.common.equipment.BombLoadout;
 import megamek.common.equipment.EquipmentType;
 import megamek.common.equipment.enums.BombType.BombTypeEnum;
 import megamek.common.game.Game;
+import megamek.common.icons.Camouflage;
 import megamek.common.jacksonAdapters.BotParser;
 import megamek.common.jacksonAdapters.BotParser.PrincessRecord;
 import megamek.common.loaders.MapSettings;
@@ -308,6 +309,58 @@ class ScenarioFromGameTest {
             }
         }
         throw new IllegalStateException("No equipment slot in location " + location);
+    }
+
+    @Test
+    void secondCrewMemberOwnCamoAndChangedQuirksSurviveTheSave() throws Exception {
+        Game lobby = lobbyGame();
+        Entity dualCockpit = loadUnit("Atlas AS7-K-DC");
+        dualCockpit.setOwner(lobby.getPlayer(0));
+        dualCockpit.setId(2);
+        dualCockpit.getCrew().setName("Lt. Imani Achterberg", 0);
+        dualCockpit.getCrew().setName("WO Tevita Halloran", 1);
+        dualCockpit.getCrew().setGunnery(2, 1);
+        dualCockpit.getCrew().setPiloting(6, 1);
+        dualCockpit.setCamouflage(new Camouflage("Clans/Wolf/", "Alpha Galaxy.jpg"));
+        dualCockpit.getQuirks().getOption(OptionsConstants.QUIRK_POS_EASY_PILOT).setValue(true);
+        lobby.addEntity(dualCockpit);
+        File target = tempDir.resolve("Crew.mms").toFile();
+
+        Result result = ScenarioFromGame.write(lobby, mapSettings(), new Settings("Crew", "", true, 0), target);
+        Game loaded = (Game) loadScenario(result.scenarioFile()).createGame();
+
+        Entity loadedUnit = loaded.getEntity(3);
+        assertEquals(2, loadedUnit.getCrew().getSlotCount());
+        assertEquals("Lt. Imani Achterberg", loadedUnit.getCrew().getName(0));
+        assertEquals("WO Tevita Halloran", loadedUnit.getCrew().getName(1));
+        assertEquals(2, loadedUnit.getCrew().getGunnery(1));
+        assertEquals(6, loadedUnit.getCrew().getPiloting(1));
+        assertEquals("Alpha Galaxy.jpg", loadedUnit.getCamouflage().getFilename());
+        assertTrue(loadedUnit.getQuirks().booleanOption(OptionsConstants.QUIRK_POS_EASY_PILOT));
+        assertFalse(loaded.getEntity(1).getQuirks().booleanOption(OptionsConstants.QUIRK_POS_EASY_PILOT),
+              "a unit whose quirks were not changed gets no quirks key");
+        assertFalse(Files.readString(result.scenarioFile().toPath()).split("Atlas AS7-K-DC")[0].contains("quirks:"));
+        assertEquals(List.of(), ScenarioFromGame.losses(result));
+    }
+
+    @Test
+    void designThatIsNotInTheUnitListTravelsAsAUnitFile() throws Exception {
+        Game lobby = lobbyGame();
+        Entity custom = loadUnit("Atlas AS7-D");
+        custom.setChassis("Ironclad");
+        custom.setModel("ICL-1X");
+        custom.setOwner(lobby.getPlayer(0));
+        custom.setId(2);
+        lobby.addEntity(custom);
+        File target = tempDir.resolve("Custom.mms").toFile();
+
+        Result result = ScenarioFromGame.write(lobby, mapSettings(), new Settings("Custom", "", true, 0), target);
+        Game loaded = (Game) loadScenario(result.scenarioFile()).createGame();
+
+        assertTrue(Files.exists(tempDir.resolve("Custom_units/Ironclad ICL-1X.mtf")));
+        assertEquals("Ironclad ICL-1X", loaded.getEntity(3).getShortNameRaw());
+        assertEquals(custom.getWeight(), loaded.getEntity(3).getWeight());
+        assertEquals(List.of(), ScenarioFromGame.losses(result));
     }
 
     @Test

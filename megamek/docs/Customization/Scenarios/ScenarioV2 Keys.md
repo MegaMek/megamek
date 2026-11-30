@@ -102,6 +102,9 @@ Upper and lower case matter. "Written by" says which MegaMek tool sets the key; 
 | `commander` | true: the unit is its force's commander. | Lobby save |
 | `autoeject` | false switches automatic ejection off. | Lobby save |
 | `crew` | The pilot or crew; see the crew keys. | Lobby save |
+| `camo` | The unit's own camo, as a path in the camo folder; without it the unit uses its faction's. | Lobby save |
+| `unitfile` | A unit file kept with the scenario, for a design that is not in the unit list. | Lobby save |
+| `quirks` | The unit's quirks, by their option names; quirks left out are switched off. | Lobby save |
 | `damage` | A starting damage level: none, light, moderate, heavy or random. | Scenario Editor |
 | `damagepoints` | Random starting damage, as a number of 5-point hits. | - |
 | `remaining` | Armor and structure left, by location; see the remaining keys. | Lobby save |
@@ -130,6 +133,7 @@ Upper and lower case matter. "Written by" says which MegaMek tool sets the key; 
 | `portrait` | The pilot's portrait, as a path in the portraits folder. | Lobby save |
 | `edge` | Edge points; used only when the Edge game option is on. | Lobby save |
 | `abilities` | Special pilot abilities, by their option names. | Lobby save |
+| `others` | The crew members after the first, in seat order, each with the crew keys. | Lobby save |
 | `skill` | A single skill value, for Alpha Strike and Strategic BattleForce units. | - |
 
 ## Keys of a unit's remaining block
@@ -198,7 +202,8 @@ Upper and lower case matter. "Written by" says which MegaMek tool sets the key; 
 | Key | What it does | Written by |
 |---|---|---|
 | `name` | What the objective is called. | Scenario Editor |
-| `at` | The hex the flag stands on, as [column, row] counted from 0, unlike a unit's hex. | Scenario Editor |
+| `at` | The old way to give the flag's hex: [column, row] counted from 0. Use hex in new files. | Scenario Editor |
+| `hex` | The hex the flag stands on as the board shows it: [column, row] counted from 1, or the hex number in quotes. | Scenario Editor |
 | `x` | The flag's column, counted from 0; used with y in place of at. | - |
 | `y` | The flag's row, counted from 0; used with x in place of at. | - |
 | `vp` | The victory points the objective is worth; 1 when missing. | Scenario Editor |
@@ -222,6 +227,7 @@ Upper and lower case matter. "Written by" says which MegaMek tool sets the key; 
 | `name` | What the object is called. | - |
 | `weight` | The object's weight in tons. | - |
 | `at` | The hex the object lies on, as [column, row] counted from 0. | - |
+| `hex` | The hex the object lies on as the board shows it: [column, row] counted from 1, or the hex number in quotes. | - |
 | `x` | The object's column, counted from 0. | - |
 | `y` | The object's row, counted from 0. | - |
 | `status` | invulnerable: the object cannot be destroyed. | - |

@@ -72,5 +72,34 @@ public class CoordsDeserializer {
         }
     }
 
+    /**
+     * Reads a hex given the way the board shows it: as a list such as {@code [ 9, 15 ]} counted from 1, or as the
+     * hex number in quotes such as {@code "0915"}. A bare number is refused, because YAML reads some numbers with a
+     * leading zero in base 8 and the hex would silently be another one.
+     *
+     * @param hexNode the node to parse
+     *
+     * @return the parsed coords
+     */
+    public static Coords parseHex(JsonNode hexNode) {
+        if (hexNode.isArray() && (hexNode.size() == 2)) {
+            return new Coords(hexNode.get(0).asInt() - 1, hexNode.get(1).asInt() - 1);
+        }
+        String text = hexNode.isTextual() ? hexNode.textValue().trim() : "";
+        boolean isHexNumber = (text.length() >= 4) && ((text.length() % 2) == 0)
+              && text.chars().allMatch(Character::isDigit);
+        if (!isHexNumber) {
+            throw new IllegalArgumentException("Illegal hex " + hexNode
+                  + ". Write it as [ column, row ] or as the hex number in quotes, such as \"0915\"");
+        }
+        int half = text.length() / 2;
+        try {
+            return new Coords(Integer.parseInt(text.substring(0, half)) - 1,
+                  Integer.parseInt(text.substring(half)) - 1);
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("Illegal hex " + hexNode + ": the number is too long", exception);
+        }
+    }
+
     private CoordsDeserializer() {}
 }

@@ -54,6 +54,8 @@ public class CarryableDeserializer extends StdDeserializer<GroundObjectInfo> {
     private static final String NAME = "name";
     private static final String WEIGHT = "weight";
     private static final String AT = "at";
+    /** The hex as the board shows it, counted from 1; {@code at} counts from 0. */
+    private static final String HEX = "hex";
     private static final String X = "x";
     private static final String Y = "y";
     private static final String STATUS = "status";
@@ -84,6 +86,9 @@ public class CarryableDeserializer extends StdDeserializer<GroundObjectInfo> {
 
     private @Nullable Coords readPosition(GroundObject groundObject, JsonNode node) {
         try {
+            if (node.has(HEX)) {
+                return CoordsDeserializer.parseHex(node.get(HEX));
+            }
             if (node.has(AT)) {
                 List<Integer> xyList = new ArrayList<>();
                 node.get(AT).elements().forEachRemaining(n -> xyList.add(n.asInt()));

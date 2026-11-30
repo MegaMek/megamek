@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.annotation.Nullable;
 import megamek.common.scenario.ScenarioKeys.Key;
 import megamek.common.scenario.ScenarioKeys.Section;
@@ -73,8 +74,27 @@ public final class ScenarioKeyChecker {
     }
 
     private final List<UnknownKey> unknownKeys = new ArrayList<>();
+    private final List<String> renamedKeys = new ArrayList<>();
+    private final boolean isFixingCase;
 
-    private ScenarioKeyChecker() {}
+    private ScenarioKeyChecker(boolean isFixingCase) {
+        this.isFixingCase = isFixingCase;
+    }
+
+    /**
+     * Renames the keys that are right but for upper and lower case, such as {@code controlradius} for
+     * {@code controlRadius}, so the loader reads them. A key is left alone when the block already has the properly
+     * written one.
+     *
+     * @param root a whole scenario file as a tree; it is changed in place
+     *
+     * @return the keys that were renamed, each as {@code place: written -> proper}
+     */
+    public static List<String> fixKeyCase(JsonNode root) {
+        ScenarioKeyChecker checker = new ScenarioKeyChecker(true);
+        checker.checkScenario(root);
+        return List.copyOf(checker.renamedKeys);
+    }
 
     /**
      * @param root a whole scenario file as a tree
@@ -82,7 +102,7 @@ public final class ScenarioKeyChecker {
      * @return the keys the format does not have, in file order; empty when every key is known
      */
     public static List<UnknownKey> findUnknownKeys(JsonNode root) {
-        ScenarioKeyChecker checker = new ScenarioKeyChecker();
+        ScenarioKeyChecker checker = new ScenarioKeyChecker(false);
         checker.checkScenario(root);
         return List.copyOf(checker.unknownKeys);
     }
@@ -140,6 +160,25 @@ public final class ScenarioKeyChecker {
         check(unit.get("remaining"), Section.REMAINING, path + ".remaining");
     }
 
+    /**
+     * @param unknownKeys the result of {@link #findUnknownKeys(JsonNode)}
+     *
+     * @return the keys in one line for a log, each with the key that was probably meant
+     */
+    public static String describe(List<UnknownKey> unknownKeys) {
+        StringBuilder list = new StringBuilder();
+        for (UnknownKey unknownKey : unknownKeys) {
+            if (!list.isEmpty()) {
+                list.append(", ");
+            }
+            list.append(unknownKey.location());
+            if (unknownKey.suggestion() != null) {
+                list.append(" (did you mean ").append(unknownKey.suggestion()).append("?)");
+            }
+        }
+        return list.toString();
+    }
+
     /** A map is a file name, one board block, or a list of board blocks; a board block may join more boards. */
     private void checkMaps(@Nullable JsonNode map, String path) {
         if (map == null) {
@@ -170,9 +209,21 @@ public final class ScenarioKeyChecker {
         if ((block == null) || !block.isObject()) {
             return;
         }
+        List<UnknownKey> unknownHere = new ArrayList<>();
         for (Map.Entry<String, JsonNode> entry : block.properties()) {
             if (ScenarioKeys.find(section, entry.getKey()) == null) {
-                unknownKeys.add(new UnknownKey(path, entry.getKey(), section, suggestionFor(section, entry.getKey())));
+                unknownHere.add(new UnknownKey(path, entry.getKey(), section, suggestionFor(section, entry.getKey())));
+            }
+        }
+        for (UnknownKey unknownKey : unknownHere) {
+            String proper = unknownKey.suggestion();
+            boolean differsOnlyInCase = (proper != null) && proper.equalsIgnoreCase(unknownKey.key());
+            boolean canBeRenamed = isFixingCase && differsOnlyInCase && !block.has(proper);
+            if (canBeRenamed && (block instanceof ObjectNode objectBlock)) {
+                objectBlock.set(proper, objectBlock.remove(unknownKey.key()));
+                renamedKeys.add(unknownKey.location() + " -> " + proper);
+            } else {
+                unknownKeys.add(unknownKey);
             }
         }
     }

@@ -75,7 +75,12 @@ public class PlasmaBayWeaponHandler extends AmmoBayWeaponHandler {
     @Override
     protected double firedWeaponAttackValue(WeaponMounted member, double ammoAV) {
         firedWeapons.put(member, ammoAV);
-        return isHeatOnlyHit(member, target) ? 0 : ammoAV;
+        double attackValue = isHeatOnlyHit(member, target) ? 0 : ammoAV;
+        if ((target instanceof Entity entityTarget) && takesPlasmaDamageInsteadOfHeat(entityTarget)) {
+            // A capital fighter or squadron takes 1D6 damage for each weapon in place of the heat (SO:AAR p.30)
+            attackValue += rollPlasmaDamageInsteadOfHeat(1);
+        }
+        return attackValue;
     }
 
     @Override
@@ -100,7 +105,7 @@ public class PlasmaBayWeaponHandler extends AmmoBayWeaponHandler {
 
     @Override
     protected @Nullable Report applyHeatOnStrike(Entity entityTarget, int damageThatStrikes) {
-        if (!entityTarget.tracksHeat() || firedWeapons.isEmpty()) {
+        if (!entityTarget.tracksHeat() || firedWeapons.isEmpty() || takesPlasmaDamageInsteadOfHeat(entityTarget)) {
             return null;
         }
         // Ground hits each have a location. In space or against an airborne target the bay strikes one location.

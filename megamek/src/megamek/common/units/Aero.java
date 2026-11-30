@@ -1165,10 +1165,10 @@ public abstract class Aero extends Entity implements IAero, IBomber, ActiveHeatS
         // apply the pending heat sink activation change (declared any time, takes effect in the End Phase)
         inactiveSinks = inactiveSinksNextRound;
 
-        // if using variable damage thresholds then auto set them
+        // if using variable damage thresholds then auto set them. Only the Damage Threshold of each facing varies
+        // (SO:AAR p.105); a capital fighter's Fatal Threshold is set once from its total armor (SO:AAR p.26)
         if (gameOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_VARIABLE_DAMAGE_THRESH)) {
             autoSetThresh();
-            autoSetFatalThresh();
         }
 
         // if they are out of control due to heat, then apply this and reset

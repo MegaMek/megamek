@@ -1830,6 +1830,37 @@ public class WeaponHandler implements AttackHandler, Serializable {
     }
 
     /**
+     * SO:AAR p.30: "Fighters in a squadron hit by heat-generating weaponry suffer damage instead of increased heat
+     * (for example, a fighter in a fighter squadron hit by a plasma cannon/plasma rifle suffers 1D6 points of damage
+     * rather than extra heat)." A lone capital fighter is a squadron of one (SO:AAR p.26).
+     *
+     * @param entityTarget the unit struck
+     *
+     * @return {@code true} if a plasma weapon's heat becomes damage against this unit
+     */
+    protected boolean takesPlasmaDamageInsteadOfHeat(Entity entityTarget) {
+        return entityTarget.isCapitalFighter();
+    }
+
+    /**
+     * Rolls the damage a capital fighter or squadron takes in place of plasma heat: 1D6 standard-scale points for each
+     * plasma weapon that hit (SO:AAR p.30).
+     *
+     * @param weaponsThatHit how many plasma weapons hit
+     *
+     * @return the extra standard-scale damage
+     */
+    protected int rollPlasmaDamageInsteadOfHeat(int weaponsThatHit) {
+        int damage = 0;
+        for (int weaponNumber = 0; weaponNumber < weaponsThatHit; weaponNumber++) {
+            damage += Compute.d6();
+        }
+        LOGGER.debug("[SquadronDamage] {}: {} plasma weapon(s) do {} damage in place of heat",
+              target.getDisplayName(), weaponsThatHit, damage);
+        return damage;
+    }
+
+    /**
      * @return true when this hit strikes the target's partial cover instead of the target (TW p.102)
      */
     protected boolean hitStrikesPartialCover(Entity entityTarget, Hex targetHex) {

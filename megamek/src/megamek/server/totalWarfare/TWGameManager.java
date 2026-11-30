@@ -19256,13 +19256,19 @@ public class TWGameManager extends AbstractGameManager {
     /**
      * Resolve any potential fatal damage to Capital Fighter after each individual attacker is finished
      */
-    private Vector<Report> checkFatalThresholds(int nextAE, int prevAE) {
+    Vector<Report> checkFatalThresholds(int nextAE, int prevAE) {
         Vector<Report> vDesc = new Vector<>();
         for (Entity en : game.inGameTWEntities()) {
             if (!en.isCapitalFighter() || (nextAE == Entity.NONE)) {
                 continue;
             }
             IAero ship = (IAero) en;
+            if (en.isDestroyed() || en.isDoomed()) {
+                // Already destroyed, for example by losing its last armor (SO:AAR p.30): nothing left to roll for
+                LOGGER.debug("[SquadronDamage] {}: already destroyed, no Fatal Threshold roll", en.getShortName());
+                ship.setCurrentDamage(0);
+                continue;
+            }
             int damage = ship.getCurrentDamage();
             // Per SO p.116: "+1 for every full 2 points over the Fatal Threshold"
             double divisor = 2.0;

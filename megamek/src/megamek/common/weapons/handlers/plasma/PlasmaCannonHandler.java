@@ -201,11 +201,24 @@ public class PlasmaCannonHandler extends AmmoWeaponHandler {
         missed = true;
     }
 
+    /** A capital fighter or squadron takes 1D6 damage for each weapon that hit in place of the heat (SO:AAR p.30). */
+    @Override
+    protected int damagePerHitAgainst(Entity entityTarget) {
+        int damage = super.damagePerHitAgainst(entityTarget);
+        if (takesPlasmaDamageInsteadOfHeat(entityTarget)) {
+            damage += rollPlasmaDamageInsteadOfHeat(numWeaponsHit);
+        }
+        return damage;
+    }
+
     @Override
     protected void handleEntityDamage(Entity entityTarget, Vector<Report> vPhaseReport,
           IBuilding bldg, int hits, int nCluster, int bldgAbsorbs) {
 
-        if (entityTarget.tracksHeat()) {
+        if (takesPlasmaDamageInsteadOfHeat(entityTarget)) {
+            // No heat: the hit is resolved as damage, like any other weapon's
+            super.handleEntityDamage(entityTarget, vPhaseReport, bldg, hits, nCluster, bldgAbsorbs);
+        } else if (entityTarget.tracksHeat()) {
             hit = entityTarget.rollHitLocation(toHit.getHitTable(),
                   toHit.getSideTable(), weaponAttackAction.getAimedLocation(),
                   weaponAttackAction.getAimingMode(), toHit.getCover());

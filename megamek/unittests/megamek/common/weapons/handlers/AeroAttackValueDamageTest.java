@@ -611,6 +611,79 @@ class AeroAttackValueDamageTest extends GameBoardTestCase {
         assertEquals(STARTING_ARMOR, mek.getTotalArmor());
     }
 
+    /**
+     * SO:AAR p.30 (#9670): a capital fighter hit by a plasma weapon takes 1D6 damage in place of the heat. A Plasma
+     * Rifle's 10 points plus a roll of 5 is 15 standard-scale points, which marks off 2 capital armor, not 1.
+     */
+    @Test
+    void capitalFighterTakesPlasmaRifleDamageInsteadOfHeat() throws Exception {
+        makeTargetACapitalFighter();
+        AeroSpaceFighter fighter = addFighter();
+        Mounted<?> rifle = addFighterPlasmaWeapon(fighter, "ISPlasmaRifle");
+
+        try (var dice = Mockito.mockStatic(Compute.class, Mockito.CALLS_REAL_METHODS)) {
+            dice.when(Compute::d6).thenReturn(5);
+            fire(fighter, rifle);
+        }
+
+        assertEquals(0, target.heatFromExternal, "a capital fighter takes no plasma heat");
+        assertEquals(2, target.getCap0Armor() - target.getCapArmor(), "10 + 5 points mark off 2 capital armor");
+    }
+
+    /**
+     * SO:AAR p.30 (#9670): a Plasma Cannon does no damage of its own to a fighter, so against a capital fighter its
+     * 1D6 marks off a point of capital armor only on a 5 or 6.
+     */
+    @ParameterizedTest
+    @CsvSource({ "5, 1", "4, 0" })
+    void capitalFighterTakesPlasmaCannonDamageInsteadOfHeat(int dieRoll, int capitalArmorLost) throws Exception {
+        makeTargetACapitalFighter();
+        AeroSpaceFighter fighter = addFighter();
+        Mounted<?> cannon = addFighterPlasmaWeapon(fighter, "CLPlasmaCannon");
+
+        try (var dice = Mockito.mockStatic(Compute.class, Mockito.CALLS_REAL_METHODS)) {
+            dice.when(Compute::d6).thenReturn(dieRoll);
+            fire(fighter, cannon);
+        }
+
+        assertEquals(0, target.heatFromExternal, "a capital fighter takes no plasma heat");
+        assertEquals(capitalArmorLost, target.getCap0Armor() - target.getCapArmor());
+    }
+
+    /** SO:AAR p.30 (#9670): each weapon of a plasma bay adds its own 1D6 damage, and the bay adds no heat. */
+    @Test
+    void capitalFighterTakesPlasmaBayDamageInsteadOfHeat() throws Exception {
+        game.setBoard(Board.getSpaceBoard(16, 17));
+        makeTargetACapitalFighter();
+        Dropship dropShip = addDropShip();
+        WeaponMounted bay = (WeaponMounted) dropShip.addEquipment(EquipmentType.get(EquipmentTypeLookup.PLASMA_BAY),
+              Aero.LOC_NOSE);
+        addPlasmaWeapon(dropShip, bay, "CLPlasmaCannon");
+        addPlasmaWeapon(dropShip, bay, "ISPlasmaRifle");
+
+        try (var dice = Mockito.mockStatic(Compute.class, Mockito.CALLS_REAL_METHODS)) {
+            dice.when(Compute::d6).thenReturn(5);
+            fireBayOnTwo(dropShip, bay, target, 2);
+        }
+
+        assertEquals(0, target.heatFromExternal, "a capital fighter takes no plasma heat");
+        assertEquals(2, target.getCap0Armor() - target.getCapArmor(), "0 + 5 and 10 + 5 mark off 2 capital armor");
+    }
+
+    private void makeTargetACapitalFighter() {
+        game.getOptions().getOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER).setValue(true);
+        target.autoSetCapArmor();
+        target.autoSetFatalThresh();
+        assertTrue(target.isCapitalFighter());
+    }
+
+    private Mounted<?> addFighterPlasmaWeapon(AeroSpaceFighter fighter, String type) throws Exception {
+        Mounted<?> plasmaWeapon = fighter.addEquipment(EquipmentType.get(type), Aero.LOC_NOSE);
+        Mounted<?> ammo = fighter.addEquipment(EquipmentType.get(type + "Ammo"), Aero.LOC_NOSE);
+        plasmaWeapon.setLinked(ammo);
+        return plasmaWeapon;
+    }
+
     private Mek addPlasmaTarget(int armorType, int torsoArmor) {
         Mek mek = Mockito.spy(new BipedMek());
         mek.setOwner(target.getOwner());

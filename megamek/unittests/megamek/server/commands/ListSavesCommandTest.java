@@ -73,7 +73,7 @@ class ListSavesCommandTest {
         new ListSavesCommand(server, directory).run(CONNECTION, new String[] { "listSaves" });
 
         InOrder order = inOrder(server);
-        order.verify(server).sendServerChat(CONNECTION, Messages.getString("ListSavesCommand.header", 2));
+        order.verify(server).sendServerChat(CONNECTION, Messages.getString("ListSavesCommand.header", 2, 0));
         order.verify(server).sendServerChat(CONNECTION, "  alpha.sav");
         order.verify(server).sendServerChat(CONNECTION, "  zulu.sav.gz");
         order.verify(server).sendServerChat(CONNECTION, Messages.getString("ListSavesCommand.hint"));
@@ -95,5 +95,32 @@ class ListSavesCommandTest {
 
         verify(server).sendServerChat(CONNECTION,
               Messages.getString("ListSavesCommand.noDirectory", missing.getAbsolutePath()));
+    }
+
+    @Test
+    void foldersAreListedBeforeSavesAndCanBeOpened() throws IOException {
+        File campaign = new File(directory, "campaign");
+        campaign.mkdir();
+        new File(campaign, "turn3.sav.gz").createNewFile();
+        new File(campaign, "old").mkdir();
+        new File(directory, "single.sav.gz").createNewFile();
+
+        new ListSavesCommand(server, directory).run(CONNECTION, new String[] { "listSaves" });
+        new ListSavesCommand(server, directory).run(CONNECTION, new String[] { "listSaves", "campaign" });
+
+        InOrder order = inOrder(server);
+        order.verify(server).sendServerChat(CONNECTION, "  campaign/");
+        order.verify(server).sendServerChat(CONNECTION, "  single.sav.gz");
+        order.verify(server).sendServerChat(CONNECTION,
+              Messages.getString("ListSavesCommand.folderHeader", "campaign/", 1, 1));
+        order.verify(server).sendServerChat(CONNECTION, "  campaign/old/");
+        order.verify(server).sendServerChat(CONNECTION, "  campaign/turn3.sav.gz");
+    }
+
+    @Test
+    void foldersOutsideTheDirectoryAreRefused() {
+        new ListSavesCommand(server, directory).run(CONNECTION, new String[] { "listSaves", ".." });
+
+        verify(server).sendServerChat(CONNECTION, Messages.getString("ListSavesCommand.outsideDirectory", ".."));
     }
 }

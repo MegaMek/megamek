@@ -1424,8 +1424,8 @@ public class Client extends AbstractClient {
                 case LOAD_SAVEGAME:
                     String loadFile = packet.getStringValue(0);
                     try {
-                        File localSave = SaveGameFiles.isPlainFileName(loadFile)
-                              ? SaveGameFiles.find(SaveGameFiles.saveGameDirectory(), loadFile) : null;
+                        // find() refuses names leading outside the savegames directory
+                        File localSave = SaveGameFiles.find(SaveGameFiles.saveGameDirectory(), loadFile);
                         if (localSave == null) {
                             LOGGER.error("No local saved game named {} in {}", loadFile,
                                   SaveGameFiles.saveGameDirectory().getAbsolutePath());

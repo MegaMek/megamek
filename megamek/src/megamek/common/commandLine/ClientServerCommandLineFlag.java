@@ -51,6 +51,8 @@ public enum ClientServerCommandLineFlag {
     ANNOUNCE(Messages.getString("MegaMek.Help.Announce"), true, false, true),
     MAIL(Messages.getString("MegaMek.Help.Mail"), true, false, true),
     SAVEGAME(Messages.getString("MegaMek.Help.SaveGame"), true, false, true),
+    // dedicated server only
+    SCENARIO(Messages.getString("MegaMek.Help.Scenario"), true, false, false),
     PASSWORD(Messages.getString("MegaMek.Help.Password"), true, false, true),
     // client or host only options
     PLAYER_NAME(Messages.getString("MegaMek.Help.PlayerName"), false, true, true),

@@ -198,6 +198,8 @@ public class ClientGUI extends AbstractClientGUI
     public static final String FILE_GAME_SAVE = "fileGameSave";
     public static final String FILE_GAME_LOAD = "fileGameLoad";
     public static final String FILE_GAME_SAVE_SERVER = "fileGameSaveServer";
+    public static final String FILE_GAME_LOAD_SERVER = "fileGameLoadServer";
+    public static final String FILE_GAME_SCENARIO_SERVER = "fileGameScenarioServer";
     public static final String FILE_GAME_QUICK_SAVE = "fileGameQSave";
     public static final String FILE_GAME_QUICK_LOAD = "fileGameQLoad";
     public static final String FILE_GAME_SCENARIO = "fileGameScenario";
@@ -1384,6 +1386,54 @@ public class ClientGUI extends AbstractClientGUI
     }
 
     /**
+     * Asks for the name of a saved game or scenario on the server (and the server password, if it has one) and sends
+     * the matching chat command, so that players do not need to know the commands. The "List on server" button
+     * shows the server's files in the chat: for the folder typed so far (everything before the last /), or the top
+     * folder.
+     *
+     * @param listCommand the chat command that lists files, e.g. /listSaves
+     * @param loadCommand the chat command that loads one, e.g. /load
+     * @param keyPrefix   the prefix of this dialog's texts in the messages file
+     */
+    private void loadOnServer(String listCommand, String loadCommand, String keyPrefix) {
+        ignoreHotKeys = true;
+        try {
+            JTextField nameField = new JTextField(30);
+            JPasswordField passwordField = new JPasswordField(30);
+            JPanel panel = new JPanel(new GridLayout(0, 1, 0, 4));
+            panel.add(new JLabel(Messages.getString(keyPrefix + ".message")));
+            panel.add(nameField);
+            panel.add(new JLabel(Messages.getString("ClientGUI.LoadServerDialog.password")));
+            panel.add(passwordField);
+            Object[] options = { Messages.getString(keyPrefix + ".load"),
+                                 Messages.getString("ClientGUI.LoadServerDialog.list"),
+                                 Messages.getString("Cancel") };
+            while (true) {
+                int choice = JOptionPane.showOptionDialog(frame, panel, Messages.getString(keyPrefix + ".title"),
+                      JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
+                String name = nameField.getText().trim().replace('\\', '/');
+                if (choice == 1) {
+                    int lastSlash = name.lastIndexOf('/');
+                    String folder = (lastSlash > 0) ? name.substring(0, lastSlash) : "";
+                    client.sendChat(folder.isEmpty() ? listCommand : listCommand + " " + folder);
+                    continue;
+                }
+                if (choice != 0) {
+                    return;
+                }
+                if (name.isEmpty()) {
+                    continue;
+                }
+                String password = new String(passwordField.getPassword()).trim();
+                client.sendChat(loadCommand + " " + name + (password.isEmpty() ? "" : " " + password));
+                return;
+            }
+        } finally {
+            ignoreHotKeys = false;
+        }
+    }
+
+    /**
      * Implement the <code>ActionListener</code> interface.
      */
     @Override
@@ -1411,6 +1461,12 @@ public class ClientGUI extends AbstractClientGUI
                     client.sendChat(CG_CHAT_COMMAND_SAVE + " " + filename);
                 }
                 ignoreHotKeys = false;
+                break;
+            case FILE_GAME_LOAD_SERVER:
+                loadOnServer("/listSaves", "/load", "ClientGUI.LoadServerDialog");
+                break;
+            case FILE_GAME_SCENARIO_SERVER:
+                loadOnServer("/listScenarios", "/loadScenario", "ClientGUI.ScenarioServerDialog");
                 break;
             case FILE_GAME_LOAD:
                 loadGameFromLobby();

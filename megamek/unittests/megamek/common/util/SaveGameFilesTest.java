@@ -33,7 +33,6 @@
 package megamek.common.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -52,7 +51,8 @@ class SaveGameFilesTest {
     private File create(String name) throws IOException {
         File file = new File(directory, name);
         assertTrue(file.createNewFile());
-        return file;
+        // lookups return canonical files; temp directories can sit behind a link (e.g. /var on macOS)
+        return file.getCanonicalFile();
     }
 
     @Test
@@ -96,12 +96,61 @@ class SaveGameFilesTest {
     }
 
     @Test
-    void namesWithAFolderAreNotPlainFileNames() {
-        assertFalse(SaveGameFiles.isPlainFileName("../campaign"));
-        assertFalse(SaveGameFiles.isPlainFileName("other/campaign"));
-        assertFalse(SaveGameFiles.isPlainFileName("other\\campaign"));
-        assertFalse(SaveGameFiles.isPlainFileName(" "));
-        assertTrue(SaveGameFiles.isPlainFileName("my campaign.sav.gz"));
+    void savesInFoldersAreFound() throws IOException {
+        File folder = new File(directory, "campaign");
+        assertTrue(folder.mkdir());
+        File save = new File(folder, "turn3.sav.gz");
+        assertTrue(save.createNewFile());
+
+        assertEquals(save.getCanonicalFile(), SaveGameFiles.find(directory, "campaign/turn3"));
+        assertEquals(save.getCanonicalFile(), SaveGameFiles.find(directory, "campaign\\turn3"));
+    }
+
+    @Test
+    void namesLeadingOutsideTheDirectoryAreRefused() throws IOException {
+        File inside = new File(directory, "inside");
+        assertTrue(inside.mkdir());
+        create("outside.sav.gz");
+
+        assertNull(SaveGameFiles.resolveInside(inside, "../outside"));
+        assertNull(SaveGameFiles.resolveInside(inside, "a/../../outside"));
+        assertNull(SaveGameFiles.resolveInside(inside, new File(directory, "outside").getAbsolutePath()));
+        assertNull(SaveGameFiles.resolveInside(inside, " "));
+        assertNull(SaveGameFiles.find(inside, "../outside"));
+    }
+
+    @Test
+    void namesInsideTheDirectoryAreAllowed() throws IOException {
+        assertEquals(new File(directory, "a/b c").getCanonicalFile(),
+              SaveGameFiles.resolveInside(directory, "a/x/../b c"));
+    }
+
+    @Test
+    void displayNamesAreRelativeWithSlashes() throws IOException {
+        File folder = new File(directory, "campaign");
+        assertTrue(folder.mkdir());
+        File save = new File(folder, "turn3.sav.gz");
+        assertTrue(save.createNewFile());
+
+        assertEquals("campaign/turn3.sav.gz", SaveGameFiles.displayName(directory, save));
+    }
+
+    @Test
+    void commandLinePathsFillInTheExtension() throws IOException {
+        File save = create("campaign.sav.gz");
+
+        assertEquals(save, SaveGameFiles.findPath(new File(directory, "campaign")).getCanonicalFile());
+        assertNull(SaveGameFiles.findPath(new File(directory, "missing")));
+    }
+
+    @Test
+    void foldersAreListedSeparately() throws IOException {
+        assertTrue(new File(directory, "zulu").mkdir());
+        assertTrue(new File(directory, "Alpha").mkdir());
+        create("game.sav.gz");
+
+        assertEquals(List.of("Alpha", "zulu"), SaveGameFiles.listFolders(directory));
+        assertEquals(List.of("game.sav.gz"), SaveGameFiles.list(directory));
     }
 
     @Test

@@ -33,6 +33,7 @@
 package megamek.common.util;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -42,12 +43,17 @@ import jakarta.annotation.Nullable;
 import megamek.MMConstants;
 
 /**
- * Finds and lists saved game files. Shared by the dedicated server's command line, {@code /load} and
- * {@code /listSaves} so that they all agree on what counts as a saved game and how a name is turned into a file.
+ * Finds and lists saved game files. Shared by the dedicated server's command line, {@code /save}, {@code /load},
+ * {@code /listSaves} and {@code /localload} so that they all agree on what counts as a saved game and how a name is
+ * turned into a file.
  *
  * <p>A saved game can be named with or without its extension: {@code mygame}, {@code mygame.sav} and
  * {@code mygame.sav.gz} all find {@code mygame.sav.gz}, and {@code mygame} also finds an uncompressed
  * {@code mygame.sav}.</p>
+ *
+ * <p>Names typed by players may include folders below the saved games directory, such as
+ * {@code campaign/turn3}. Both {@code /} and {@code \} separate folders. A name that would lead outside the directory
+ * (such as {@code ../other}, or an absolute path) is refused: see {@link #resolveInside(File, String)}.</p>
  */
 public final class SaveGameFiles {
 
@@ -83,16 +89,77 @@ public final class SaveGameFiles {
     }
 
     /**
-     * Looks for the named saved game in the given directory.
+     * Turns a name typed by a player, which may contain folders, into a file inside the given directory.
+     *
+     * @param directory the directory the name must stay inside (it need not exist yet)
+     * @param name      a relative name such as {@code turn3} or {@code campaign/turn3}
+     *
+     * @return the file, or null when the name is blank, absolute, or leads outside the directory
+     */
+    @Nullable
+    public static File resolveInside(File directory, String name) {
+        if ((name == null) || name.isBlank()) {
+            return null;
+        }
+        String relative = name.trim().replace('\\', '/');
+        if (relative.startsWith("/") || new File(relative).isAbsolute() || relative.matches("^[A-Za-z]:.*")) {
+            return null;
+        }
+        try {
+            File root = directory.getCanonicalFile();
+            File resolved = new File(root, relative).getCanonicalFile();
+            return isInside(root, resolved) ? resolved : null;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static boolean isInside(File root, File file) {
+        for (File current = file; current != null; current = current.getParentFile()) {
+            if (current.equals(root)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Looks for the named saved game. The name may include folders below the directory but may not lead outside it.
      *
      * @param directory the directory to look in
-     * @param name      the saved game name, with or without {@code .sav} / {@code .sav.gz}
+     * @param name      the saved game name, with or without {@code .sav} / {@code .sav.gz}, e.g.
+     *                  {@code campaign/turn3}
+     *
+     * @return the readable file, or null if there is none (or the name leads outside the directory)
+     */
+    @Nullable
+    public static File find(File directory, String name) {
+        File named = resolveInside(directory, name);
+        if ((named == null) || (named.getParentFile() == null)) {
+            return null;
+        }
+        for (String candidate : candidateNames(named.getName())) {
+            File file = new File(named.getParentFile(), candidate);
+            if (file.isFile() && file.canRead()) {
+                return file;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Looks for a saved game given on the command line, which may be any path the person starting the server can
+     * read. Only the extension is filled in; no directory restriction applies.
      *
      * @return the readable file, or null if there is none
      */
     @Nullable
-    public static File find(File directory, String name) {
-        for (String candidate : candidateNames(name)) {
+    public static File findPath(File path) {
+        File directory = path.getAbsoluteFile().getParentFile();
+        if (directory == null) {
+            return null;
+        }
+        for (String candidate : candidateNames(path.getName())) {
             File file = new File(directory, candidate);
             if (file.isFile() && file.canRead()) {
                 return file;
@@ -102,18 +169,25 @@ public final class SaveGameFiles {
     }
 
     /**
-     * @return true when the name has no directory part (no slashes, no "..")
+     * @return the names of the saved games directly in the directory, sorted alphabetically (ignoring case); empty if
+     *       the directory does not exist
      */
-    public static boolean isPlainFileName(String name) {
-        return !name.isBlank() && !name.contains("/") && !name.contains("\\") && !name.contains("..");
+    public static List<String> list(File directory) {
+        return sortedNames(directory.listFiles(file -> file.isFile() && isSaveGameName(file.getName())));
     }
 
     /**
-     * @return the names of the saved games in the directory, sorted alphabetically (ignoring case); empty if the
+     * @return the names of the folders directly in the directory, sorted alphabetically (ignoring case); empty if the
      *       directory does not exist
      */
-    public static List<String> list(File directory) {
-        File[] files = directory.listFiles(file -> file.isFile() && isSaveGameName(file.getName()));
+    public static List<String> listFolders(File directory) {
+        return sortedNames(directory.listFiles(File::isDirectory));
+    }
+
+    /**
+     * @return the names of the given files sorted alphabetically (ignoring case); empty for null
+     */
+    public static List<String> sortedNames(@Nullable File[] files) {
         if (files == null) {
             return List.of();
         }
@@ -121,6 +195,22 @@ public final class SaveGameFiles {
               .map(File::getName)
               .sorted(String.CASE_INSENSITIVE_ORDER)
               .toList();
+    }
+
+    /**
+     * @return a file's path relative to the directory, with {@code /} between folders, for showing to players
+     */
+    public static String displayName(File directory, File file) {
+        try {
+            File root = directory.getCanonicalFile();
+            File canonical = file.getCanonicalFile();
+            if (isInside(root, canonical) && !canonical.equals(root)) {
+                return root.toPath().relativize(canonical.toPath()).toString().replace('\\', '/');
+            }
+        } catch (IOException ignored) {
+            // fall through to the plain name
+        }
+        return file.getName();
     }
 
     /**

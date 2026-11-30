@@ -34,6 +34,11 @@
 
 package megamek.server.commands;
 
+import java.util.Arrays;
+import java.util.List;
+
+import jakarta.annotation.Nullable;
+import megamek.client.ui.Messages;
 import megamek.common.Player;
 import megamek.common.options.OptionsConstants;
 import megamek.server.Server;
@@ -103,4 +108,27 @@ public abstract class ServerCommand {
         return true;
     }
 
+    /**
+     * Password check for commands that replace the whole game (loading a saved game or a scenario). When the server
+     * has a password, the last argument must be that password; otherwise there is nothing to check. The sender is
+     * told when the password is missing or wrong.
+     *
+     * @param connId the sender
+     * @param args   the command's arguments as given to {@link #run(int, String[])}; args[0] is the command name
+     * @param usage  how to use the command, shown when the password is missing or wrong
+     *
+     * @return the arguments after the command name with the password removed, or null when the password check
+     *       failed
+     */
+    protected @Nullable List<String> argumentsAfterServerPassword(int connId, String[] args, String usage) {
+        List<String> arguments = Arrays.asList(args).subList(Math.min(1, args.length), args.length);
+        if (!server.isPassworded()) {
+            return arguments;
+        }
+        if (arguments.isEmpty() || !server.isPassword(arguments.get(arguments.size() - 1))) {
+            server.sendServerChat(connId, Messages.getString("ServerCommand.passwordRequired", usage));
+            return null;
+        }
+        return arguments.subList(0, arguments.size() - 1);
+    }
 }

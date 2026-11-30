@@ -38,6 +38,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -83,8 +84,11 @@ class LoadGameCommandTest {
 
     private File create(String name) throws IOException {
         File file = new File(directory, name);
+        File folder = file.getParentFile();
+        folder.mkdirs();
         file.createNewFile();
-        return file;
+        // lookups return canonical files; temp directories can sit behind a link (e.g. /var on macOS)
+        return file.getCanonicalFile();
     }
 
     @Test
@@ -140,12 +144,50 @@ class LoadGameCommandTest {
     }
 
     @Test
-    void namesWithAFolderAreRefused() {
+    void namesLeadingOutsideTheDirectoryAreRefused() {
         run("/load ../campaign");
 
         verify(server, never()).loadGame(any(File.class), anyBoolean());
         verify(server).sendServerChat(eq(CONNECTION),
-              eq(Messages.getString("LoadGameCommand.notPlainName", "../campaign")));
+              eq(Messages.getString("LoadGameCommand.outsideDirectory", "../campaign")));
+    }
+
+    @Test
+    void savesInFoldersCanBeLoaded() throws IOException {
+        File save = create("campaign/turn3.sav.gz");
+        when(server.loadGame(save, false)).thenReturn(true);
+
+        run("/load campaign/turn3");
+
+        verify(server).loadGame(save, false);
+        verify(server).sendServerChat(
+              Messages.getString("LoadGameCommand.loaded", PLAYER_NAME, "campaign/turn3.sav.gz"));
+    }
+
+    @Test
+    void aPasswordedServerNeedsThePasswordAtTheEnd() throws IOException {
+        File save = create("campaign.sav.gz");
+        when(server.isPassworded()).thenReturn(true);
+        when(server.isPassword("secret")).thenReturn(true);
+        when(server.loadGame(save, false)).thenReturn(true);
+
+        run("/load campaign secret");
+
+        verify(server).loadGame(save, false);
+    }
+
+    @Test
+    void aWrongOrMissingPasswordIsRefused() throws IOException {
+        create("campaign.sav.gz");
+        when(server.isPassworded()).thenReturn(true);
+        when(server.isPassword("secret")).thenReturn(true);
+
+        run("/load campaign");
+        run("/load campaign wrong");
+
+        verify(server, never()).loadGame(any(File.class), anyBoolean());
+        verify(server, times(2)).sendServerChat(CONNECTION,
+              Messages.getString("ServerCommand.passwordRequired", Messages.getString("LoadGameCommand.usage")));
     }
 
     @Test

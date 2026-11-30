@@ -35,6 +35,7 @@
 package megamek.server.commands;
 
 import java.io.File;
+import java.util.Arrays;
 import java.util.List;
 
 import megamek.client.ui.Messages;
@@ -42,7 +43,8 @@ import megamek.common.util.SaveGameFiles;
 import megamek.server.Server;
 
 /**
- * Lists the saved games in the server's savegames directory, to the player who asked.
+ * Lists the saved games and folders in the server's savegames directory (or a folder inside it), to the player
+ * who asked. Usage: {@code /listSaves [folder]}
  *
  * @author Taharqa
  * @since March 30, 2002, 7:35 PM
@@ -64,19 +66,36 @@ public class ListSavesCommand extends ServerCommand {
 
     @Override
     public void run(int connId, String[] args) {
-        if (!saveGameDirectory.isDirectory()) {
-            server.sendServerChat(connId,
-                  Messages.getString("ListSavesCommand.noDirectory", saveGameDirectory.getAbsolutePath()));
+        String folderName = String.join(" ", Arrays.asList(args).subList(Math.min(1, args.length), args.length))
+              .trim();
+        File folder = folderName.isEmpty() ? saveGameDirectory
+              : SaveGameFiles.resolveInside(saveGameDirectory, folderName);
+        if (folder == null) {
+            server.sendServerChat(connId, Messages.getString("ListSavesCommand.outsideDirectory", folderName));
             return;
         }
-        List<String> saveGames = SaveGameFiles.list(saveGameDirectory);
-        if (saveGames.isEmpty()) {
+        if (!folder.isDirectory()) {
+            server.sendServerChat(connId, folderName.isEmpty()
+                  ? Messages.getString("ListSavesCommand.noDirectory", saveGameDirectory.getAbsolutePath())
+                  : Messages.getString("ListSavesCommand.noFolder", folderName));
+            return;
+        }
+        List<String> folders = SaveGameFiles.listFolders(folder);
+        List<String> saveGames = SaveGameFiles.list(folder);
+        if (folders.isEmpty() && saveGames.isEmpty()) {
             server.sendServerChat(connId, Messages.getString("ListSavesCommand.none"));
             return;
         }
-        server.sendServerChat(connId, Messages.getString("ListSavesCommand.header", saveGames.size()));
+        // names are shown the way /load and /listSaves accept them, folder included
+        String prefix = folderName.isEmpty() ? "" : SaveGameFiles.displayName(saveGameDirectory, folder) + "/";
+        server.sendServerChat(connId, folderName.isEmpty()
+              ? Messages.getString("ListSavesCommand.header", saveGames.size(), folders.size())
+              : Messages.getString("ListSavesCommand.folderHeader", prefix, saveGames.size(), folders.size()));
+        for (String subFolder : folders) {
+            server.sendServerChat(connId, "  " + prefix + subFolder + "/");
+        }
         for (String saveGame : saveGames) {
-            server.sendServerChat(connId, "  " + saveGame);
+            server.sendServerChat(connId, "  " + prefix + saveGame);
         }
         server.sendServerChat(connId, Messages.getString("ListSavesCommand.hint"));
     }

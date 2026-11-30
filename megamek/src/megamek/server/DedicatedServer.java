@@ -37,10 +37,8 @@ package megamek.server;
 import java.io.File;
 import java.io.FileReader;
 import java.util.Properties;
-import java.util.stream.Collectors;
 
 import megamek.MMConstants;
-import megamek.common.Player;
 import megamek.common.commandLine.AbstractCommandLineParser;
 import megamek.common.commandLine.ClientServerCommandLineParser;
 import megamek.common.commandLine.MegaMekCommandLineFlag;
@@ -60,6 +58,12 @@ public class DedicatedServer {
             parser.parse();
         } catch (AbstractCommandLineParser.ParseException e) {
             logger.error("Incorrect arguments:{}\n{}", e.getMessage(), parser.help());
+            System.exit(1);
+            return;
+        }
+
+        if ((parser.getSaveGameFileName() != null) && (parser.getScenarioFileName() != null)) {
+            logger.error("Give either a saved game or -scenario, not both.\n{}", parser.help());
             System.exit(1);
             return;
         }
@@ -88,8 +92,9 @@ public class DedicatedServer {
         // start server
         Server server;
 
+        TWGameManager gameManager = new TWGameManager();
         try {
-            server = new Server(resolver.password, resolver.port, new TWGameManager(), resolver.registerServer,
+            server = new Server(resolver.password, resolver.port, gameManager, resolver.registerServer,
                   resolver.announceUrl, mailer, true);
         } catch (Exception ex) {
             logger.error("Error: could not start server at localhost:{}", resolver.port, ex);
@@ -98,7 +103,48 @@ public class DedicatedServer {
 
         if (parser.getSaveGameFileName() != null) {
             loadStartupGame(server, resolver.getSaveGameFile(), parser.getSaveGameFileName());
+        } else if (parser.getScenarioFileName() != null) {
+            startStartupScenario(server, gameManager, parser.getScenarioFileName());
         }
+    }
+
+    /**
+     * Starts the scenario named with -scenario. As with saved games, a dedicated server that cannot start the
+     * requested scenario stops with an error instead of opening an empty lobby.
+     */
+    private static void startStartupScenario(Server server, TWGameManager gameManager, String requestedName) {
+        ScenarioFiles.Lookup lookup = ScenarioFiles.findForCommandLine(requestedName);
+        if (lookup.status() == ScenarioFiles.Status.AMBIGUOUS) {
+            logger.error("Stopping the dedicated server: more than one scenario is named \"{}\". Give its folder "
+                  + "too, one of: {}", requestedName, String.join(", ", lookup.matches()));
+            stop(server);
+            return;
+        } else if (lookup.file() == null) {
+            logger.error("Stopping the dedicated server: no scenario named \"{}\" was found in the current "
+                  + "directory or in {}", requestedName, ScenarioFiles.scenarioDirectory().getAbsolutePath());
+            stop(server);
+            return;
+        }
+        try {
+            ScenarioFiles.start(server, gameManager, lookup.file());
+        } catch (Exception e) {
+            logger.error(e, "Stopping the dedicated server: the scenario {} could not be started",
+                  lookup.file().getAbsolutePath());
+            stop(server);
+            return;
+        }
+        logger.info("Started scenario {}. Players claim a faction by connecting with exactly its name: {}",
+              lookup.file().getAbsolutePath(), describeWaitingPlayers(server));
+    }
+
+    private static void stop(Server server) {
+        server.die();
+        System.exit(1);
+    }
+
+    private static String describeWaitingPlayers(Server server) {
+        String waitingFor = ScenarioFiles.unclaimedFactions(server);
+        return waitingFor.isEmpty() ? "(none)" : waitingFor;
     }
 
     /**
@@ -110,15 +156,10 @@ public class DedicatedServer {
             logger.error("Stopping the dedicated server: the saved game \"{}\" could not be loaded. Check the "
                   + "name, and that the file is in the current directory or in ./{}/", requestedName,
                   MMConstants.SAVEGAME_DIR);
-            server.die();
-            System.exit(1);
+            stop(server);
             return;
         }
-        String waitingFor = server.getGame().getPlayersList().stream()
-              .filter(Player::isGhost)
-              .map(Player::getName)
-              .collect(Collectors.joining(", "));
         logger.info("Loaded saved game {}. Players must reconnect with exactly these names: {}",
-              gameFile.getAbsolutePath(), waitingFor.isEmpty() ? "(none)" : waitingFor);
+              gameFile.getAbsolutePath(), describeWaitingPlayers(server));
     }
 }

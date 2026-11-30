@@ -47,6 +47,7 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
     private static final MMLogger logger = MMLogger.create(ClientServerCommandLineParser.class);
 
     private String saveGameFileName;
+    private String scenarioFileName;
     private int port;
     private boolean useDefaults;
     private String password;
@@ -118,6 +119,13 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
         return saveGameFileName;
     }
 
+    /**
+     * @return the scenario file name option value or <code>null</code> if it wasn't set
+     */
+    public @Nullable String getScenarioFileName() {
+        return scenarioFileName;
+    }
+
     @Override
     public String help() {
         StringBuilder sb = new StringBuilder();
@@ -170,6 +178,10 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
                             case SAVEGAME:
                                 nextToken();
                                 parseSaveGame();
+                                break;
+                            case SCENARIO:
+                                nextToken();
+                                parseScenario();
                                 break;
                             case DATA_DIR:
                                 nextToken();
@@ -262,6 +274,14 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
         }
     }
 
+    private void parseScenario() throws ParseException {
+        if (getTokenType() == TOK_LITERAL) {
+            scenarioFileName = getTokenValue();
+        } else {
+            throw new ParseException("Scenario filename expected");
+        }
+    }
+
     private void processDataDir() throws ParseException {
         String dataDirName;
         if (getTokenType() == TOK_LITERAL) {
@@ -283,6 +303,7 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
         public final boolean registerServer;
         public final int port;
         protected final String saveGameFileName;
+        protected final String scenarioFileName;
 
         public Resolver(ClientServerCommandLineParser parser, String defaultPassword, int defaultPort,
               String defaultServerAddress, String defaultPlayerName) {
@@ -297,6 +318,7 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
             int port = parser.getPort();
             String password = parser.getPassword();
             String saveGameFileName = parser.getSaveGameFileName();
+            String scenarioFileName = parser.getScenarioFileName();
             String announceUrl = parser.getAnnounceUrl();
             boolean registerServer = parser.getRegister();
             String mailPropertiesFile = parser.getMailProperties();
@@ -342,6 +364,7 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
             this.port = port;
             this.password = password;
             this.saveGameFileName = saveGameFileName;
+            this.scenarioFileName = scenarioFileName;
             this.announceUrl = announceUrl;
             this.registerServer = registerServer;
             this.mailPropertiesFile = mailPropertiesFile;
@@ -379,8 +402,15 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
         }
 
         private static @Nullable File findIn(File file) {
-            File directory = file.getAbsoluteFile().getParentFile();
-            return (directory == null) ? null : SaveGameFiles.find(directory, file.getName());
+            return SaveGameFiles.findPath(file);
+        }
+
+        /**
+         * @return the scenario file name given with -scenario, or null if none was given. The server looks it up
+         *       (see {@link megamek.server.ScenarioFiles}).
+         */
+        public @Nullable String getScenarioFileName() {
+            return scenarioFileName;
         }
     }
 }

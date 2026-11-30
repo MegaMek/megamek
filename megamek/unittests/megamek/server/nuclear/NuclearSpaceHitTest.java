@@ -259,14 +259,15 @@ class NuclearSpaceHitTest {
     }
 
     @Test
-    void nuclearDamageThroughArmorIsHalvedIntoTheStructure() throws Exception {
+    void nuclearDamageThroughArmorIsNeverHalvedIntoTheStructure() throws Exception {
         Aero union = placeShip("Union (3055).blk");
         int noseArmor = union.getArmor(Aero.LOC_NOSE);
         int structureBefore = union.getSI();
         HitData hit = nuclearHit(NuclearWeaponType.ALAMO);
         hit.setCapital(false);
 
-        // Ten points past the nose armor halve to five off the SI; every roll is a 2, so no critical lands
+        // Ten points past the nose armor all come off the SI, never halved (IO:AE p.166); every roll is a 2, so no
+        // critical lands
         Roll roll = fixedRoll(2);
         try (MockedStatic<Compute> compute = Mockito.mockStatic(Compute.class, Mockito.CALLS_REAL_METHODS)) {
             compute.when(() -> Compute.rollD6(2)).thenReturn(roll);
@@ -274,7 +275,7 @@ class NuclearSpaceHitTest {
                   false, true);
         }
 
-        assertEquals(structureBefore - 5, union.getSI());
+        assertEquals(structureBefore - 10, union.getSI());
         assertFalse(union.isDoomed());
         assertEquals(1, nuclearControlRolls(union));
     }

@@ -50,6 +50,7 @@ import megamek.common.Configuration;
 import megamek.common.board.Board;
 import megamek.common.jacksonAdapters.BoardDeserializer;
 import megamek.common.scenario.Scenario;
+import megamek.common.scenario.ScenarioKeyChecker;
 
 /**
  * A V2 scenario file opened for editing. It holds the file's whole YAML tree; the getters and setters here and in
@@ -260,6 +261,14 @@ public final class ScenarioDocument {
         } catch (RuntimeException exception) {
             throw new ScenarioEditorException(String.valueOf(exception.getMessage()), exception);
         }
+    }
+
+    /**
+     * @return the keys of this scenario that the format does not have; the loader ignores them, so a typo among
+     *       them quietly does nothing
+     */
+    public List<ScenarioKeyChecker.UnknownKey> unknownKeys() {
+        return ScenarioKeyChecker.findUnknownKeys(root);
     }
 
     /**

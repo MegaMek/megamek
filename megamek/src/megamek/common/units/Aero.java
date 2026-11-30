@@ -259,6 +259,11 @@ public abstract class Aero extends Entity implements IAero, IBomber, ActiveHeatS
     // Capital Fighter stuff
     private int capitalArmor = 0;
     private int capitalArmor_orig = 0;
+    /**
+     * The capital armor this unit had when it was last worked out from its armor (as the game starts). Damage taken in
+     * play is the difference between this and {@link #capitalArmor}.
+     */
+    private int capitalArmorAtGameStart = 0;
     private int fatalThresh = 2;
     private int currentDamage = 0;
     private boolean wingsHit = false;
@@ -809,21 +814,18 @@ public abstract class Aero extends Entity implements IAero, IBomber, ActiveHeatS
 
     @Override
     public void autoSetCapArmor() {
-        double divisor = 10.0;
-        if ((game != null) && gameOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AERO_SANITY)) {
-            divisor = 1.0;
-        }
-        capitalArmor_orig = (int) Math.round(getTotalOArmor() / divisor);
-        capitalArmor = (int) Math.round(getTotalArmor() / divisor);
+        boolean isAeroSanity = (game != null)
+              && gameOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AERO_SANITY);
+        capitalArmor_orig = CapitalFighterArmor.capitalArmor(getTotalOArmor(), isAeroSanity);
+        capitalArmor = CapitalFighterArmor.capitalArmor(getTotalArmor(), isAeroSanity);
+        capitalArmorAtGameStart = capitalArmor;
     }
 
     @Override
     public void autoSetFatalThresh() {
-        int baseThresh = 2;
-        if ((game != null) && gameOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AERO_SANITY)) {
-            baseThresh = 20;
-        }
-        fatalThresh = Math.max(baseThresh, (int) Math.ceil(capitalArmor / 4.0));
+        boolean isAeroSanity = (game != null)
+              && gameOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AERO_SANITY);
+        fatalThresh = CapitalFighterArmor.fatalThreshold(capitalArmor, isAeroSanity);
     }
 
     /**
@@ -2743,8 +2745,8 @@ public abstract class Aero extends Entity implements IAero, IBomber, ActiveHeatS
             setEngineHits(Math.max(3, getEngineHits()));
         }
 
-        // Move on to actual damage...
-        int damage = getCap0Armor() - getCapArmor();
+        // Move on to actual damage: the capital damage taken in play, not the damage the unit arrived with
+        int damage = capitalArmorAtGameStart - getCapArmor();
         // Fix for #587. Only multiply if Aero Sanity is off
         if ((game != null) && !gameOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AERO_SANITY)) {
             damage *= 10;

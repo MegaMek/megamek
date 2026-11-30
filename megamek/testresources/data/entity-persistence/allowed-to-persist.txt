@@ -445,6 +445,7 @@ Aero.criticalThreshold                          GAME_RESET  reset by Aero.newRou
 Aero.vstol                                      KEEP        design
 Aero.capitalArmor                               KEEP        damage
 Aero.capitalArmor_orig                          KEEP        design
+Aero.capitalArmorAtGameStart                    GAME_RESET  worked out again from the unit's armor as each game starts
 Aero.fatalThresh                                KEEP        design
 Aero.currentDamage                              GAME_RESET  reset by the server at the end of each round
 Aero.wingsHit                                   KEEP        damage

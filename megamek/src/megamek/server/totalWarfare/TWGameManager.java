@@ -2525,6 +2525,7 @@ public class TWGameManager extends AbstractGameManager {
                 if (entity.isFighter()) {
                     aero.updateWeaponGroups();
                     entity.loadAllWeapons();
+                    CapitalFighterArmor.recalculateAtGameStart(entity);
                 }
             }
 

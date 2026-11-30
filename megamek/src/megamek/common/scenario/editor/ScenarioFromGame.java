@@ -1,0 +1,479 @@
+/*
+ * Copyright (C) 2026 The MegaMek Team. All Rights Reserved.
+ *
+ * This file is part of MegaMek.
+ *
+ * MegaMek is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License (GPL),
+ * version 3 or (at your option) any later version,
+ * as published by the Free Software Foundation.
+ *
+ * MegaMek is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ * See the GNU General Public License for more details.
+ *
+ * A copy of the GPL should have been included with this project;
+ * if not, see <https://www.gnu.org/licenses/>.
+ *
+ * NOTICE: The MegaMek organization is a non-profit group of volunteers
+ * creating free software for the BattleTech community.
+ *
+ * MechWarrior, BattleMech, `Mech and AeroTech are registered trademarks
+ * of The Topps Company, Inc. All Rights Reserved.
+ *
+ * Catalyst Game Labs and the Catalyst Game Labs logo are trademarks of
+ * InMediaRes Productions, LLC.
+ *
+ * MechWarrior Copyright Microsoft Corporation. MegaMek was created under
+ * Microsoft's "Game Content Usage Rules"
+ * <https://www.xbox.com/en-US/developers/rules> and it is not endorsed by or
+ * affiliated with Microsoft.
+ */
+package megamek.common.scenario.editor;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.Vector;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import megamek.common.Player;
+import megamek.common.board.Board;
+import megamek.common.game.Game;
+import megamek.common.icons.Camouflage;
+import megamek.common.icons.Portrait;
+import megamek.common.interfaces.IStartingPositions;
+import megamek.common.loaders.MapSettings;
+import megamek.common.loaders.MekSummaryCache;
+import megamek.common.options.GameOptions;
+import megamek.common.options.IBasicOption;
+import megamek.common.options.IOption;
+import megamek.common.options.OptionsConstants;
+import megamek.common.planetaryConditions.PlanetaryConditionsYamlWriter;
+import megamek.common.scenario.Scenario;
+import megamek.common.units.Crew;
+import megamek.common.units.Entity;
+import megamek.common.units.IBomber;
+import megamek.common.units.Mek;
+import megamek.logging.MMLogger;
+import megamek.server.ServerBoardHelper;
+
+/**
+ * Saves a game that is set up in the lobby as a V2 scenario file: the players become factions with their teams,
+ * start edges, camo and units; the pilots keep their names, skills and abilities; the map, the weather and the game
+ * options are saved with it.
+ *
+ * <p>Three files are written side by side: the scenario, the board (the map exactly as the lobby would build it, so
+ * a random or generated map becomes a fixed one) and the game options. What a scenario file cannot hold is listed in
+ * the {@link Note notes} of the result, never dropped silently.</p>
+ */
+public final class ScenarioFromGame {
+
+    private static final MMLogger LOGGER = MMLogger.create(ScenarioFromGame.class);
+    private static final JsonNodeFactory NODES = JsonNodeFactory.instance;
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String SCENARIO_SUFFIX = ".mms";
+    private static final String BOARD_SUFFIX = ".board";
+    private static final String OPTIONS_SUFFIX = "_options.xml";
+    private static final int DEFAULT_START_WIDTH = 3;
+
+    /** What the saved file does not hold, or holds differently from the lobby. */
+    public enum NoteKind {
+        /** The map was saved as its own board file beside the scenario. */
+        BOARD_SAVED,
+        /** The map is in space or the atmosphere, so only its size was saved. */
+        MAP_SIZE_ONLY,
+        /** A player with no units was left out. Argument: the player. */
+        PLAYER_WITHOUT_UNITS,
+        /** A player deploys in a custom area, which was saved as "anywhere". Argument: the player. */
+        CUSTOM_START_AREA,
+        /** A player's minefields were not saved. Argument: the player. */
+        MINEFIELDS,
+        /** Bot settings were not saved; in single player the other sides are run by a bot with default settings. */
+        BOT_SETTINGS,
+        /** A unit is not in the unit list under its name, so the scenario will not load it. Argument: the unit. */
+        UNIT_NOT_IN_LIST,
+        /** A unit starts carried by another unit; it was saved on its own. Argument: the unit. */
+        CARRIED_UNIT,
+        /** A unit starts off the board; it was saved as an ordinary unit. Argument: the unit. */
+        OFF_BOARD_UNIT,
+        /** A unit has more than one crew member; only the first was saved. Argument: the unit. */
+        EXTRA_CREW,
+        /** A unit's own camo was not saved; it uses its side's. Argument: the unit. */
+        UNIT_CAMO,
+        /** A unit's bomb load was not saved. Argument: the unit. */
+        BOMBS,
+        /** C3 networks were not saved. */
+        C3_NETWORKS,
+        /** Changes made in a unit's Customize window, other than the pilot, were not saved. */
+        CUSTOMIZATION
+    }
+
+    /**
+     * One thing to tell the player after saving.
+     *
+     * @param kind     what it is about
+     * @param argument the player or unit it is about, or an empty string
+     */
+    public record Note(NoteKind kind, String argument) {}
+
+    /**
+     * What the player chose when saving.
+     *
+     * @param name          the scenario's name
+     * @param description   the briefing; may be empty
+     * @param singlePlayer  {@code true} for a scenario one player plays against bots
+     * @param firstPlayerId the player whose side is written first, which makes it the human side of a single player
+     *                      scenario; any other id keeps the lobby's order
+     */
+    public record Settings(String name, String description, boolean singlePlayer, int firstPlayerId) {}
+
+    /**
+     * What was written.
+     *
+     * @param scenarioFile the scenario file
+     * @param notes        what the file does not hold; empty when everything was saved
+     */
+    public record Result(File scenarioFile, List<Note> notes) {}
+
+    private final Game game;
+    private final MapSettings mapSettings;
+    private final Settings settings;
+    private final List<Note> notes = new ArrayList<>();
+    private final Set<NoteKind> generalNotes = new HashSet<>();
+
+    private ScenarioFromGame(Game game, MapSettings mapSettings, Settings settings) {
+        this.game = game;
+        this.mapSettings = mapSettings;
+        this.settings = settings;
+    }
+
+    /**
+     * Writes the scenario, its board and its game options.
+     *
+     * @param game         the game as the lobby shows it
+     * @param mapSettings  the lobby's map settings
+     * @param settings     the name and the other choices made when saving
+     * @param scenarioFile where to write the scenario; the board and options files go beside it, named after it
+     *
+     * @return the file written and what it does not hold
+     *
+     * @throws IOException when a file cannot be written
+     */
+    public static Result write(Game game, MapSettings mapSettings, Settings settings, File scenarioFile)
+          throws IOException {
+        ScenarioFromGame export = new ScenarioFromGame(game, mapSettings, settings);
+        File target = withSuffix(scenarioFile);
+        ObjectNode root = export.buildTree(target);
+        ScenarioDocument.ofTree(root).save(target);
+        LOGGER.info("[SaveAsScenario] Saved {} with {} note(s): {}", target, export.notes.size(), export.notes);
+        return new Result(target, List.copyOf(export.notes));
+    }
+
+    private static File withSuffix(File file) {
+        if (file.getName().toLowerCase().endsWith(SCENARIO_SUFFIX)) {
+            return file;
+        }
+        return new File(file.getAbsoluteFile().getParentFile(), file.getName() + SCENARIO_SUFFIX);
+    }
+
+    private static String baseName(File scenarioFile) {
+        String name = scenarioFile.getName();
+        return name.substring(0, name.length() - SCENARIO_SUFFIX.length());
+    }
+
+    private ObjectNode buildTree(File target) throws IOException {
+        ObjectNode root = NODES.objectNode();
+        root.put(Scenario.MMS_VERSION, 2);
+        root.put(Scenario.NAME, settings.name().trim());
+        if (!settings.description().isBlank()) {
+            root.put(Scenario.DESCRIPTION, settings.description().strip());
+        }
+        root.put(Scenario.PARAM_SINGLEPLAYER, settings.singlePlayer());
+        root.set(ScenarioDocument.PARAM_MAP, writeMap(target));
+        root.set("options", writeOptions(target));
+        root.set(Scenario.MMS_PLANET_CONDITIONS,
+              MAPPER.valueToTree(PlanetaryConditionsYamlWriter.toScenarioKeys(game.getPlanetaryConditions())));
+        root.set(Scenario.PARAM_FACTIONS, writeFactions());
+        return root;
+    }
+
+    // region Map and options
+
+    /** Saves the map as the lobby would build it, so the scenario does not depend on a random or generated board. */
+    private ObjectNode writeMap(File target) throws IOException {
+        ObjectNode mapNode = NODES.objectNode();
+        int width = mapSettings.getBoardWidth() * mapSettings.getMapWidth();
+        int height = mapSettings.getBoardHeight() * mapSettings.getMapHeight();
+        if (mapSettings.getMedium() != MapSettings.MEDIUM_GROUND) {
+            mapNode.put("type", (mapSettings.getMedium() == MapSettings.MEDIUM_SPACE) ? "space" : "lowaltitude");
+            mapNode.put("width", width);
+            mapNode.put("height", height);
+            notes.add(new Note(NoteKind.MAP_SIZE_ONLY, ""));
+            return mapNode;
+        }
+        Board board = ServerBoardHelper.getPossibleGameBoard(MapSettings.getInstance(mapSettings), false);
+        File boardFile = new File(target.getAbsoluteFile().getParentFile(), baseName(target) + BOARD_SUFFIX);
+        try (OutputStream output = new FileOutputStream(boardFile)) {
+            board.save(output);
+        }
+        mapNode.put(ScenarioDocument.MAP_FILE, boardFile.getName());
+        notes.add(new Note(NoteKind.BOARD_SAVED, boardFile.getName()));
+        return mapNode;
+    }
+
+    /** Saves every game option to a file beside the scenario; without one the loader uses the reader's own options. */
+    private ObjectNode writeOptions(File target) {
+        File optionsFile = new File(target.getAbsoluteFile().getParentFile(), baseName(target) + OPTIONS_SUFFIX);
+        Vector<IBasicOption> options = new Vector<>();
+        Enumeration<IOption> allOptions = game.getOptions().getOptions();
+        while (allOptions.hasMoreElements()) {
+            options.add(allOptions.nextElement());
+        }
+        GameOptions.saveOptions(options, optionsFile.getPath());
+        ObjectNode optionsNode = NODES.objectNode();
+        optionsNode.put("file", optionsFile.getName());
+        return optionsNode;
+    }
+
+    // endregion
+
+    // region Factions
+
+    private ArrayNode writeFactions() {
+        ArrayNode factions = NODES.arrayNode();
+        Set<Integer> usedTeams = new HashSet<>();
+        for (Player player : game.getPlayersList()) {
+            if (player.getTeam() > Player.TEAM_NONE) {
+                usedTeams.add(player.getTeam());
+            }
+        }
+        boolean hasBots = false;
+        for (Player player : playersInFileOrder()) {
+            List<Entity> units = game.getPlayerEntities(player, false);
+            if (player.isObserver() || units.isEmpty()) {
+                notes.add(new Note(NoteKind.PLAYER_WITHOUT_UNITS, player.getName()));
+                continue;
+            }
+            hasBots = hasBots || player.isBot();
+            factions.add(writeFaction(player, units, usedTeams));
+        }
+        if (hasBots) {
+            notes.add(new Note(NoteKind.BOT_SETTINGS, ""));
+        }
+        return factions;
+    }
+
+    private List<Player> playersInFileOrder() {
+        List<Player> players = new ArrayList<>(game.getPlayersList());
+        Player first = game.getPlayer(settings.firstPlayerId());
+        if ((first != null) && players.remove(first)) {
+            players.addFirst(first);
+        }
+        return players;
+    }
+
+    private ObjectNode writeFaction(Player player, List<Entity> units, Set<Integer> usedTeams) {
+        ObjectNode faction = NODES.objectNode();
+        faction.put(ScenarioFaction.NAME, player.getName());
+        faction.put(ScenarioFaction.TEAM, teamOf(player, usedTeams));
+        writeDeployment(faction, player);
+        Camouflage camouflage = player.getCamouflage();
+        if (!camouflage.isColourCamouflage() && !camouflage.isDefault()) {
+            faction.put(Scenario.PARAM_CAMO, iconPath(camouflage.getCategory(), camouflage.getFilename()));
+        }
+        if (player.hasMinefields()) {
+            notes.add(new Note(NoteKind.MINEFIELDS, player.getName()));
+        }
+        ArrayNode unitList = faction.putArray(ScenarioFaction.UNITS);
+        List<Entity> ordered = new ArrayList<>(units);
+        ordered.sort((first, second) -> Integer.compare(first.getId(), second.getId()));
+        for (Entity unit : ordered) {
+            unitList.add(writeUnit(unit, player));
+        }
+        return faction;
+    }
+
+    /** A player on no team gets a team number nobody else uses, so they stay everyone's enemy. */
+    private static int teamOf(Player player, Set<Integer> usedTeams) {
+        if (player.getTeam() > Player.TEAM_NONE) {
+            return player.getTeam();
+        }
+        int team = 1;
+        while (usedTeams.contains(team)) {
+            team++;
+        }
+        usedTeams.add(team);
+        return team;
+    }
+
+    private void writeDeployment(ObjectNode faction, Player player) {
+        int startingPosition = player.getStartingPos();
+        String[] edgeNames = IStartingPositions.START_LOCATION_NAMES;
+        if ((startingPosition < 0) || (startingPosition >= edgeNames.length)) {
+            notes.add(new Note(NoteKind.CUSTOM_START_AREA, player.getName()));
+            return;
+        }
+        if (startingPosition == 0) {
+            return;
+        }
+        boolean hasDefaultZone = (player.getStartOffset() == 0) && (player.getStartWidth() == DEFAULT_START_WIDTH);
+        if (hasDefaultZone) {
+            faction.put(ScenarioFaction.DEPLOY, edgeNames[startingPosition]);
+        } else {
+            ObjectNode deploy = faction.putObject(ScenarioFaction.DEPLOY);
+            deploy.put(ScenarioFaction.DEPLOY_EDGE, edgeNames[startingPosition]);
+            deploy.put("offset", player.getStartOffset());
+            deploy.put("width", player.getStartWidth());
+        }
+    }
+
+    // endregion
+
+    // region Units
+
+    private ObjectNode writeUnit(Entity unit, Player owner) {
+        ObjectNode unitNode = NODES.objectNode();
+        String fullName = (unit.getChassis() + " " + unit.getModel()).trim();
+        unitNode.put(ScenarioUnit.FULL_NAME, fullName);
+        // lobby ids start at 0, which the editor reads as "no id"
+        unitNode.put(ScenarioUnit.ID, unit.getId() + 1);
+        if (MekSummaryCache.getInstance().getMek(fullName) == null) {
+            notes.add(new Note(NoteKind.UNIT_NOT_IN_LIST, fullName));
+        }
+        if (unit.getDeployRound() > 0) {
+            unitNode.put(ScenarioUnit.DEPLOYMENT_ROUND, unit.getDeployRound());
+        }
+        String forceString = game.getForces().forceStringFor(unit);
+        if (!forceString.isBlank()) {
+            unitNode.put("force", forceString);
+        }
+        if (unit.isCommander()) {
+            unitNode.put("commander", true);
+        }
+        if ((unit instanceof Mek mek) && !mek.isAutoEject()) {
+            unitNode.put("autoeject", false);
+        }
+        if (unit.isHidden()) {
+            unitNode.put(ScenarioUnit.STATUS, ScenarioUnit.Status.HIDDEN.fileWord());
+        }
+        writeCrew(unitNode, unit, fullName);
+        noteWhatAUnitLoses(unit, owner, fullName);
+        return unitNode;
+    }
+
+    private void writeCrew(ObjectNode unitNode, Entity unit, String fullName) {
+        Crew crew = unit.getCrew();
+        if (crew == null) {
+            return;
+        }
+        if (crew.getSlotCount() > 1) {
+            notes.add(new Note(NoteKind.EXTRA_CREW, fullName));
+        }
+        ObjectNode crewNode = unitNode.putObject("crew");
+        crewNode.put("name", crew.getName(0));
+        if (!crew.getNickname(0).isBlank()) {
+            crewNode.put("callsign", crew.getNickname(0));
+        }
+        crewNode.put("gunnery", crew.getGunnery(0));
+        crewNode.put("piloting", crew.getPiloting(0));
+        if (crew.getHits(0) > 0) {
+            crewNode.put("hits", crew.getHits(0));
+        }
+        Portrait portrait = crew.getPortrait(0);
+        if ((portrait != null) && !portrait.isDefault()) {
+            crewNode.put("portrait", iconPath(portrait.getCategory(), portrait.getFilename()));
+        }
+        int edge = crew.getOptions().intOption(OptionsConstants.EDGE);
+        if (edge > 0) {
+            crewNode.put("edge", edge);
+        }
+        ArrayNode abilities = NODES.arrayNode();
+        Enumeration<IOption> crewOptions = crew.getOptions().getOptions();
+        while (crewOptions.hasMoreElements()) {
+            writeAbility(abilities, crewOptions.nextElement());
+        }
+        if (!abilities.isEmpty()) {
+            crewNode.set("abilities", abilities);
+        }
+    }
+
+    /** Writes an ability that is on: just its name, or its name with the value it was given. */
+    private static void writeAbility(ArrayNode abilities, IOption option) {
+        if (OptionsConstants.EDGE.equals(option.getName())) {
+            return;
+        }
+        switch (option.getType()) {
+            case IOption.BOOLEAN -> {
+                if (option.booleanValue()) {
+                    abilities.add(option.getName());
+                }
+            }
+            case IOption.INTEGER -> {
+                if (option.intValue() != 0) {
+                    abilities.addObject().put(option.getName(), option.intValue());
+                }
+            }
+            case IOption.STRING, IOption.CHOICE -> {
+                String value = option.stringValue();
+                if ((value != null) && !value.isBlank() && !value.equals(option.getDefault())) {
+                    abilities.addObject().put(option.getName(), value);
+                }
+            }
+            default -> LOGGER.debug("[SaveAsScenario] Ability {} has a type that is not saved", option.getName());
+        }
+    }
+
+    private void noteWhatAUnitLoses(Entity unit, Player owner, String fullName) {
+        if (unit.getTransportId() != Entity.NONE) {
+            notes.add(new Note(NoteKind.CARRIED_UNIT, fullName));
+        }
+        if (unit.isOffBoard()) {
+            notes.add(new Note(NoteKind.OFF_BOARD_UNIT, fullName));
+        }
+        if (!unit.getCamouflage().hasDefaultCategory()) {
+            notes.add(new Note(NoteKind.UNIT_CAMO, fullName));
+        }
+        if ((unit instanceof IBomber bomber) && (bomber.getBombChoices().getTotalBombs() > 0)) {
+            notes.add(new Note(NoteKind.BOMBS, fullName));
+        }
+        if (unit.hasAnyC3System() && generalNotes.add(NoteKind.C3_NETWORKS)) {
+            notes.add(new Note(NoteKind.C3_NETWORKS, ""));
+        }
+        if (generalNotes.add(NoteKind.CUSTOMIZATION)) {
+            notes.add(new Note(NoteKind.CUSTOMIZATION, ""));
+        }
+    }
+
+    private static String iconPath(String category, String filename) {
+        String folder = (category == null) ? "" : category.replace('\\', '/');
+        if (!folder.isEmpty() && !folder.endsWith("/")) {
+            folder += "/";
+        }
+        return folder + filename;
+    }
+
+    // endregion
+
+    /** @return the notes of a result that say something was lost, leaving out the ones that only inform */
+    public static List<Note> losses(Result result) {
+        List<Note> losses = new ArrayList<>();
+        for (Note note : result.notes()) {
+            if ((note.kind() != NoteKind.BOARD_SAVED) && (note.kind() != NoteKind.CUSTOMIZATION)) {
+                losses.add(note);
+            }
+        }
+        return Collections.unmodifiableList(losses);
+    }
+}

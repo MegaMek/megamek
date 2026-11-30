@@ -41,6 +41,7 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.Vector;
 
@@ -48,6 +49,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import megamek.client.bot.AIType;
+import megamek.client.bot.princess.BehaviorSettings;
 import megamek.common.Player;
 import megamek.common.board.Board;
 import megamek.common.game.Game;
@@ -64,7 +67,6 @@ import megamek.common.planetaryConditions.PlanetaryConditionsYamlWriter;
 import megamek.common.scenario.Scenario;
 import megamek.common.units.Crew;
 import megamek.common.units.Entity;
-import megamek.common.units.IBomber;
 import megamek.common.units.Mek;
 import megamek.logging.MMLogger;
 import megamek.server.ServerBoardHelper;
@@ -87,6 +89,8 @@ public final class ScenarioFromGame {
     private static final String BOARD_SUFFIX = ".board";
     private static final String OPTIONS_SUFFIX = "_options.xml";
     private static final int DEFAULT_START_WIDTH = 3;
+    /** Lobby ids start at 0, which the editor reads as "no id", so every id in the file is one higher. */
+    private static final int ID_SHIFT = 1;
 
     /** What the saved file does not hold, or holds differently from the lobby. */
     public enum NoteKind {
@@ -96,26 +100,18 @@ public final class ScenarioFromGame {
         MAP_SIZE_ONLY,
         /** A player with no units was left out. Argument: the player. */
         PLAYER_WITHOUT_UNITS,
-        /** A player deploys in a custom area, which was saved as "anywhere". Argument: the player. */
+        /** A player deploys in an area this writer cannot describe; saved as "anywhere". Argument: the player. */
         CUSTOM_START_AREA,
         /** A player's minefields were not saved. Argument: the player. */
         MINEFIELDS,
-        /** Bot settings were not saved; in single player the other sides are run by a bot with default settings. */
+        /** A bot runs on another computer, so its settings are not known here and were not saved. Argument: the bot. */
         BOT_SETTINGS,
         /** A unit is not in the unit list under its name, so the scenario will not load it. Argument: the unit. */
         UNIT_NOT_IN_LIST,
-        /** A unit starts carried by another unit; it was saved on its own. Argument: the unit. */
-        CARRIED_UNIT,
-        /** A unit starts off the board; it was saved as an ordinary unit. Argument: the unit. */
-        OFF_BOARD_UNIT,
         /** A unit has more than one crew member; only the first was saved. Argument: the unit. */
         EXTRA_CREW,
         /** A unit's own camo was not saved; it uses its side's. Argument: the unit. */
         UNIT_CAMO,
-        /** A unit's bomb load was not saved. Argument: the unit. */
-        BOMBS,
-        /** C3 networks were not saved. */
-        C3_NETWORKS,
         /** Changes made in a unit's Customize window, other than the pilot, were not saved. */
         CUSTOMIZATION
     }
@@ -136,8 +132,25 @@ public final class ScenarioFromGame {
      * @param singlePlayer  {@code true} for a scenario one player plays against bots
      * @param firstPlayerId the player whose side is written first, which makes it the human side of a single player
      *                      scenario; any other id keeps the lobby's order
+     * @param bots          the bots whose settings are known, by player id; a bot not in the map is saved without
+     *                      settings and reported
      */
-    public record Settings(String name, String description, boolean singlePlayer, int firstPlayerId) {}
+    public record Settings(String name, String description, boolean singlePlayer, int firstPlayerId,
+          Map<Integer, BotSetup> bots) {
+
+        /** A save with no bot settings known. */
+        public Settings(String name, String description, boolean singlePlayer, int firstPlayerId) {
+            this(name, description, singlePlayer, firstPlayerId, Map.of());
+        }
+    }
+
+    /**
+     * A bot as the lobby set it up.
+     *
+     * @param aiType   which bot runs the side
+     * @param behavior how it behaves
+     */
+    public record BotSetup(AIType aiType, BehaviorSettings behavior) {}
 
     /**
      * What was written.
@@ -152,6 +165,7 @@ public final class ScenarioFromGame {
     private final Settings settings;
     private final List<Note> notes = new ArrayList<>();
     private final Set<NoteKind> generalNotes = new HashSet<>();
+    private final List<Entity> writtenUnits = new ArrayList<>();
 
     private ScenarioFromGame(Game game, MapSettings mapSettings, Settings settings) {
         this.game = game;
@@ -206,6 +220,14 @@ public final class ScenarioFromGame {
         root.set(Scenario.MMS_PLANET_CONDITIONS,
               MAPPER.valueToTree(PlanetaryConditionsYamlWriter.toScenarioKeys(game.getPlanetaryConditions())));
         root.set(Scenario.PARAM_FACTIONS, writeFactions());
+        ArrayNode c3Networks = ScenarioLinksWriter.c3Networks(writtenUnits, ID_SHIFT);
+        if (c3Networks != null) {
+            root.set("c3", c3Networks);
+        }
+        ObjectNode transports = ScenarioLinksWriter.transports(writtenUnits, ID_SHIFT);
+        if (transports != null) {
+            root.set("transports", transports);
+        }
         return root;
     }
 
@@ -259,18 +281,13 @@ public final class ScenarioFromGame {
                 usedTeams.add(player.getTeam());
             }
         }
-        boolean hasBots = false;
         for (Player player : playersInFileOrder()) {
             List<Entity> units = game.getPlayerEntities(player, false);
             if (player.isObserver() || units.isEmpty()) {
                 notes.add(new Note(NoteKind.PLAYER_WITHOUT_UNITS, player.getName()));
                 continue;
             }
-            hasBots = hasBots || player.isBot();
             factions.add(writeFaction(player, units, usedTeams));
-        }
-        if (hasBots) {
-            notes.add(new Note(NoteKind.BOT_SETTINGS, ""));
         }
         return factions;
     }
@@ -296,11 +313,17 @@ public final class ScenarioFromGame {
         if (player.hasMinefields()) {
             notes.add(new Note(NoteKind.MINEFIELDS, player.getName()));
         }
+        BotSetup botSetup = settings.bots().get(player.getId());
+        if (botSetup != null) {
+            faction.set("bot", ScenarioBotWriter.botSettings(botSetup.aiType(), botSetup.behavior()));
+        } else if (player.isBot()) {
+            notes.add(new Note(NoteKind.BOT_SETTINGS, player.getName()));
+        }
         ArrayNode unitList = faction.putArray(ScenarioFaction.UNITS);
         List<Entity> ordered = new ArrayList<>(units);
         ordered.sort((first, second) -> Integer.compare(first.getId(), second.getId()));
         for (Entity unit : ordered) {
-            unitList.add(writeUnit(unit, player));
+            unitList.add(writeUnit(unit));
         }
         return faction;
     }
@@ -326,6 +349,7 @@ public final class ScenarioFromGame {
             return;
         }
         if (startingPosition == 0) {
+            writeStartRectangle(faction, player);
             return;
         }
         boolean hasDefaultZone = (player.getStartOffset() == 0) && (player.getStartWidth() == DEFAULT_START_WIDTH);
@@ -339,16 +363,40 @@ public final class ScenarioFromGame {
         }
     }
 
+    /**
+     * A player who deploys "anywhere" can be held to a rectangle of the map. An edge of the rectangle that is not set
+     * runs to the edge of the map.
+     */
+    private void writeStartRectangle(ObjectNode faction, Player player) {
+        int west = player.getStartingAnyNWx();
+        int north = player.getStartingAnyNWy();
+        int east = player.getStartingAnySEx();
+        int south = player.getStartingAnySEy();
+        boolean hasNoRectangle = (west == Entity.STARTING_ANY_NONE) && (north == Entity.STARTING_ANY_NONE)
+              && (east == Entity.STARTING_ANY_NONE) && (south == Entity.STARTING_ANY_NONE);
+        if (hasNoRectangle) {
+            return;
+        }
+        int lastColumn = (mapSettings.getBoardWidth() * mapSettings.getMapWidth()) - 1;
+        int lastRow = (mapSettings.getBoardHeight() * mapSettings.getMapHeight()) - 1;
+        ArrayNode rectangle = faction.putObject(ScenarioFaction.DEPLOY).putObject("area").putArray("rectangle");
+        // the lobby counts these hexes from 0, the file from 1
+        rectangle.addArray().add(((west == Entity.STARTING_ANY_NONE) ? 0 : west) + 1)
+              .add(((north == Entity.STARTING_ANY_NONE) ? 0 : north) + 1);
+        rectangle.addArray().add(((east == Entity.STARTING_ANY_NONE) ? lastColumn : east) + 1)
+              .add(((south == Entity.STARTING_ANY_NONE) ? lastRow : south) + 1);
+    }
+
     // endregion
 
     // region Units
 
-    private ObjectNode writeUnit(Entity unit, Player owner) {
+    private ObjectNode writeUnit(Entity unit) {
         ObjectNode unitNode = NODES.objectNode();
         String fullName = (unit.getChassis() + " " + unit.getModel()).trim();
         unitNode.put(ScenarioUnit.FULL_NAME, fullName);
-        // lobby ids start at 0, which the editor reads as "no id"
-        unitNode.put(ScenarioUnit.ID, unit.getId() + 1);
+        unitNode.put(ScenarioUnit.ID, unit.getId() + ID_SHIFT);
+        writtenUnits.add(unit);
         if (MekSummaryCache.getInstance().getMek(fullName) == null) {
             notes.add(new Note(NoteKind.UNIT_NOT_IN_LIST, fullName));
         }
@@ -368,8 +416,11 @@ public final class ScenarioFromGame {
         if (unit.isHidden()) {
             unitNode.put(ScenarioUnit.STATUS, ScenarioUnit.Status.HIDDEN.fileWord());
         }
+        ScenarioUnitStateWriter.writePlacement(unitNode, unit, mapSettings.getMedium() == MapSettings.MEDIUM_GROUND);
         writeCrew(unitNode, unit, fullName);
-        noteWhatAUnitLoses(unit, owner, fullName);
+        ScenarioUnitStateWriter.writeBombs(unitNode, unit);
+        ScenarioUnitStateWriter.writeDamage(unitNode, unit);
+        noteWhatAUnitLoses(unit, fullName);
         return unitNode;
     }
 
@@ -435,21 +486,9 @@ public final class ScenarioFromGame {
         }
     }
 
-    private void noteWhatAUnitLoses(Entity unit, Player owner, String fullName) {
-        if (unit.getTransportId() != Entity.NONE) {
-            notes.add(new Note(NoteKind.CARRIED_UNIT, fullName));
-        }
-        if (unit.isOffBoard()) {
-            notes.add(new Note(NoteKind.OFF_BOARD_UNIT, fullName));
-        }
+    private void noteWhatAUnitLoses(Entity unit, String fullName) {
         if (!unit.getCamouflage().hasDefaultCategory()) {
             notes.add(new Note(NoteKind.UNIT_CAMO, fullName));
-        }
-        if ((unit instanceof IBomber bomber) && (bomber.getBombChoices().getTotalBombs() > 0)) {
-            notes.add(new Note(NoteKind.BOMBS, fullName));
-        }
-        if (unit.hasAnyC3System() && generalNotes.add(NoteKind.C3_NETWORKS)) {
-            notes.add(new Note(NoteKind.C3_NETWORKS, ""));
         }
         if (generalNotes.add(NoteKind.CUSTOMIZATION)) {
             notes.add(new Note(NoteKind.CUSTOMIZATION, ""));

@@ -1,0 +1,199 @@
+/*
+ * Copyright (C) 2026 The MegaMek Team. All Rights Reserved.
+ *
+ * This file is part of MegaMek.
+ *
+ * MegaMek is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License (GPL),
+ * version 3 or (at your option) any later version,
+ * as published by the Free Software Foundation.
+ *
+ * MegaMek is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ * See the GNU General Public License for more details.
+ *
+ * A copy of the GPL should have been included with this project;
+ * if not, see <https://www.gnu.org/licenses/>.
+ *
+ * NOTICE: The MegaMek organization is a non-profit group of volunteers
+ * creating free software for the BattleTech community.
+ *
+ * MechWarrior, BattleMech, `Mech and AeroTech are registered trademarks
+ * of The Topps Company, Inc. All Rights Reserved.
+ *
+ * Catalyst Game Labs and the Catalyst Game Labs logo are trademarks of
+ * InMediaRes Productions, LLC.
+ *
+ * MechWarrior Copyright Microsoft Corporation. MegaMek was created under
+ * Microsoft's "Game Content Usage Rules"
+ * <https://www.xbox.com/en-US/developers/rules> and it is not endorsed by or
+ * affiliated with Microsoft.
+ */
+package megamek.common.scenario.editor;
+
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import megamek.common.CriticalSlot;
+import megamek.common.equipment.AmmoMounted;
+import megamek.common.equipment.BombLoadout;
+import megamek.common.equipment.Mounted;
+import megamek.common.equipment.enums.BombType.BombTypeEnum;
+import megamek.common.units.Entity;
+import megamek.common.units.IAero;
+import megamek.common.units.IBomber;
+import megamek.common.units.Mek;
+import megamek.common.units.Tank;
+
+/**
+ * Writes the part of a unit that says where it is and what shape it is in, using the keys a V2 scenario file already
+ * reads: {@code offboard} and {@code distance}, {@code altitude} and {@code velocity}, {@code elevation},
+ * {@code bombs}, {@code remaining}, {@code crits} and {@code ammo}. Only what differs from a fresh unit is written.
+ */
+final class ScenarioUnitStateWriter {
+
+    private ScenarioUnitStateWriter() {}
+
+    /**
+     * @param unitNode     the unit's node in the scenario
+     * @param unit         the unit
+     * @param isGroundMap  {@code true} for a ground map; altitude and elevation mean nothing in space
+     */
+    static void writePlacement(ObjectNode unitNode, Entity unit, boolean isGroundMap) {
+        if (unit.isOffBoard()) {
+            unitNode.put(ScenarioUnit.OFFBOARD, unit.getOffBoardDirection().name());
+            unitNode.put("distance", unit.getOffBoardDistance());
+        }
+        if (!isGroundMap) {
+            return;
+        }
+        if (unit instanceof IAero aero) {
+            if (unit.isAero()) {
+                unitNode.put("altitude", Math.clamp(unit.getAltitude(), 0, 10));
+                if (unit.isAirborne()) {
+                    unitNode.put("velocity", Math.max(0, aero.getCurrentVelocity()));
+                }
+            }
+        } else if (unit.getElevation() != 0) {
+            unitNode.put("elevation", unit.getElevation());
+        }
+    }
+
+    /**
+     * @param unitNode the unit's node in the scenario
+     * @param unit     the unit; nothing is written unless it carries bombs
+     */
+    static void writeBombs(ObjectNode unitNode, Entity unit) {
+        if (!(unit instanceof IBomber bomber) || (bomber.getBombChoices().getTotalBombs() == 0)) {
+            return;
+        }
+        ObjectNode bombsNode = unitNode.putObject("bombs");
+        writeBombLoadout(bombsNode, "external", bomber.getExtBombChoices());
+        writeBombLoadout(bombsNode, "internal", bomber.getIntBombChoices());
+    }
+
+    private static void writeBombLoadout(ObjectNode bombsNode, String key, BombLoadout loadout) {
+        if (loadout.getTotalBombs() == 0) {
+            return;
+        }
+        ObjectNode loadoutNode = bombsNode.putObject(key);
+        for (BombTypeEnum bombType : BombTypeEnum.values()) {
+            int count = loadout.getOrDefault(bombType, 0);
+            if (count > 0) {
+                loadoutNode.put(bombType.name(), count);
+            }
+        }
+    }
+
+    /**
+     * Writes armor and structure below the unit's full values, critical slots that are hit and ammo bins that are
+     * not full. A location with nothing left is written as 0.
+     *
+     * @param unitNode the unit's node in the scenario
+     * @param unit     the unit
+     */
+    static void writeDamage(ObjectNode unitNode, Entity unit) {
+        ObjectNode armorNode = unitNode.objectNode();
+        ObjectNode internalNode = unitNode.objectNode();
+        for (int location = 0; location < unit.locations(); location++) {
+            String abbreviation = unit.getLocationAbbr(location);
+            if (isBelowFull(unit.getArmor(location), unit.getOArmor(location))) {
+                armorNode.put(abbreviation, Math.max(0, unit.getArmor(location)));
+            }
+            if (unit.hasRearArmor(location)
+                  && isBelowFull(unit.getArmor(location, true), unit.getOArmor(location, true))) {
+                armorNode.put(abbreviation + "R", Math.max(0, unit.getArmor(location, true)));
+            }
+            if (isBelowFull(unit.getInternal(location), unit.getOInternal(location))) {
+                internalNode.put(abbreviation, Math.max(0, unit.getInternal(location)));
+            }
+        }
+        if (!armorNode.isEmpty() || !internalNode.isEmpty()) {
+            ObjectNode remainingNode = unitNode.putObject("remaining");
+            if (!armorNode.isEmpty()) {
+                remainingNode.set("armor", armorNode);
+            }
+            if (!internalNode.isEmpty()) {
+                remainingNode.set("internal", internalNode);
+            }
+        }
+        writeCriticalHits(unitNode, unit);
+        if (unit instanceof Mek) {
+            writeAmmo(unitNode, unit);
+        }
+    }
+
+    /** A location the unit does not have at all reports a negative full value; that is not damage. */
+    private static boolean isBelowFull(int current, int full) {
+        return (full > 0) && (current < full);
+    }
+
+    private static void writeCriticalHits(ObjectNode unitNode, Entity unit) {
+        ObjectNode critsNode = unitNode.objectNode();
+        if ((unit instanceof Tank tank) && tank.isEngineHit()) {
+            critsNode.put("engine", true);
+        } else if (unit instanceof Mek) {
+            for (int location = 0; location < unit.locations(); location++) {
+                ArrayNode slots = critsNode.arrayNode();
+                for (int slot = 0; slot < unit.getNumberOfCriticalSlots(location); slot++) {
+                    CriticalSlot criticalSlot = unit.getCritical(location, slot);
+                    if ((criticalSlot != null) && criticalSlot.isHit()) {
+                        slots.add(slot + 1);
+                    }
+                }
+                if (!slots.isEmpty()) {
+                    critsNode.set(unit.getLocationAbbr(location), slots);
+                }
+            }
+        }
+        if (!critsNode.isEmpty()) {
+            unitNode.set("crits", critsNode);
+        }
+    }
+
+    /** An ammo bin is named by the first critical slot it sits in, counted from 1. */
+    private static void writeAmmo(ObjectNode unitNode, Entity unit) {
+        ObjectNode ammoNode = unitNode.objectNode();
+        for (int location = 0; location < unit.locations(); location++) {
+            ArrayNode bins = ammoNode.arrayNode();
+            Mounted<?> previousMount = null;
+            for (int slot = 0; slot < unit.getNumberOfCriticalSlots(location); slot++) {
+                CriticalSlot criticalSlot = unit.getCritical(location, slot);
+                Mounted<?> mount = (criticalSlot == null) ? null : criticalSlot.getMount();
+                if ((mount instanceof AmmoMounted ammo) && (mount != previousMount)
+                      && (ammo.getBaseShotsLeft() < ammo.getType().getShots())) {
+                    ObjectNode bin = bins.addObject();
+                    bin.put("slot", slot + 1);
+                    bin.put("shots", ammo.getBaseShotsLeft());
+                }
+                previousMount = mount;
+            }
+            if (!bins.isEmpty()) {
+                ammoNode.set(unit.getLocationAbbr(location), bins);
+            }
+        }
+        if (!ammoNode.isEmpty()) {
+            unitNode.set("ammo", ammoNode);
+        }
+    }
+}

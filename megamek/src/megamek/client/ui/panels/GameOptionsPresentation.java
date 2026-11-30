@@ -466,8 +466,7 @@ final class GameOptionsPresentation {
               OptionsConstants.UNOFFICIAL_ADV_ATMOSPHERIC_CONTROL);
         register(AEROSPACE, AEROSPACE_FLIGHT, "aerospace.flight.formations",
               OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER,
-              OptionsConstants.ADVANCED_AERO_RULES_ALLOW_LARGE_SQUADRONS,
-              OptionsConstants.ADVANCED_AERO_RULES_SINGLE_NO_CAP);
+              OptionsConstants.ADVANCED_AERO_RULES_ALLOW_LARGE_SQUADRONS);
 
         register(AEROSPACE, AEROSPACE_TARGETING, "aerospace.targeting.sensors",
               OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_ECM,

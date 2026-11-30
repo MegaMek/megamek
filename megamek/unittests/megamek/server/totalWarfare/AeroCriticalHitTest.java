@@ -52,6 +52,7 @@ import megamek.common.options.IOption;
 import megamek.common.options.OptionsConstants;
 import megamek.common.units.AeroSpaceFighter;
 import megamek.common.units.Entity;
+import megamek.common.units.FighterSquadron;
 import megamek.server.Server;
 import megamek.utils.ServerFactory;
 import org.junit.jupiter.api.AfterEach;
@@ -112,6 +113,20 @@ class AeroCriticalHitTest {
         asf.setId(game.getNextEntityId());
         game.addEntity(asf);
         asf.setOwner(player);
+        return asf;
+    }
+
+    /**
+     * Loads a fighter and puts it in a squadron of one. Only a squadron and the fighters in it are capital fighters,
+     * so this is how a single fighter becomes one (SO:AAR p.26).
+     */
+    AeroSpaceFighter loadSquadronFighter(String filename) throws EntityLoadingException {
+        AeroSpaceFighter asf = loadASF(filename);
+        FighterSquadron squadron = new FighterSquadron("Alpha");
+        squadron.setId(game.getNextEntityId());
+        squadron.setOwner(player);
+        game.addEntity(squadron);
+        squadron.load(asf, false);
         return asf;
     }
 
@@ -284,7 +299,7 @@ class AeroCriticalHitTest {
                   .getOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER);
             capitalFighterOption.setValue(true);
 
-            AeroSpaceFighter asf = loadASF("Cheetah F-11.blk");
+            AeroSpaceFighter asf = loadSquadronFighter("Cheetah F-11.blk");
 
             // Capital fighters should have threshold of 1 for all locations
             // This makes "> 1" trigger on 2+ capital damage per SO p.116
@@ -313,7 +328,7 @@ class AeroCriticalHitTest {
                   .getOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER);
             capitalFighterOption.setValue(true);
 
-            AeroSpaceFighter asf = loadASF("Cheetah F-11.blk");
+            AeroSpaceFighter asf = loadSquadronFighter("Cheetah F-11.blk");
 
             // Verify threshold is 1
             assertEquals(1, asf.getThresh(AeroSpaceFighter.LOC_LEFT_WING));
@@ -344,7 +359,7 @@ class AeroCriticalHitTest {
                   .getOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER);
             capitalFighterOption.setValue(true);
 
-            AeroSpaceFighter asf = loadASF("Cheetah F-11.blk");
+            AeroSpaceFighter asf = loadSquadronFighter("Cheetah F-11.blk");
 
             // Verify threshold is 1
             assertEquals(1, asf.getThresh(AeroSpaceFighter.LOC_LEFT_WING));

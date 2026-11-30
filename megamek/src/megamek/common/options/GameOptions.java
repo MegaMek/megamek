@@ -323,7 +323,6 @@ public class GameOptions extends BasicGameOptions {
         addOption(advAeroRules, OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_AA_FIRE, false);
         addOption(advAeroRules, OptionsConstants.ADVANCED_AERO_RULES_AA_MOVE_MOD, false);
         addOption(advAeroRules, OptionsConstants.ADVANCED_AERO_RULES_ALLOW_LARGE_SQUADRONS, false);
-        addOption(advAeroRules, OptionsConstants.ADVANCED_AERO_RULES_SINGLE_NO_CAP, false);
         addOption(advAeroRules, OptionsConstants.ADVANCED_AERO_RULES_AERO_ARTILLERY_MUNITIONS, false);
         addOption(advAeroRules, OptionsConstants.ADVANCED_AERO_RULES_CRASHED_DROPSHIPS_SURVIVE, false);
         addOption(advAeroRules, OptionsConstants.ADVANCED_AERO_RULES_EXPANDED_KF_DRIVE_DAMAGE, false);
@@ -383,6 +382,9 @@ public class GameOptions extends BasicGameOptions {
             for (IBasicOption bo : opts.getOptions()) {
                 if (isLegacyManeiDominiOption(bo.getName())) {
                     legacyImplantsEnabled |= Boolean.parseBoolean(String.valueOf(bo.getValue()));
+                    continue;
+                }
+                if (isRemovedOption(bo.getName())) {
                     continue;
                 }
                 changedOptions.add(parseOptionNode(bo, print, logMessages));
@@ -452,6 +454,19 @@ public class GameOptions extends BasicGameOptions {
         }
 
         return option;
+    }
+
+    /**
+     * An option that was removed with nothing to migrate: its saved value is dropped, without the warning an unknown
+     * option name gets.
+     *
+     * @param optionName the name read from a saved options file, or {@code null}
+     *
+     * @return {@code true} if it is the removed "Single Fighters not Capital" option, whose behavior is now the rule
+     */
+    @SuppressWarnings("removal")
+    private static boolean isRemovedOption(@Nullable String optionName) {
+        return OptionsConstants.ADVANCED_AERO_RULES_SINGLE_NO_CAP.equals(optionName);
     }
 
     /**

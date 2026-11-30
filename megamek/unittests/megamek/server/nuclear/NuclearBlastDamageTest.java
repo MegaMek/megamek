@@ -34,6 +34,7 @@ package megamek.server.nuclear;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -462,13 +463,42 @@ class NuclearBlastDamageTest {
     }
 
     @Test
+    void submergedUnitUnderAGroundBurstTakesTheHalvedReduction() throws Exception {
+        // A Davy Crockett-M 10 hexes out deals 100 - 10 x 5 = 50 on land; under water the reduction is halved,
+        // 100 - 25 = 75 at depth 2 (Alternative Environments Table, IO:AE p.167). The hiding roll behind the bank
+        // fails on a 7 (needs 9). The report is checked rather than the Atlas, which the mocked rolls can destroy.
+        game.getBoard().getHex(hexNorth(10)).addTerrain(new Terrain(Terrains.WATER, 2));
+        Entity atlas = placeUnit("Atlas AS7-D.mtf", hexNorth(10));
+        atlas.setElevation(-2);
+        Roll roll = mock(Roll.class);
+        when(roll.getIntValue()).thenReturn(7);
+        when(roll.getReport()).thenReturn("7");
+        Vector<Report> reports = new Vector<>();
+        try (MockedStatic<Compute> compute = Mockito.mockStatic(Compute.class, Mockito.CALLS_REAL_METHODS)) {
+            compute.when(() -> Compute.rollD6(2)).thenReturn(roll);
+            new NuclearBlastDamage(gameManager, GROUND_BOARD).apply(GROUND_ZERO,
+                  NuclearBlastProfile.groundBurst(NuclearWeaponType.DAVY_CROCKETT_M), reports, new Vector<>());
+        }
+
+        Report underwaterReport = null;
+        for (Report report : reports) {
+            if (report.messageId == 6568) {
+                underwaterReport = report;
+                break;
+            }
+        }
+        assertNotNull(underwaterReport, "the game report says the water changed the damage");
+        assertTrue(underwaterReport.text().contains("50 damage becomes 75"), underwaterReport.text());
+    }
+
+    @Test
     void submergedDamageRoundsDown() {
         assertEquals(41, NuclearBlastDamage.submergedDamage(820, 2));
         assertEquals(0, NuclearBlastDamage.submergedDamage(9, 1));
     }
 
     @Test
-    void waterShieldsFromAirBurstSecondaryEffectsOnly() throws Exception {
+    void waterShieldsFromSecondaryEffectsUnderEitherBurst() throws Exception {
         game.getBoard().getHex(hexNorth(10)).addTerrain(new Terrain(Terrains.WATER, 2));
         Entity submerged = placeUnit("Atlas AS7-D.mtf", hexNorth(10));
         submerged.setElevation(-2);
@@ -477,7 +507,7 @@ class NuclearBlastDamageTest {
 
         assertTrue(NuclearSecondaryEffects.isShieldedByWater(submerged, airBurst));
         assertFalse(NuclearSecondaryEffects.isShieldedByWater(onLand, airBurst));
-        assertFalse(NuclearSecondaryEffects.isShieldedByWater(submerged,
-              NuclearBlastProfile.groundBurst(NuclearWeaponType.ALAMO)), "a ground burst is not covered yet");
+        assertTrue(NuclearSecondaryEffects.isShieldedByWater(submerged,
+              NuclearBlastProfile.groundBurst(NuclearWeaponType.ALAMO)), "a ground burst too (IO:AE p.167)");
     }
 }

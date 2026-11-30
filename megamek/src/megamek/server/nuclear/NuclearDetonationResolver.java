@@ -41,6 +41,7 @@ import megamek.common.board.Board;
 import megamek.common.board.Coords;
 import megamek.common.game.Game;
 import megamek.common.interfaces.IEntityRemovalConditions;
+import megamek.common.planetaryConditions.Atmosphere;
 import megamek.common.units.Entity;
 import megamek.logging.MMLogger;
 import megamek.server.totalWarfare.TWGameManager;
@@ -115,13 +116,14 @@ public class NuclearDetonationResolver {
         r.add(position.getBoardNum(), true);
         vDesc.add(r);
 
+        profile = applyAtmosphere(profile, vDesc);
         Board board = game.getBoard(boardId);
         boolean detonatesOnLowAltitudeMap = (board != null) && board.isLowAltitude();
         int craterRadius = profile.craterRadius();
         LOGGER.info("[Nukes] Detonation at hex {} on board {}: {} burst, impact {}, damage reduction {}/hex, blast "
               + "radius {}, secondary radius {}, crater depth {}, crater radius {}", position.getBoardNum(), boardId,
-              profile.burstMode(), profile.impactDamage(), profile.damageReduction(), profile.blastRadius(), profile.secondaryRadius(),
-              profile.craterDepth(), craterRadius);
+              profile.burstMode(), profile.impactDamage(), profile.effectiveDamageReduction(), profile.blastRadius(),
+              profile.secondaryRadius(), profile.craterDepth(), craterRadius);
         Vector<Integer> blastedUnitsVec = new Vector<>();
         if (detonatesOnLowAltitudeMap) {
             LOGGER.info("[Nukes] Board {} is a low-altitude map: no crater, ground blast, terrain damage or fires; "
@@ -169,6 +171,34 @@ public class NuclearDetonationResolver {
         LOGGER.info("[Nukes] {} unit(s) struck by the blast, {} destroyed and marked unsalvageable",
               blastedUnitsVec.size(), unitsDestroyed);
         return unitsDestroyed;
+    }
+
+    /**
+     * The air pressure multiplies the blast's Damage Reduction (Alternative Environments Table, IO:AE p.167): in
+     * vacuum an Alamo ground burst loses 230 a hex instead of 23, so it fades out after 4 hexes instead of 43.
+     *
+     * @param profile the detonation's numbers as scheduled
+     * @param vDesc   the report; a non-standard atmosphere adds a line to it
+     *
+     * @return the profile for the game's atmosphere
+     */
+    private NuclearBlastProfile applyAtmosphere(NuclearBlastProfile profile, Vector<Report> vDesc) {
+        Atmosphere atmosphere = game.getPlanetaryConditions().getAtmosphere();
+        NuclearBlastProfile adjusted = profile.inAtmosphere(atmosphere);
+        if (adjusted.effectiveDamageReduction() == profile.damageReduction()) {
+            LOGGER.info("[Nukes] Atmosphere {}: damage reduction stays {}/hex", atmosphere,
+                  profile.damageReduction());
+            return adjusted;
+        }
+        LOGGER.info("[Nukes] Atmosphere {}: damage reduction x{} goes from {} to {}/hex", atmosphere,
+              adjusted.atmosphereFactor(), profile.damageReduction(), adjusted.effectiveDamageReduction());
+        Report report = new Report(6569, Report.PUBLIC);
+        report.indent();
+        report.add(atmosphere.toString());
+        report.add(profile.damageReduction());
+        report.add(adjusted.effectiveDamageReduction());
+        vDesc.add(report);
+        return adjusted;
     }
 
     /**

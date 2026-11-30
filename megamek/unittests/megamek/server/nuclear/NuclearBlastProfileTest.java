@@ -39,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import megamek.common.equipment.enums.NuclearBurstMode;
 import megamek.common.equipment.enums.NuclearWeaponType;
+import megamek.common.planetaryConditions.Atmosphere;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -266,5 +267,59 @@ class NuclearBlastProfileTest {
         NuclearBlastProfile profile = NuclearBlastProfile.custom(1_000, 20, 85, 1);
 
         assertEquals(20, profile.lowAltitudeDamageReduction());
+    }
+
+    @Test
+    void atmosphereMultipliesTheDamageReduction() {
+        // Alternative Environments Table, IO:AE p.167; fractions round up (23 x 0.67 = 15.41 becomes 16)
+        NuclearBlastProfile alamo = NuclearBlastProfile.groundBurst(NuclearWeaponType.ALAMO);
+
+        assertEquals(23, alamo.inAtmosphere(Atmosphere.STANDARD).effectiveDamageReduction());
+        assertEquals(230, alamo.inAtmosphere(Atmosphere.VACUUM).effectiveDamageReduction());
+        assertEquals(69, alamo.inAtmosphere(Atmosphere.TRACE).effectiveDamageReduction());
+        assertEquals(35, alamo.inAtmosphere(Atmosphere.THIN).effectiveDamageReduction());
+        assertEquals(16, alamo.inAtmosphere(Atmosphere.HIGH).effectiveDamageReduction());
+        assertEquals(12, alamo.inAtmosphere(Atmosphere.VERY_HIGH).effectiveDamageReduction());
+        assertEquals(23, alamo.inAtmosphere(null).effectiveDamageReduction());
+    }
+
+    @Test
+    void vacuumBlastFadesOutAfterFourHexes() {
+        // In vacuum an Alamo loses 230 a hex: 1,000 - 4 x 230 = 80 at 4 hexes, nothing at 5
+        NuclearBlastProfile vacuum = NuclearBlastProfile.groundBurst(NuclearWeaponType.ALAMO)
+              .inAtmosphere(Atmosphere.VACUUM);
+
+        assertEquals(80, vacuum.damageAt(4));
+        assertEquals(0, vacuum.damageAt(5));
+        assertEquals(5, vacuum.blastDamageByDistance().length);
+    }
+
+    @Test
+    void profileWithoutAnAtmosphereFactorUsesAStandardAtmosphere() {
+        // A profile saved before the atmosphere counted reads back with a factor of 0
+        NuclearBlastProfile oldSave = new NuclearBlastProfile(1_000, 23, 43, 85, 1, NuclearBurstMode.GROUND, 0);
+
+        assertEquals(23, oldSave.effectiveDamageReduction());
+        assertEquals(770, oldSave.damageAt(10));
+    }
+
+    @Test
+    void underwaterGroundBurstHalvesTheReductionAndCountsDepth() {
+        // Alternative Environments Table, IO:AE p.167. Depth 2, 10 hexes: 1,000 - (10 x 23 / 2 = 115) = 885.
+        // Depth 5 adds a hex: 1,000 - (11 x 23 / 2 = 126.5, rounded up to 127) = 873.
+        NuclearBlastProfile alamo = NuclearBlastProfile.groundBurst(NuclearWeaponType.ALAMO);
+
+        assertEquals(885, alamo.underwaterDamageAt(10, 2));
+        assertEquals(873, alamo.underwaterDamageAt(10, 5));
+        assertEquals(0, alamo.underwaterDamageAt(44, 2), "outside the blast radius");
+    }
+    @Test
+    void lowAltitudeDamageReductionFollowsTheAtmosphere() {
+        // An Alamo ground burst borrows the air-burst 18 on the Low-Altitude Map; vacuum multiplies it by 10
+        NuclearBlastProfile vacuum = NuclearBlastProfile.groundBurst(NuclearWeaponType.ALAMO)
+              .inAtmosphere(Atmosphere.VACUUM);
+
+        assertEquals(180, vacuum.lowAltitudeDamageReduction());
+        assertEquals(1_000 - 765, vacuum.lowAltitudeDamageAt(0), "0.5 x 8.5 x 180 = 765");
     }
 }

@@ -193,8 +193,8 @@ public class NuclearSecondaryEffects {
     }
 
     /**
-     * Under an air burst, units under water suffer no secondary effects (Alternative Environments Table, IO:AE p.167;
-     * HammerGS, 2026-10-30). A ground burst's underwater rules are not modelled yet.
+     * Units under water suffer no secondary effects, under an air burst or a ground burst (Alternative Environments
+     * Table footnote, IO:AE p.167).
      *
      * @param entity  the unit, or the carrier of a carried unit
      * @param profile the detonation's numbers
@@ -202,10 +202,11 @@ public class NuclearSecondaryEffects {
      * @return {@code true} if the water shields the unit from the secondary effects
      */
     static boolean isShieldedByWater(Entity entity, NuclearBlastProfile profile) {
-        if (!profile.isAirBurst() || !entity.isUnderwater()) {
+        if (!entity.isUnderwater()) {
             return false;
         }
-        LOGGER.info("[Nukes] {} is under water: no secondary effects from an air burst", entity.getDisplayName());
+        LOGGER.info("[Nukes] {} is under water: no secondary effects from the {} burst", entity.getDisplayName(),
+              profile.burstMode());
         return true;
     }
 

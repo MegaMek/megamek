@@ -56,6 +56,7 @@ import megamek.common.equipment.EquipmentType;
 import megamek.common.equipment.enums.NuclearWeaponType;
 import megamek.common.loaders.MekFileParser;
 import megamek.common.net.packets.Packet;
+import megamek.common.planetaryConditions.Atmosphere;
 import megamek.common.rolls.Roll;
 import megamek.common.units.Entity;
 import megamek.common.units.Terrain;
@@ -244,6 +245,28 @@ class NuclearDetonationResolverTest {
         assertTrue(hexAt(30).containsTerrain(Terrains.BUILDING), "the building still stands");
         assertFalse(hexAt(30).containsTerrain(Terrains.ROUGH), "the hex did not turn Rough");
         assertTrue(hexAt(31).containsTerrain(Terrains.ROUGH), "the open hex beside it did");
+    }
+
+    @Test
+    void vacuumShrinksTheBlast() {
+        // In vacuum an Alamo loses 230 a hex (IO:AE p.167): 1,000 - 3 x 230 = 310 turns 3 hexes out rough, while
+        // 4 hexes out takes 80. In a standard atmosphere it would still take 908.
+        gameManager.getGame().getPlanetaryConditions().setAtmosphere(Atmosphere.VACUUM);
+        Vector<Report> reports = new Vector<>();
+
+        new NuclearDetonationResolver(gameManager).resolve(GROUND_ZERO, GROUND_BOARD,
+              NuclearBlastProfile.groundBurst(NuclearWeaponType.ALAMO), reports);
+
+        assertTrue(hexAt(3).containsTerrain(Terrains.ROUGH), "3 hexes takes 310 and becomes rough");
+        assertFalse(hexAt(4).containsTerrain(Terrains.ROUGH), "4 hexes takes 80 and stays clear");
+        boolean atmosphereReported = false;
+        for (Report report : reports) {
+            if (report.messageId == 6569) {
+                atmosphereReported = true;
+                break;
+            }
+        }
+        assertTrue(atmosphereReported, "the game report names the atmosphere");
     }
 
     @Test

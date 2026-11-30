@@ -155,6 +155,24 @@ class NuclearBlastDamageTest {
     }
 
     @Test
+    void survivorAtGroundZeroTakesTheFullImpactInEveryLocation() throws Exception {
+        // Official ruling (forums topic 62336): a unit that survives Ground Zero takes the impact damage in every
+        // location, not once in 5-point clusters. 120 front armor everywhere withstands a Davy Crockett-M's 100.
+        Entity atlas = placeUnit("Atlas AS7-D.mtf", GROUND_ZERO);
+        for (int location = 0; location < atlas.locations(); location++) {
+            atlas.initializeArmor(120, location);
+        }
+        int armorBefore = atlas.getTotalArmor();
+
+        blast(NuclearWeaponType.DAVY_CROCKETT_M);
+
+        assertEquals(100 * atlas.locations(), armorBefore - atlas.getTotalArmor(), "100 off each location's armor");
+        for (int location = 0; location < atlas.locations(); location++) {
+            assertEquals(20, atlas.getArmor(location), atlas.getLocationName(location));
+        }
+    }
+
+    @Test
     void atlasAtGroundZeroIsAnnihilatedAndCannotBeSalvaged() throws Exception {
         // An Atlas's best location holds 47 armor, far below a Davy Crockett's 100 (IO:AE p.164)
         Entity atlas = placeUnit("Atlas AS7-D.mtf", GROUND_ZERO);

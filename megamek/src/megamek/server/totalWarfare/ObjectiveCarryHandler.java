@@ -176,9 +176,9 @@ class ObjectiveCarryHandler extends AbstractTWRuleHandler {
 
     /**
      * A carrier pushed or skidding off the battlefield (Core Standard Missions, Mobile Objectives, Displaced Off the
-     * Battlefield). Over an edge it is allowed to leave by, it counts as having left with the objective, which then
-     * pays as carried off at mission end. Over any other edge the objective stays behind in the last hex on the
-     * battlefield the carrier occupied. Being displaced is not a drop, so a Fragile objective is not at risk.
+     * Battlefield): the objective is placed in the last hex on the battlefield the carrier occupied, over any edge,
+     * the carrier's own home edge included. Only a unit that leaves by choice takes an objective with it. Being
+     * displaced is not a drop, so a Fragile objective is not at risk.
      *
      * @param carrier       the unit leaving the battlefield
      * @param lastInPlayHex the last hex on the battlefield it occupied
@@ -189,16 +189,13 @@ class ObjectiveCarryHandler extends AbstractTWRuleHandler {
         Vector<Report> reports = new Vector<>();
         List<ObjectiveMarker> carriedMarkers = carriedObjectives(carrier);
         if (carriedMarkers.isEmpty()) {
-            return reports;
-        }
-        if (getGame().canFleeFrom(carrier, lastInPlayHex)) {
-            LOGGER.info("[Objective] {} is forced off the battlefield at {}, an edge it may leave by - it takes {} with "
-                  + "it", carrier.getShortName(), lastInPlayHex.getBoardNum(), carriedMarkers.getFirst().generalName());
+            LOGGER.debug("[Objective] {} is forced off the battlefield at {} carrying no objective",
+                  carrier.getShortName(), lastInPlayHex.getBoardNum());
             return reports;
         }
         for (ObjectiveMarker marker : carriedMarkers) {
-            LOGGER.info("[Objective] {} is forced off the battlefield at {}, not an edge it may leave by - {} stays in "
-                  + "that hex", carrier.getShortName(), lastInPlayHex.getBoardNum(), marker.generalName());
+            LOGGER.info("[Objective] {} is forced off the battlefield at {} - {} stays in that hex",
+                  carrier.getShortName(), lastInPlayHex.getBoardNum(), marker.generalName());
             carrier.dropCarriedObject(marker, false);
             placeDroppedObjective(carrier, lastInPlayHex, marker);
             Report report = new Report(REPORT_OBJECTIVE_LEFT_BEHIND, Report.PUBLIC);

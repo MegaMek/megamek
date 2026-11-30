@@ -32,8 +32,11 @@
  */
 package megamek.server.nuclear;
 
+import jakarta.annotation.Nullable;
+import megamek.common.equipment.enums.NuclearBurstMode;
 import megamek.common.equipment.enums.NuclearWeaponType;
 import megamek.common.equipment.enums.NuclearWeaponType.BurstFigures;
+import megamek.common.planetaryConditions.Atmosphere;
 
 /**
  * The resolved numbers for one nuclear detonation on a ground map, and the blast geometry derived from them (IO:AE
@@ -44,15 +47,116 @@ import megamek.common.equipment.enums.NuclearWeaponType.BurstFigures;
  * @param blastRadius     hexes from Ground Zero in which blast damage applies
  * @param secondaryRadius hexes from Ground Zero in which secondary effects apply
  * @param craterDepth     levels the terrain is lowered at Ground Zero (0 for no crater)
+ * @param burstMode       ground burst or air burst; an air burst never makes a crater
+ * @param atmosphereFactor how much the air pressure multiplies the Damage Reduction (IO:AE p.167); 1 in a standard
+ *                         atmosphere
  */
 public record NuclearBlastProfile(int impactDamage, int damageReduction, int blastRadius, int secondaryRadius,
-      int craterDepth) {
+      int craterDepth, NuclearBurstMode burstMode, double atmosphereFactor) {
 
     /**
      * Terrain damaged by less than this has no nuclear terrain effect (woods lose a level per 20 points, IO:AE
      * p.165).
      */
     public static final int MINIMUM_TERRAIN_DAMAGE = 20;
+
+    /** A standard atmosphere leaves the Damage Reduction as the table gives it (IO:AE p.167). */
+    public static final double STANDARD_ATMOSPHERE_FACTOR = 1.0;
+
+    /** Under water, a ground burst's Damage Reduction is halved (Alternative Environments Table, IO:AE p.167). */
+    private static final double UNDERWATER_DAMAGE_REDUCTION_DIVISOR = 2.0;
+
+    /** Under water, a unit counts 1 extra hex from Ground Zero for each full 5 levels of depth (IO:AE p.167). */
+    public static final int DEPTH_PER_EXTRA_HEX = 5;
+
+    /**
+     * An air burst makes no crater (IO:AE p.164), whatever crater depth it was given. A profile read from a save made
+     * before burst modes existed has no mode and is a ground burst; one made before the atmosphere counted has no
+     * factor and uses a standard atmosphere.
+     */
+    public NuclearBlastProfile {
+        if (burstMode == null) {
+            burstMode = NuclearBurstMode.GROUND;
+        }
+        if (atmosphereFactor <= 0) {
+            atmosphereFactor = STANDARD_ATMOSPHERE_FACTOR;
+        }
+        if (burstMode.isAirBurst()) {
+            craterDepth = 0;
+        }
+    }
+
+    /**
+     * A ground-burst profile.
+     *
+     * @param impactDamage    standard-scale damage at Ground Zero
+     * @param damageReduction blast damage lost per hex from Ground Zero
+     * @param blastRadius     hexes from Ground Zero in which blast damage applies
+     * @param secondaryRadius hexes from Ground Zero in which secondary effects apply
+     * @param craterDepth     levels the terrain is lowered at Ground Zero (0 for no crater)
+     */
+    public NuclearBlastProfile(int impactDamage, int damageReduction, int blastRadius, int secondaryRadius,
+          int craterDepth) {
+        this(impactDamage, damageReduction, blastRadius, secondaryRadius, craterDepth, NuclearBurstMode.GROUND);
+    }
+
+    /**
+     * A profile in a standard atmosphere.
+     *
+     * @param impactDamage    standard-scale damage at Ground Zero
+     * @param damageReduction blast damage lost per hex from Ground Zero
+     * @param blastRadius     hexes from Ground Zero in which blast damage applies
+     * @param secondaryRadius hexes from Ground Zero in which secondary effects apply
+     * @param craterDepth     levels the terrain is lowered at Ground Zero (0 for no crater)
+     * @param burstMode       ground burst or air burst
+     */
+    public NuclearBlastProfile(int impactDamage, int damageReduction, int blastRadius, int secondaryRadius,
+          int craterDepth, NuclearBurstMode burstMode) {
+        this(impactDamage, damageReduction, blastRadius, secondaryRadius, craterDepth, burstMode,
+              STANDARD_ATMOSPHERE_FACTOR);
+    }
+
+    /**
+     * How much the air pressure multiplies a nuclear weapon's Damage Reduction (Alternative Environments Table, IO:AE
+     * p.167): x10 in vacuum, x3 in a trace atmosphere, x1.5 thin, x1 standard, x0.67 high and x0.5 very high.
+     *
+     * @param atmosphere the map's atmosphere, or {@code null} for a standard one
+     *
+     * @return the factor
+     */
+    public static double atmosphereFactor(@Nullable Atmosphere atmosphere) {
+        if (atmosphere == null) {
+            return STANDARD_ATMOSPHERE_FACTOR;
+        }
+        return switch (atmosphere) {
+            case VACUUM -> 10.0;
+            case TRACE -> 3.0;
+            case THIN -> 1.5;
+            case STANDARD -> STANDARD_ATMOSPHERE_FACTOR;
+            case HIGH -> 0.67;
+            case VERY_HIGH -> 0.5;
+        };
+    }
+
+    /**
+     * @param atmosphere the map's atmosphere, or {@code null} for a standard one
+     *
+     * @return this profile with its Damage Reduction set for that atmosphere (IO:AE p.167)
+     */
+    public NuclearBlastProfile inAtmosphere(@Nullable Atmosphere atmosphere) {
+        return new NuclearBlastProfile(impactDamage, damageReduction, blastRadius, secondaryRadius, craterDepth,
+              burstMode, atmosphereFactor(atmosphere));
+    }
+
+    /**
+     * The Damage Reduction after the air pressure, rounded up (IO:AE p.167). An Alamo ground burst loses 23 a hex in
+     * a standard atmosphere, 230 in vacuum and 16 in a high one (23 x 0.67 = 15.41).
+     *
+     * @return blast damage lost per hex from Ground Zero
+     */
+    public int effectiveDamageReduction() {
+        return (int) Math.ceil(damageReduction * atmosphereFactor);
+    }
 
     /**
      * @param weaponType the standard nuclear weapon
@@ -69,8 +173,38 @@ public record NuclearBlastProfile(int impactDamage, int damageReduction, int bla
     }
 
     /**
-     * A profile from raw numbers, as entered with the GM nuke commands. With no blast radius given, the blast reaches
-     * as far as the damage lasts.
+     * @param weaponType the standard nuclear weapon; it must be able to air-burst
+     *
+     * @return the air-burst profile of that weapon, from the Standard Nuclear Weaponry Table (IO:AE p.164): no crater.
+     *       An Alamo air burst reaches 58 hexes and loses 18 a hex, against 43 and 23 for its ground burst
+     *
+     * @throws IllegalArgumentException if the weapon has no air-burst figures, as the Davy Crockett
+     */
+    public static NuclearBlastProfile airBurst(NuclearWeaponType weaponType) {
+        BurstFigures figures = weaponType.getAirBurst();
+        if (figures == null) {
+            throw new IllegalArgumentException(weaponType + " cannot air-burst");
+        }
+        return new NuclearBlastProfile(weaponType.getImpactDamage(),
+              figures.damageReduction(),
+              figures.blastRadius(),
+              figures.secondaryRadius(),
+              0,
+              NuclearBurstMode.AIR);
+    }
+
+    /**
+     * @param weaponType the standard nuclear weapon
+     * @param burstMode  ground burst or air burst; an air burst needs a weapon that can air-burst
+     *
+     * @return the weapon's profile for that kind of detonation
+     */
+    public static NuclearBlastProfile of(NuclearWeaponType weaponType, NuclearBurstMode burstMode) {
+        return burstMode.isAirBurst() ? airBurst(weaponType) : groundBurst(weaponType);
+    }
+
+    /**
+     * A ground-burst profile from raw numbers, as entered with the GM nuke commands.
      *
      * @param impactDamage    standard-scale damage at Ground Zero
      * @param damageReduction blast damage lost per hex; values below 1 are treated as 1
@@ -81,9 +215,33 @@ public record NuclearBlastProfile(int impactDamage, int damageReduction, int bla
      */
     public static NuclearBlastProfile custom(int impactDamage, int damageReduction, int secondaryRadius,
           int craterDepth) {
+        return custom(impactDamage, damageReduction, secondaryRadius, craterDepth, NuclearBurstMode.GROUND);
+    }
+
+    /**
+     * A profile from raw numbers, as entered with the GM nuke commands. With no blast radius given, the blast reaches
+     * as far as the damage lasts. The GM enters the air-burst figures for an air burst; its crater depth is ignored.
+     *
+     * @param impactDamage    standard-scale damage at Ground Zero
+     * @param damageReduction blast damage lost per hex; values below 1 are treated as 1
+     * @param secondaryRadius hexes in which secondary effects apply
+     * @param craterDepth     crater depth at Ground Zero
+     * @param burstMode       ground burst or air burst
+     *
+     * @return the profile
+     */
+    public static NuclearBlastProfile custom(int impactDamage, int damageReduction, int secondaryRadius,
+          int craterDepth, NuclearBurstMode burstMode) {
         int reduction = Math.max(1, damageReduction);
         return new NuclearBlastProfile(impactDamage, reduction, impactDamage / reduction, secondaryRadius,
-              craterDepth);
+              craterDepth, burstMode);
+    }
+
+    /**
+     * @return {@code true} if this detonation is an air burst
+     */
+    public boolean isAirBurst() {
+        return burstMode.isAirBurst();
     }
 
     /**
@@ -98,7 +256,27 @@ public record NuclearBlastProfile(int impactDamage, int damageReduction, int bla
         if ((distance < 0) || (distance > blastRadius)) {
             return 0;
         }
-        return Math.max(0, impactDamage - (distance * damageReduction));
+        return Math.max(0, impactDamage - (distance * effectiveDamageReduction()));
+    }
+
+    /**
+     * Ground-burst damage to a unit under water (Alternative Environments Table, IO:AE p.167): the Damage Reduction is
+     * halved, and the unit counts 1 extra hex from Ground Zero for each full 5 levels of depth. The reduction is
+     * rounded up. A unit at depth 2, 10 hexes from an Alamo ground burst, takes 1,000 - (10 x 23 / 2 = 115) = 885.
+     *
+     * @param distance hexes from Ground Zero
+     * @param depth    the unit's depth below the surface
+     *
+     * @return the blast damage, or 0 outside the blast radius
+     */
+    public int underwaterDamageAt(int distance, int depth) {
+        if ((distance < 0) || (distance > blastRadius)) {
+            return 0;
+        }
+        int countedDistance = distance + (Math.max(0, depth) / DEPTH_PER_EXTRA_HEX);
+        int reduction = (int) Math.ceil(countedDistance * effectiveDamageReduction()
+              / UNDERWATER_DAMAGE_REDUCTION_DIVISOR);
+        return Math.max(0, impactDamage - reduction);
     }
 
     /**

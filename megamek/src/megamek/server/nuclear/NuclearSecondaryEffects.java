@@ -193,6 +193,24 @@ public class NuclearSecondaryEffects {
     }
 
     /**
+     * Units under water suffer no secondary effects, under an air burst or a ground burst (Alternative Environments
+     * Table footnote, IO:AE p.167).
+     *
+     * @param entity  the unit, or the carrier of a carried unit
+     * @param profile the detonation's numbers
+     *
+     * @return {@code true} if the water shields the unit from the secondary effects
+     */
+    static boolean isShieldedByWater(Entity entity, NuclearBlastProfile profile) {
+        if (!entity.isUnderwater()) {
+            return false;
+        }
+        LOGGER.info("[Nukes] {} is under water: no secondary effects from the {} burst", entity.getDisplayName(),
+              profile.burstMode());
+        return true;
+    }
+
+    /**
      * The +2 goes to combat vehicles, Meks, battle armor and aerospace craft (IO:AE p.166). Support vehicles,
      * ProtoMeks, conventional infantry and gun emplacements roll without it: a Locust gets it, a support APC does not.
      *

@@ -33,8 +33,13 @@
 package megamek.server.nuclear;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import megamek.common.equipment.enums.NuclearBurstMode;
 import megamek.common.equipment.enums.NuclearWeaponType;
+import megamek.common.planetaryConditions.Atmosphere;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -151,5 +156,103 @@ class NuclearBlastProfileTest {
         assertEquals(9, NuclearBlastProfile.groundBurst(NuclearWeaponType.ALAMO).secondaryHeight());
         // A custom 5,000-point device is closest to the Alamo
         assertEquals(9, NuclearBlastProfile.custom(5_000, 50, 100, 0).secondaryHeight());
+    }
+
+    @Test
+    void alamoAirBurstUsesTheAirColumnsAndMakesNoCrater() {
+        // IO:AE p.164, Type II air burst: blast radius 58, reduction 18, secondary radius 114
+        NuclearBlastProfile profile = NuclearBlastProfile.airBurst(NuclearWeaponType.ALAMO);
+
+        assertTrue(profile.isAirBurst());
+        assertEquals(58, profile.blastRadius());
+        assertEquals(1_000 - (10 * 18), profile.damageAt(10));
+        assertEquals(114, profile.secondaryRadius());
+        assertEquals(0, profile.craterDepth());
+        assertEquals(0, profile.craterRadius());
+    }
+
+    @Test
+    void stukaExampleAirBurstFiguresMatch() {
+        // IO:AE p.166 worked example: an air-burst Alamo has a blast radius of 58 and a reduction of 18
+        NuclearBlastProfile profile = NuclearBlastProfile.of(NuclearWeaponType.ALAMO, NuclearBurstMode.AIR);
+
+        assertEquals(58, profile.blastRadius());
+        assertEquals(18, profile.damageReduction());
+    }
+
+    @Test
+    void groundBurstIsTheDefault() {
+        NuclearBlastProfile profile = NuclearBlastProfile.of(NuclearWeaponType.SANTA_ANA, NuclearBurstMode.GROUND);
+
+        assertFalse(profile.isAirBurst());
+        assertEquals(3, profile.craterDepth());
+        assertEquals(NuclearBurstMode.GROUND, new NuclearBlastProfile(100, 5, 20, 40, 0).burstMode());
+    }
+
+    @Test
+    void davyCrockettCannotAirBurst() {
+        assertThrows(IllegalArgumentException.class,
+              () -> NuclearBlastProfile.airBurst(NuclearWeaponType.DAVY_CROCKETT_M));
+    }
+
+    @Test
+    void customAirBurstIgnoresItsCraterDepth() {
+        NuclearBlastProfile profile = NuclearBlastProfile.custom(1_000, 18, 114, 1, NuclearBurstMode.AIR);
+
+        assertTrue(profile.isAirBurst());
+        assertEquals(0, profile.craterDepth());
+    }
+
+    @Test
+    void profileWithoutAModeIsAGroundBurst() {
+        // A save made before burst modes existed rebuilds the record with a null mode
+        NuclearBlastProfile profile = new NuclearBlastProfile(1_000, 23, 43, 85, 1, null);
+
+        assertEquals(NuclearBurstMode.GROUND, profile.burstMode());
+        assertEquals(1, profile.craterDepth());
+    }
+    @Test
+    void atmosphereMultipliesTheDamageReduction() {
+        // Alternative Environments Table, IO:AE p.167; fractions round up (23 x 0.67 = 15.41 becomes 16)
+        NuclearBlastProfile alamo = NuclearBlastProfile.groundBurst(NuclearWeaponType.ALAMO);
+
+        assertEquals(23, alamo.inAtmosphere(Atmosphere.STANDARD).effectiveDamageReduction());
+        assertEquals(230, alamo.inAtmosphere(Atmosphere.VACUUM).effectiveDamageReduction());
+        assertEquals(69, alamo.inAtmosphere(Atmosphere.TRACE).effectiveDamageReduction());
+        assertEquals(35, alamo.inAtmosphere(Atmosphere.THIN).effectiveDamageReduction());
+        assertEquals(16, alamo.inAtmosphere(Atmosphere.HIGH).effectiveDamageReduction());
+        assertEquals(12, alamo.inAtmosphere(Atmosphere.VERY_HIGH).effectiveDamageReduction());
+        assertEquals(23, alamo.inAtmosphere(null).effectiveDamageReduction());
+    }
+
+    @Test
+    void vacuumBlastFadesOutAfterFourHexes() {
+        // In vacuum an Alamo loses 230 a hex: 1,000 - 4 x 230 = 80 at 4 hexes, nothing at 5
+        NuclearBlastProfile vacuum = NuclearBlastProfile.groundBurst(NuclearWeaponType.ALAMO)
+              .inAtmosphere(Atmosphere.VACUUM);
+
+        assertEquals(80, vacuum.damageAt(4));
+        assertEquals(0, vacuum.damageAt(5));
+        assertEquals(5, vacuum.blastDamageByDistance().length);
+    }
+
+    @Test
+    void profileWithoutAnAtmosphereFactorUsesAStandardAtmosphere() {
+        // A profile saved before the atmosphere counted reads back with a factor of 0
+        NuclearBlastProfile oldSave = new NuclearBlastProfile(1_000, 23, 43, 85, 1, NuclearBurstMode.GROUND, 0);
+
+        assertEquals(23, oldSave.effectiveDamageReduction());
+        assertEquals(770, oldSave.damageAt(10));
+    }
+
+    @Test
+    void underwaterGroundBurstHalvesTheReductionAndCountsDepth() {
+        // Alternative Environments Table, IO:AE p.167. Depth 2, 10 hexes: 1,000 - (10 x 23 / 2 = 115) = 885.
+        // Depth 5 adds a hex: 1,000 - (11 x 23 / 2 = 126.5, rounded up to 127) = 873.
+        NuclearBlastProfile alamo = NuclearBlastProfile.groundBurst(NuclearWeaponType.ALAMO);
+
+        assertEquals(885, alamo.underwaterDamageAt(10, 2));
+        assertEquals(873, alamo.underwaterDamageAt(10, 5));
+        assertEquals(0, alamo.underwaterDamageAt(44, 2), "outside the blast radius");
     }
 }

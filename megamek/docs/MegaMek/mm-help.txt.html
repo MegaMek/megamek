@@ -87,6 +87,10 @@ such as <code>/save campaign/turn3</code>; missing folders are created.</li>
 <li><code>/loadScenario name</code> starts a scenario in place of the current game. Players whose name matches a
 faction take it over, everyone else becomes an observer. <code>/replacePlayer name</code> hands a faction nobody
 plays to a bot.</li>
+<li><code>/claim</code> lists the factions nobody is playing, and <code>/claim faction name</code> takes one over without
+disconnecting (also <b>File &rarr; Claim Faction on Server...</b>, in the lobby and during a game). This only works
+while you have no units of your own, and every claim is announced to all players. After claiming, reconnect with the
+faction's name if you get disconnected.</li>
 </ul>
 <p>If the server has a password, loading a saved game or scenario needs it as the last word, for example
 <code>/load campaign/turn3 secret</code>. Names must stay inside the server's folders: names such as

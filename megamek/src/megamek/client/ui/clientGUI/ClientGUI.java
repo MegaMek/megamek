@@ -200,6 +200,7 @@ public class ClientGUI extends AbstractClientGUI
     public static final String FILE_GAME_SAVE_SERVER = "fileGameSaveServer";
     public static final String FILE_GAME_LOAD_SERVER = "fileGameLoadServer";
     public static final String FILE_GAME_SCENARIO_SERVER = "fileGameScenarioServer";
+    public static final String FILE_GAME_CLAIM_SERVER = "fileGameClaimServer";
     public static final String FILE_GAME_QUICK_SAVE = "fileGameQSave";
     public static final String FILE_GAME_QUICK_LOAD = "fileGameQLoad";
     public static final String FILE_GAME_SCENARIO = "fileGameScenario";
@@ -1386,6 +1387,44 @@ public class ClientGUI extends AbstractClientGUI
     }
 
     /**
+     * Asks for a faction nobody is playing (from the players this client knows to be disconnected) and the server
+     * password, if any, and sends {@code /claim}. The server makes the final check.
+     */
+    private void claimFactionOnServer() {
+        ignoreHotKeys = true;
+        try {
+            // factions nobody is connected to; the server makes the final check
+            String[] unclaimed = client.getGame().getPlayersList().stream()
+                  .filter(Player::isGhost)
+                  .map(Player::getName)
+                  .sorted(String.CASE_INSENSITIVE_ORDER)
+                  .toArray(String[]::new);
+            if (unclaimed.length == 0) {
+                JOptionPane.showMessageDialog(frame, Messages.getString("ClaimCommand.noneUnclaimed"),
+                      Messages.getString("ClientGUI.ClaimServerDialog.title"), JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+            JComboBox<String> factionChooser = new JComboBox<>(unclaimed);
+            JPasswordField passwordField = new JPasswordField(30);
+            JPanel panel = new JPanel(new GridLayout(0, 1, 0, 4));
+            panel.add(new JLabel(Messages.getString("ClientGUI.ClaimServerDialog.message")));
+            panel.add(factionChooser);
+            panel.add(new JLabel(Messages.getString("ClientGUI.LoadServerDialog.password")));
+            panel.add(passwordField);
+            int choice = JOptionPane.showConfirmDialog(frame, panel,
+                  Messages.getString("ClientGUI.ClaimServerDialog.title"), JOptionPane.OK_CANCEL_OPTION,
+                  JOptionPane.QUESTION_MESSAGE);
+            if ((choice == JOptionPane.OK_OPTION) && (factionChooser.getSelectedItem() != null)) {
+                String password = new String(passwordField.getPassword()).trim();
+                client.sendChat("/claim " + factionChooser.getSelectedItem()
+                      + (password.isEmpty() ? "" : " " + password));
+            }
+        } finally {
+            ignoreHotKeys = false;
+        }
+    }
+
+    /**
      * Asks for the name of a saved game or scenario on the server (and the server password, if it has one) and sends
      * the matching chat command, so that players do not need to know the commands. The "List on server" button
      * shows the server's files in the chat: for the folder typed so far (everything before the last /), or the top
@@ -1467,6 +1506,9 @@ public class ClientGUI extends AbstractClientGUI
                 break;
             case FILE_GAME_SCENARIO_SERVER:
                 loadOnServer("/listScenarios", "/loadScenario", "ClientGUI.ScenarioServerDialog");
+                break;
+            case FILE_GAME_CLAIM_SERVER:
+                claimFactionOnServer();
                 break;
             case FILE_GAME_LOAD:
                 loadGameFromLobby();

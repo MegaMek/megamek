@@ -368,6 +368,7 @@ public class TWGameManager extends AbstractGameManager {
         commands.add(new LoadGameCommand(server));
         commands.add(new ListScenariosCommand(server));
         commands.add(new LoadScenarioCommand(server, this));
+        commands.add(new ClaimCommand(server));
         commands.add(new SeeAllCommand(server, this));
         commands.add(new SingleBlindCommand(server, this));
         commands.add(new SkipCommand(server, this));

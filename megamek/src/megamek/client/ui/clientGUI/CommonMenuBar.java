@@ -106,6 +106,7 @@ public class CommonMenuBar extends JMenuBar implements ActionListener, IPreferen
     private final JMenuItem gameSaveServer = new JMenuItem(getString("CommonMenuBar.fileGameSaveServer"));
     private final JMenuItem gameLoadServer = new JMenuItem(getString("CommonMenuBar.fileGameLoadServer"));
     private final JMenuItem gameScenarioServer = new JMenuItem(getString("CommonMenuBar.fileGameScenarioServer"));
+    private final JMenuItem gameClaimServer = new JMenuItem(getString("CommonMenuBar.fileGameClaimServer"));
     private final JMenuItem gameConnect = new JMenuItem(getString("CommonMenuBar.fileGameConnect"));
     private final JCheckBoxMenuItem gameRoundReport = new JCheckBoxMenuItem(getString("CommonMenuBar.viewRoundReport"));
     private final JMenuItem gameEditBots = new JMenuItem(getString("CommonMenuBar.editBots"));
@@ -287,6 +288,7 @@ public class CommonMenuBar extends JMenuBar implements ActionListener, IPreferen
         initMenuItem(gameSaveServer, menu, FILE_GAME_SAVE_SERVER);
         initMenuItem(gameLoadServer, menu, FILE_GAME_LOAD_SERVER);
         initMenuItem(gameScenarioServer, menu, FILE_GAME_SCENARIO_SERVER);
+        initMenuItem(gameClaimServer, menu, FILE_GAME_CLAIM_SERVER);
         initMenuItem(gameConnect, menu, FILE_GAME_CONNECT);
 
         // Create the Unit List sub-menu.
@@ -621,6 +623,8 @@ public class CommonMenuBar extends JMenuBar implements ActionListener, IPreferen
         // loading on the server replaces the game for everyone, so it is offered in the lobby only
         gameLoadServer.setEnabled(isLobby);
         gameScenarioServer.setEnabled(isLobby);
+        // a faction can be claimed in the lobby and in any phase of a running game, scenarios included
+        gameClaimServer.setEnabled(isGame);
         gameQSave.setEnabled(isLobby || (isInGame && canSave));
         gameEditBots.setEnabled(isLobby || (isInGame && canSave));
         // the all-units equipment shortcuts belong to lobby setup, and only where their game option is on

@@ -1183,6 +1183,50 @@ public class Server implements Runnable {
     }
 
     /**
+     * Lets a connected player take over a player slot nobody is connected to (a ghost), such as an unclaimed scenario
+     * faction or the slot of a player who left. The connection moves to the claimed slot, its old player leaves the
+     * game, and the client is sent the game from the claimed player's point of view. This is what reconnecting under
+     * the ghost's name does, without disconnecting.
+     *
+     * @param connId   the connection of the player who claims
+     * @param targetId the id of the ghost player to take over
+     *
+     * @return true if the claim was made; false if the connection or the player does not exist, the target is not a
+     *       ghost, or the claiming player still owns units
+     */
+    public boolean claimPlayer(int connId, int targetId) {
+        GAME_LOCK.lock();
+        try {
+            AbstractConnection connection = connectionIds.get(connId);
+            Player claimer = getPlayer(connId);
+            Player target = getGame().getPlayer(targetId);
+            if ((connection == null) || (claimer == null) || (target == null) || (connId == targetId)
+                  || !target.isGhost() || (getGame().getEntitiesOwnedBy(claimer) > 0)) {
+                return false;
+            }
+
+            connectionIds.remove(connId);
+            connection.setId(targetId);
+            connectionIds.put(targetId, connection);
+            target.setGhost(false);
+            target.setBot(false);
+
+            // the claimer's old, unit-less player leaves the game
+            getGame().removePlayer(connId);
+            send(targetId, new Packet(PacketCommand.LOCAL_PN, targetId));
+            send(new Packet(PacketCommand.PLAYER_REMOVE, connId));
+
+            sendCurrentInfo(targetId);
+            transmitAllPlayerUpdates();
+            LOGGER.info("s: {} (connection {}) claimed player #{} {}", claimer.getName(), connId, targetId,
+                  target.getName());
+            return true;
+        } finally {
+            GAME_LOCK.unlock();
+        }
+    }
+
+    /**
      * When the load command is used, there is a list of already connected players which have assigned names and player
      * id numbers with the id numbers matching the connection numbers. When a new game is loaded, this mapping may need
      * to be updated. This method takes a map of player names to their current ids, and uses the list of players to

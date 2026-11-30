@@ -34,8 +34,13 @@
 
 package megamek.server;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Properties;
 
 import megamek.MMConstants;
@@ -58,6 +63,15 @@ public class DedicatedServer {
             parser.parse();
         } catch (AbstractCommandLineParser.ParseException e) {
             logger.error("Incorrect arguments:{}\n{}", e.getMessage(), parser.help());
+            System.exit(1);
+            return;
+        }
+
+        String masterPassword;
+        try {
+            masterPassword = readMasterPassword(parser);
+        } catch (IllegalArgumentException | IOException e) {
+            logger.error("{}\n{}", e.getMessage(), parser.help());
             System.exit(1);
             return;
         }
@@ -100,6 +114,11 @@ public class DedicatedServer {
             logger.error("Error: could not start server at localhost:{}", resolver.port, ex);
             return;
         }
+        server.setMasterPassword(masterPassword);
+        if (server.hasMasterPassword() && server.isPassworded() && server.isPassword(masterPassword)) {
+            logger.warn("The master password is the same as the server password. Use a different one: anyone who "
+                  + "knows the server password could otherwise change or remove it.");
+        }
 
         if (parser.getSaveGameFileName() != null) {
             loadStartupGame(server, resolver.getSaveGameFile(), parser.getSaveGameFileName());
@@ -135,6 +154,36 @@ public class DedicatedServer {
         }
         logger.info("Started scenario {}. Players claim a faction by connecting with exactly its name: {}",
               lookup.file().getAbsolutePath(), describeWaitingPlayers(server));
+    }
+
+    /**
+     * Reads the master password from -master_password or -master_password_file (the first line of the file). The file
+     * is the safer choice: a password given on the command line can be seen in the list of running programs and in
+     * the shell's history.
+     *
+     * @return the master password, or null if none was given
+     *
+     * @throws IllegalArgumentException when both options are given or the file is empty
+     * @throws IOException              when the file cannot be read
+     */
+    static String readMasterPassword(ClientServerCommandLineParser parser) throws IOException {
+        String fromOption = parser.getMasterPassword();
+        String fileName = parser.getMasterPasswordFile();
+        if ((fromOption != null) && (fileName != null)) {
+            throw new IllegalArgumentException("Give either -master_password or -master_password_file, not both.");
+        }
+        if (fileName == null) {
+            return fromOption;
+        }
+        try (BufferedReader reader = Files.newBufferedReader(Path.of(fileName), StandardCharsets.UTF_8)) {
+            String firstLine = reader.readLine();
+            if ((firstLine == null) || firstLine.isBlank()) {
+                throw new IllegalArgumentException("The master password file " + fileName + " is empty.");
+            }
+            return firstLine.trim();
+        } catch (IOException e) {
+            throw new IOException("Could not read the master password file " + fileName + ": " + e.getMessage(), e);
+        }
     }
 
     private static void stop(Server server) {

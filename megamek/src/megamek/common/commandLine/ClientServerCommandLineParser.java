@@ -34,6 +34,9 @@
 package megamek.common.commandLine;
 
 import java.io.File;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.Set;
 
 import jakarta.annotation.Nullable;
 import megamek.MMConstants;
@@ -48,6 +51,8 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
 
     private String saveGameFileName;
     private String scenarioFileName;
+    private String masterPassword;
+    private String masterPasswordFile;
     private int port;
     private boolean useDefaults;
     private String password;
@@ -120,10 +125,48 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
     }
 
     /**
+     * @return the master password given with -master_password, or null if none was given
+     */
+    public @Nullable String getMasterPassword() {
+        return masterPassword;
+    }
+
+    /**
+     * @return the file named with -master_password_file, or null if none was given
+     */
+    public @Nullable String getMasterPasswordFile() {
+        return masterPasswordFile;
+    }
+
+    /**
      * @return the scenario file name option value or <code>null</code> if it wasn't set
      */
     public @Nullable String getScenarioFileName() {
         return scenarioFileName;
+    }
+
+    /** Options whose value is secret and must never appear in logs. */
+    private static final Set<String> SECRET_OPTIONS = Set.of(
+          ClientServerCommandLineFlag.PASSWORD.name().toLowerCase(Locale.ROOT),
+          ClientServerCommandLineFlag.MASTER_PASSWORD.name().toLowerCase(Locale.ROOT));
+
+    /**
+     * Returns the arguments for logging, with the value after {@code -password} and {@code -master_password}
+     * replaced by {@code <redacted>}, so that passwords are never written to the log files.
+     *
+     * @param args the command line arguments
+     *
+     * @return the arguments as one String, safe to log
+     */
+    public static String redactedForLog(String... args) {
+        String[] safe = args.clone();
+        for (int i = 0; i < safe.length - 1; i++) {
+            String option = safe[i].replaceFirst("^-+", "").toLowerCase(Locale.ROOT);
+            if (safe[i].startsWith("-") && SECRET_OPTIONS.contains(option)) {
+                safe[i + 1] = "<redacted>";
+            }
+        }
+        return Arrays.toString(safe);
     }
 
     @Override
@@ -182,6 +225,14 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
                             case SCENARIO:
                                 nextToken();
                                 parseScenario();
+                                break;
+                            case MASTER_PASSWORD:
+                                nextToken();
+                                masterPassword = literal("master password expected");
+                                break;
+                            case MASTER_PASSWORD_FILE:
+                                nextToken();
+                                masterPasswordFile = literal("master password file name expected");
                                 break;
                             case DATA_DIR:
                                 nextToken();
@@ -272,6 +323,13 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
         } else {
             throw new ParseException("Saved game filename expected");
         }
+    }
+
+    private String literal(String errorMessage) throws ParseException {
+        if (getTokenType() == TOK_LITERAL) {
+            return getTokenValue();
+        }
+        throw new ParseException(errorMessage);
     }
 
     private void parseScenario() throws ParseException {

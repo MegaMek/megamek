@@ -45,7 +45,6 @@ import java.net.URL;
 import java.text.NumberFormat;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.Arrays;
 import java.util.Locale;
 import java.util.StringJoiner;
 import java.util.jar.Attributes;
@@ -225,7 +224,7 @@ public class MegaMek {
      * @param args the arguments to the dedicated server.
      */
     private static void startDedicatedServer(String... args) {
-        LOGGER.info(MMLoggingConstants.SC_STARTING_DEDICATED_SERVER, Arrays.toString(args));
+        LOGGER.info(MMLoggingConstants.SC_STARTING_DEDICATED_SERVER, ClientServerCommandLineParser.redactedForLog(args));
         DedicatedServer.start(args);
     }
 
@@ -254,7 +253,7 @@ public class MegaMek {
               MMConstants.LOCALHOST,
               PreferenceManager.getClientPreferences().getLastPlayerName());
 
-        LOGGER.info(MMLoggingConstants.SC_STARTING_HOST_SERVER, Arrays.toString(args));
+        LOGGER.info(MMLoggingConstants.SC_STARTING_HOST_SERVER, ClientServerCommandLineParser.redactedForLog(args));
 
         SwingUtilities.invokeLater(() -> {
             MegaMekGUI mmg = new MegaMekGUI();
@@ -293,7 +292,7 @@ public class MegaMek {
               MMConstants.LOCALHOST,
               PreferenceManager.getClientPreferences().getLastPlayerName());
 
-        LOGGER.info(MMLoggingConstants.SC_STARTING_HOST_SERVER, Arrays.toString(args));
+        LOGGER.info(MMLoggingConstants.SC_STARTING_HOST_SERVER, ClientServerCommandLineParser.redactedForLog(args));
 
         SwingUtilities.invokeLater(() -> {
             MegaMekGUI mmg = new MegaMekGUI();
@@ -333,7 +332,7 @@ public class MegaMek {
               MMConstants.LOCALHOST,
               PreferenceManager.getClientPreferences().getLastPlayerName());
 
-        LOGGER.info(MMLoggingConstants.SC_STARTING_CLIENT_SERVER, Arrays.toString(args));
+        LOGGER.info(MMLoggingConstants.SC_STARTING_CLIENT_SERVER, ClientServerCommandLineParser.redactedForLog(args));
 
         SwingUtilities.invokeLater(() -> {
             MegaMekGUI mmg = new MegaMekGUI();

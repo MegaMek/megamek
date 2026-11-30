@@ -362,6 +362,7 @@ public class TWGameManager extends AbstractGameManager {
         commands.add(new LocalSaveGameCommand(server));
         commands.add(new LocalLoadGameCommand(server));
         commands.add(new ResetCommand(server));
+        commands.add(new ServerPasswordCommand(server));
         commands.add(new RollCommand(server));
         commands.add(new SaveGameCommand(server));
         commands.add(new LoadGameCommand(server));

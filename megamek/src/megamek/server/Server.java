@@ -49,6 +49,7 @@ import java.net.Socket;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.*;
 import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
@@ -96,7 +97,14 @@ import megamek.server.commands.ServerCommand;
  */
 public class Server implements Runnable {
     // server setup
-    private final String password;
+    /** The server password; it can be changed or removed while the server runs (see /serverPassword). */
+    private volatile String password;
+
+    /**
+     * The server owner's master password, which only allows changing or removing the server password. Null when none
+     * was set; it is never sent to clients or logged.
+     */
+    private volatile String masterPassword;
 
     private final IGameManager gameManager;
 
@@ -357,7 +365,9 @@ public class Server implements Runnable {
      * @return true if the user-supplied data matches the server password or no password is set.
      */
     public boolean passwordMatches(Object password) {
-        return StringUtility.isNullOrBlank(this.password) || this.password.equals(password);
+        String current = this.password;
+        return StringUtility.isNullOrBlank(current)
+              || ((password instanceof String guess) && secretsMatch(current, guess));
     }
 
     /**
@@ -483,6 +493,16 @@ public class Server implements Runnable {
     }
 
     /**
+     * Tells a joining player whether this server has a password. Whether a password exists is not secret (it is also
+     * reported to the public server list); the password itself is never shown.
+     *
+     * @return the line added to the welcome message
+     */
+    public String passwordStatusMessage() {
+        return Messages.getString(isPassworded() ? "Server.passwordStatus.set" : "Server.passwordStatus.none");
+    }
+
+    /**
      * @return true if the server has a password
      */
     public boolean isPassworded() {
@@ -493,7 +513,55 @@ public class Server implements Runnable {
      * @return true if the password matches
      */
     public boolean isPassword(Object guess) {
-        return password.equals(guess);
+        String current = password;
+        return (current != null) && (guess instanceof String text) && secretsMatch(current, text);
+    }
+
+    /**
+     * Changes or removes the server password while the server runs. The password is never logged.
+     *
+     * @param newPassword the new password, or null/blank to remove it
+     */
+    public void setPassword(@Nullable String newPassword) {
+        password = validatePassword(newPassword);
+        LOGGER.info("s: the server password was {}", (password == null) ? "removed" : "changed (redacted)");
+    }
+
+    /**
+     * Sets the server owner's master password, which allows changing or removing the server password with
+     * /serverPassword. It is never logged.
+     *
+     * @param newMasterPassword the master password, or null/blank for none
+     */
+    public void setMasterPassword(@Nullable String newMasterPassword) {
+        masterPassword = validatePassword(newMasterPassword);
+        if (masterPassword != null) {
+            LOGGER.info("s: master password is set (redacted)");
+        }
+    }
+
+    /**
+     * @return true if the server owner set a master password
+     */
+    public boolean hasMasterPassword() {
+        return masterPassword != null;
+    }
+
+    /**
+     * @return true if the guess is the master password; always false when there is none
+     */
+    public boolean isMasterPassword(@Nullable String guess) {
+        String current = masterPassword;
+        return (current != null) && (guess != null) && secretsMatch(current, guess);
+    }
+
+    /**
+     * Compares two secrets in time that does not depend on where they differ, so that response times do not help
+     * someone guessing.
+     */
+    private static boolean secretsMatch(String expected, String guess) {
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
+              guess.getBytes(StandardCharsets.UTF_8));
     }
 
     /**
@@ -770,8 +838,9 @@ public class Server implements Runnable {
             player.setObserver(true);
         }
 
-        // send the player the messageOfTheDay
+        // send the player the messageOfTheDay, and whether the server has a password
         sendServerChat(connId, messageOfTheDay);
+        sendServerChat(connId, passwordStatusMessage());
 
         // send info that the player has connected
         transmitPlayerConnect(player);

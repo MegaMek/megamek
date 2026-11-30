@@ -90,7 +90,18 @@ plays to a bot.</li>
 </ul>
 <p>If the server has a password, loading a saved game or scenario needs it as the last word, for example
 <code>/load campaign/turn3 secret</code>. Names must stay inside the server's folders: names such as
-<code>../other</code> are refused.</p>
+<code>../other</code> are refused. When you join, the server's welcome message says whether it has a password.</p>
+<p>The server owner can also set a <b>master password</b> when starting a dedicated server, with
+<code>-master_password_file master.txt</code> (the first line of the file is the password) or
+<code>-master_password secret</code>. The file is safer: a password typed on the command line can be seen in the list of
+running programs and in the shell's history. With the master password, the owner can change or remove the server
+password at any time from the chat: <code>/serverPassword masterpassword remove</code> or
+<code>/serverPassword masterpassword set newpassword</code>. After a wrong master password, that player must wait a few
+seconds before trying again.</p>
+<p>Security notes: passwords are never written to MegaMek's log files, and failed master password attempts are logged
+with the player name only (not their address). MegaMek's network traffic is not encrypted, so passwords typed in a game
+can be read by anyone who can watch that network traffic: use passwords you do not use anywhere else, and a different
+master password from the server password.</p>
 <h2 id="playing-the-game">PLAYING THE GAME</h2>
 <h3 id="pre-game-lobby">Pre-game Lobby</h3>
 <p>Here you can chat, specify what units you wish to use, select map settings, declare starting positions, and change your

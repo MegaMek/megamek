@@ -32,6 +32,7 @@
  */
 package megamek.server.commands;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -95,10 +96,10 @@ class LoadScenarioCommandTest {
 
     @Test
     void anAmbiguousNameListsTheChoices() throws IOException {
-        new File(directory, "A").mkdir();
-        new File(directory, "B").mkdir();
-        new File(directory, "A/Duel.mms").createNewFile();
-        new File(directory, "B/Duel.mms").createNewFile();
+        assertTrue(new File(directory, "A").mkdir());
+        assertTrue(new File(directory, "B").mkdir());
+        assertTrue(new File(directory, "A/Duel.mms").createNewFile());
+        assertTrue(new File(directory, "B/Duel.mms").createNewFile());
 
         run("/loadScenario Duel");
 
@@ -121,7 +122,7 @@ class LoadScenarioCommandTest {
 
     @Test
     void aPasswordedServerRefusesAMissingPassword() throws IOException {
-        new File(directory, "Duel.mms").createNewFile();
+        assertTrue(new File(directory, "Duel.mms").createNewFile());
         when(server.isPassworded()).thenReturn(true);
         when(server.isPassword("secret")).thenReturn(true);
 

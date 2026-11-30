@@ -32,6 +32,7 @@
  */
 package megamek.server.commands;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -85,8 +86,8 @@ class LoadGameCommandTest {
     private File create(String name) throws IOException {
         File file = new File(directory, name);
         File folder = file.getParentFile();
-        folder.mkdirs();
-        file.createNewFile();
+        assertTrue(folder.isDirectory() || folder.mkdirs());
+        assertTrue(file.createNewFile());
         // lookups return canonical files; temp directories can sit behind a link (e.g. /var on macOS)
         return file.getCanonicalFile();
     }

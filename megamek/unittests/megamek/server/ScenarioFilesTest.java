@@ -49,7 +49,7 @@ class ScenarioFilesTest {
 
     private File create(String name) throws IOException {
         File file = new File(directory, name);
-        file.getParentFile().mkdirs();
+        assertTrue(file.getParentFile().isDirectory() || file.getParentFile().mkdirs());
         assertTrue(file.createNewFile());
         // lookups return canonical files; temp directories can sit behind a link (e.g. /var on macOS)
         return file.getCanonicalFile();

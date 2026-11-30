@@ -32,6 +32,7 @@
  */
 package megamek.server.commands;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -67,8 +68,8 @@ class ListSavesCommandTest {
 
     @Test
     void savesAreListedSortedToTheSenderOnly() throws IOException {
-        new File(directory, "zulu.sav.gz").createNewFile();
-        new File(directory, "alpha.sav").createNewFile();
+        assertTrue(new File(directory, "zulu.sav.gz").createNewFile());
+        assertTrue(new File(directory, "alpha.sav").createNewFile());
 
         new ListSavesCommand(server, directory).run(CONNECTION, new String[] { "listSaves" });
 
@@ -100,10 +101,10 @@ class ListSavesCommandTest {
     @Test
     void foldersAreListedBeforeSavesAndCanBeOpened() throws IOException {
         File campaign = new File(directory, "campaign");
-        campaign.mkdir();
-        new File(campaign, "turn3.sav.gz").createNewFile();
-        new File(campaign, "old").mkdir();
-        new File(directory, "single.sav.gz").createNewFile();
+        assertTrue(campaign.mkdir());
+        assertTrue(new File(campaign, "turn3.sav.gz").createNewFile());
+        assertTrue(new File(campaign, "old").mkdir());
+        assertTrue(new File(directory, "single.sav.gz").createNewFile());
 
         new ListSavesCommand(server, directory).run(CONNECTION, new String[] { "listSaves" });
         new ListSavesCommand(server, directory).run(CONNECTION, new String[] { "listSaves", "campaign" });
@@ -126,7 +127,7 @@ class ListSavesCommandTest {
 
     @Test
     void theCurrentFolderListsTheTopFolder() throws IOException {
-        new File(directory, "game.sav.gz").createNewFile();
+        assertTrue(new File(directory, "game.sav.gz").createNewFile());
 
         new ListSavesCommand(server, directory).run(CONNECTION, new String[] { "listSaves", "." });
 

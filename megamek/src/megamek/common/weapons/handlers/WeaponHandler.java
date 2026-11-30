@@ -77,6 +77,7 @@ import megamek.common.equipment.EquipmentType;
 import megamek.common.equipment.Mounted;
 import megamek.common.equipment.WeaponMounted;
 import megamek.common.equipment.WeaponType;
+import megamek.common.equipment.enums.NuclearWeaponType;
 import megamek.common.game.Game;
 import megamek.common.loaders.EntityLoadingException;
 import megamek.common.options.OptionsConstants;
@@ -638,8 +639,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
                     if (allShotsHit()) {
                         numWeaponsHit = numWeapons;
                     } else {
-                        numWeaponsHit = Compute.missilesHit(numWeapons,
-                              ((Aero) attackingEntity).getClusterMods());
+                        numWeaponsHit = Compute.missilesHit(numWeapons, getSquadronClusterModifier());
                     }
                     if (usesClusterTable()) {
                         // remove the last reports because they showed the
@@ -777,8 +777,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
             if (attackingEntity.isCapitalFighter()) {
                 bSalvo = false;
                 if (numWeapons > 1) {
-                    numWeaponsHit = Compute.missilesHit(numWeapons,
-                          ((IAero) attackingEntity).getClusterMods());
+                    numWeaponsHit = Compute.missilesHit(numWeapons, getSquadronClusterModifier());
                     if (pdBayEngaged || amsBayEngaged) {
                         // Point Defenses engage standard (cluster) missiles
                         int counterAV;
@@ -1581,6 +1580,13 @@ public class WeaponHandler implements AttackHandler, Serializable {
     }
 
     /**
+     * @return the nuclear warheads this attack delivers, one per nuclear missile; empty for a conventional attack
+     */
+    protected List<NuclearWeaponType> getNuclearWarheads() {
+        return List.of();
+    }
+
+    /**
      * Handles potential damage to partial cover that absorbs a shot. The
      * <code>ToHitData</code> is checked to what if there is any damagable cover
      * to be hit, and if so which cover gets hit (there are two possibilities in some cases, such as 75% partial cover).
@@ -2133,6 +2139,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
         hit.setDamageInStandardScale(usesStandardScaleBayDamage());
         hit.setBoxCars(roll.getIntValue() == 12);
         hit.setCapMisCritMod(getCapMisMod());
+        hit.setNuclearWarheads(getNuclearWarheads());
         hit.setFirstHit(firstHit);
         hit.setAttackerId(getAttackerId());
 
@@ -2480,6 +2487,20 @@ public class WeaponHandler implements AttackHandler, Serializable {
     protected boolean isClusterRollUnderEMI() {
         return game.getPlanetaryConditions().getEMI().isEMI()
               || ((attackingEntity != null) && attackingEntity.isSufferingEMI());
+    }
+
+    /**
+     * The modifier on a fighter squadron's roll for how many of its weapons hit: the squadron's own modifiers, less 2
+     * under electromagnetic interference (IO:AE p.166).
+     *
+     * @return the modifier for the squadron's weapons-hit roll
+     */
+    protected int getSquadronClusterModifier() {
+        int modifier = ((IAero) attackingEntity).getClusterMods();
+        if (isClusterRollUnderEMI()) {
+            modifier -= 2;
+        }
+        return modifier;
     }
 
     protected int getClusterModifiers(boolean clusterRangePenalty) {

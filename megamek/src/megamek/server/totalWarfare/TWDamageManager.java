@@ -1624,6 +1624,7 @@ public class TWDamageManager implements IDamageManager {
             // divide damage in half
             // do not divide by half if it is an ammo explosion
             // Minimum SI damage is now 1 (per errata: https://bg.battletech.com/forums/index.php?topic=81913.0 )
+            // SI damage from a nuclear device is never halved, however it is inflicted (IO:AE p.166)
             if (!ammoExplosion &&
                   !nukeS2S &&
                   !game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AERO_SANITY)) {
@@ -2151,6 +2152,7 @@ public class TWDamageManager implements IDamageManager {
         newHit.setCapital(hit.isCapital());
         newHit.setDamageInStandardScale(hit.isDamageInStandardScale());
         newHit.setCapMisCritMod(hit.getCapMisCritMod());
+        newHit.setNuclearWarheads(hit.getNuclearWarheads());
         newHit.setSingleAV(hit.getSingleAV());
         newHit.setFirstHit(hit.isFirstHit());
         if (hit.getSpecCrit()) {

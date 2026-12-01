@@ -264,9 +264,9 @@ class AdminAccessTest {
     }
 
     @Test
-    void setupCodesAreLongAndReadable() {
+    void setupCodesAreTwoGroupsOfFourReadableCharacters() {
         String code = AdminLoginProof.newSetupCode();
 
-        assertTrue(code.matches("[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){3}"), code);
+        assertTrue(code.matches("[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}"), code);
     }
 }

@@ -39,6 +39,7 @@ import megamek.common.game.IGame;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.InvalidPacketDataException;
 import megamek.common.net.packets.Packet;
+import megamek.common.options.GameOptions;
 import megamek.common.options.OptionsConstants;
 import megamek.common.preference.PreferenceManager;
 import megamek.common.util.StringUtil;
@@ -75,6 +76,17 @@ public abstract class AbstractGameManager implements IGameManager {
 
     @Override
     public void handlePacket(int connId, Packet packet) {
+        if (packet.command() == PacketCommand.REQUEST_GAME_SETTINGS) {
+            String clientChecksum = packet.getObject(0) instanceof String checksum ? checksum : null;
+            String serverChecksum = GameOptions.checksumOf(getGame().getOptions());
+            if ((clientChecksum != null) && !serverChecksum.equals(clientChecksum)) {
+                logger.warn("Game options checksum mismatch for connection {}: client {}, server {}; sending current "
+                                  + "options again",
+                      connId, clientChecksum, serverChecksum);
+            }
+            send(connId, packetHelper.createGameSettingsPacket());
+            return;
+        }
         if (packet.command() == PacketCommand.PLAYER_READY) {
             try {
                 receivePlayerDone(packet, connId);

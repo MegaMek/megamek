@@ -36,7 +36,10 @@ package megamek.server;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -45,6 +48,7 @@ import java.io.IOException;
 
 import megamek.common.Player;
 import megamek.common.game.Game;
+import megamek.common.net.connections.AbstractConnection;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.Packet;
 import megamek.server.totalWarfare.TWGameManager;
@@ -108,5 +112,21 @@ class ServerPacketHandlingTest {
         // Not throwing is not enough on its own: an early return inside handle() would be just as silent.
         // Assert the second packet actually reached the handler.
         verify(gameManager, times(2)).handlePacket(anyInt(), any());
+    }
+
+    @Test
+    void aTargetedServerChatIsConfirmedToTheSendingConnection() {
+        server = spy(server);
+        AbstractConnection sendingConnection = mock(AbstractConnection.class);
+        doReturn(sendingConnection).when(server).getConnection(TEST_CONNECTION_ID);
+        long packetNumber = 42L;
+        Packet chat = new Packet(PacketCommand.CHAT, "Selected units", Player.PLAYER_NONE)
+              .withPacketNumber(packetNumber);
+
+        server.handle(TEST_CONNECTION_ID, chat);
+
+        verify(sendingConnection).send(argThat(response ->
+              response.command() == PacketCommand.PACKET_CONFIRMATION
+                    && response.getObject(0).equals(packetNumber)));
     }
 }

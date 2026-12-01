@@ -35,7 +35,7 @@
 
 package megamek.client;
 
-import java.awt.Image;
+import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.BufferedOutputStream;
 import java.io.File;
@@ -46,6 +46,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.*;
+import java.util.List;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -143,6 +145,7 @@ public class Client extends AbstractClient {
 
     private Set<BoardDimensions> availableSizes = new TreeSet<>();
     private AbstractSkillGenerator skillGenerator;
+    private String lastRequestedOptionsChecksum;
 
     // FIXME: Should ideally be located elsewhere; the client should handle data, not gfx or UI-related stuff:
     private TilesetManager tilesetManager;
@@ -399,6 +402,13 @@ public class Client extends AbstractClient {
      */
     public void sendGameOptions(String password, Vector<IBasicOption> options) {
         send(new Packet(PacketCommand.SENDING_GAME_SETTINGS, password, options));
+    }
+
+    /**
+     * Requests the current server game options and includes this client's checksum for comparison.
+     */
+    public void requestGameOptions() {
+        send(new Packet(PacketCommand.REQUEST_GAME_SETTINGS, GameOptions.checksumOf(game.getOptions())));
     }
 
     /**
@@ -1330,6 +1340,26 @@ public class Client extends AbstractClient {
 
                     if (options != null) {
                         game.setOptions(options);
+                        if ((packet.getObject(1) instanceof String serverChecksum)
+                            && !serverChecksum.equals(game.getOptions().getChecksum())) {
+                            if (!serverChecksum.equals(lastRequestedOptionsChecksum)) {
+                                LOGGER.warn("Received game options with checksum {}, expected {}; requesting a fresh "
+                                            + "copy",
+                                            options.getChecksum(), serverChecksum);
+                                lastRequestedOptionsChecksum = serverChecksum;
+                                requestGameOptions();
+                            } else {
+                                String message = Messages.getString("Client.gameOptionsSyncFailed");
+                                LOGGER.error("{} Client checksum: {}; server checksum: {}",
+                                             message, options.getChecksum(), serverChecksum);
+                                game.fireGameEvent(new GameToastEvent(this, GameToastEvent.Level.ERROR, message,
+                                                                      Entity.NONE));
+                            }
+                        } else {
+                            lastRequestedOptionsChecksum = null;
+                        }
+                    } else {
+                        throw new InvalidPacketDataException("Received null game options");
                     }
 
                     break;
@@ -1891,6 +1921,15 @@ public class Client extends AbstractClient {
      */
     public void moveEntity(int id, MovePath md) {
         send(new Packet(PacketCommand.ENTITY_MOVE, id, md));
+    }
+
+    /**
+     * Sends movement data and reports the server's acknowledgement.
+     */
+    public void moveEntity(int id,
+                           MovePath md,
+                           Consumer<Packet> responseHandler) {
+        send(new Packet(PacketCommand.ENTITY_MOVE, id, md), responseHandler);
     }
 
     /**

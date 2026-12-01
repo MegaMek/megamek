@@ -1123,6 +1123,8 @@ public class TWGameManager extends AbstractGameManager {
         final Player player = game.getPlayer(connectionId);
         try {
             switch (packet.command()) {
+                case REQUEST_GAME_SETTINGS:
+                    break;
                 case PRINCESS_SETTINGS:
                     if (player != null) {
                         if (game.getBotSettings() == null) {
@@ -2848,7 +2850,10 @@ public class TWGameManager extends AbstractGameManager {
             case MOVEMENT:
                 if (toSkip != null) {
                     MovePathHandler handler = new MovePathHandler(this, toSkip, new MovePath(game, toSkip), null);
-                    handler.processMovement();
+                    if (!handler.processMovement()) {
+                        LOGGER.warn("Movement was rejected while skipping the turn for {}: {}",
+                              toSkip.getShortName(), handler.getMovementRejectionReason());
+                    }
                 }
                 endCurrentTurn(toSkip);
                 break;
@@ -4626,8 +4631,17 @@ public class TWGameManager extends AbstractGameManager {
             // looks like mostly everything's okay
             Coords positionBeforeMovement = entity.getPosition();
             MovePathHandler handler = new MovePathHandler(this, entity, movePath, losCache);
-            handler.processMovement();
-            if (handler.isDeploymentRefused() && !getGame().getPhase().isSimultaneous(getGame())) {
+            boolean movementAccepted = handler.processMovement();
+            if (!movementAccepted) {
+                if (!handler.isDeploymentRefused()) {
+                    if (handler.getMovementRejectionReason() != null) {
+                        sendServerChat(connectionId, handler.getMovementRejectionReason());
+                    }
+                    send(connectionId, packetHelper.createTurnListPacket());
+                    send(connectionId, packetHelper.createTurnIndexPacket(connectionId));
+                }
+            }
+            if (!movementAccepted && !getGame().getPhase().isSimultaneous(getGame())) {
                 // The sender has been handed this turn back to pick another hex. Ending it as well would cost the
                 // unit its move, and leave a bot answering a turn that has already passed. In a simultaneous phase a
                 // bot cannot tell a handed-back turn from the other players' turn changes, so the turn still ends
@@ -5822,7 +5836,11 @@ public class TWGameManager extends AbstractGameManager {
                     game.removeTurnFor(target);
                     send(packetHelper.createTurnListPacket());
                     MovePathHandler handler = new MovePathHandler(this, target, md, null);
-                    handler.processMovement();
+                    if (handler.processMovement()) {
+                        // The target avoided the collision and moved out of the way.
+                        return false;
+                    }
+                    // A rejected move does not avoid the collision; resolve the collision below.
                     // for some reason it is not clearing out turn
                 } else {
                     // what needs to get checked?
@@ -5839,8 +5857,8 @@ public class TWGameManager extends AbstractGameManager {
                         }
                     }
                     target.mpUsed = target.getRunMPWithoutMASC();
+                    return false;
                 }
-                return false;
             }
         } else {
             // can't avoid collision - write report

@@ -51,9 +51,11 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.Map.Entry;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.zip.GZIPInputStream;
@@ -175,6 +177,7 @@ public class Server implements Runnable {
 
     // game info
     private final List<AbstractConnection> connections = new CopyOnWriteArrayList<>();
+    private final Map<InboundPacketKey, Packet> synchronizationResponses = new ConcurrentHashMap<>();
 
     private final Map<Integer, ConnectionHandler> connectionHandlers = new ConcurrentHashMap<>();
 
@@ -187,6 +190,9 @@ public class Server implements Runnable {
     private final Map<Integer, AbstractConnection> connectionIds = new ConcurrentHashMap<>();
 
     private int connectionCounter;
+
+    private record InboundPacketKey(int connectionId, long packetNumber) {
+    }
 
     // listens for and connects players
     private Thread connector;
@@ -266,7 +272,14 @@ public class Server implements Runnable {
             switch (e.getPacket().command()) {
                 case CLIENT_FEEDBACK_REQUEST:
                     // Handled CFR packets specially
-                    gameManager.handleCfrPacket(rp);
+                    try {
+                        gameManager.handleCfrPacket(rp);
+                        sendPacketResponse(rp.getConnectionId(), rp.getPacket(), true, null);
+                    } catch (RuntimeException handlerFailure) {
+                        LOGGER.error(handlerFailure, "Failed handling {} packet from connection {}",
+                              rp.getPacket().command(), rp.getConnectionId());
+                        sendPacketResponse(rp.getConnectionId(), rp.getPacket(), false, handlerFailure.getMessage());
+                    }
                     break;
                 case CLOSE_CONNECTION:
                 case CLIENT_NAME:
@@ -276,20 +289,34 @@ public class Server implements Runnable {
                     handle(rp.getConnectionId(), rp.getPacket());
                     break;
                 case PAUSE:
-                    if (pauseGate.pause()) {
-                        LOGGER.info("Pause packet received - pausing packet handling");
-                        sendServerChat("Game is paused.");
+                    try {
+                        if (pauseGate.pause()) {
+                            LOGGER.info("Pause packet received - pausing packet handling");
+                            sendServerChat("Game is paused.");
+                        }
+                        sendPacketResponse(rp.getConnectionId(), rp.getPacket(), true, null);
+                    } catch (RuntimeException handlerFailure) {
+                        LOGGER.error(handlerFailure, "Failed handling PAUSE packet from connection {}",
+                              rp.getConnectionId());
+                        sendPacketResponse(rp.getConnectionId(), rp.getPacket(), false, handlerFailure.getMessage());
                     }
                     break;
                 case UNPAUSE:
-                    if (pauseGate.isPaused()) {
-                        LOGGER.info("Unpause packet received - resuming packet handling");
-                        sendServerChat("Game is resumed.");
-                    }
-                    List<ReceivedPacket> releasedPackets = pauseGate.unpause();
-                    synchronized (packetQueue) {
-                        packetQueue.addAll(releasedPackets);
-                        packetQueue.notifyAll();
+                    try {
+                        if (pauseGate.isPaused()) {
+                            LOGGER.info("Unpause packet received - resuming packet handling");
+                            sendServerChat("Game is resumed.");
+                        }
+                        List<ReceivedPacket> releasedPackets = pauseGate.unpause();
+                        synchronized (packetQueue) {
+                            packetQueue.addAll(releasedPackets);
+                            packetQueue.notifyAll();
+                        }
+                        sendPacketResponse(rp.getConnectionId(), rp.getPacket(), true, null);
+                    } catch (RuntimeException handlerFailure) {
+                        LOGGER.error(handlerFailure, "Failed handling UNPAUSE packet from connection {}",
+                              rp.getConnectionId());
+                        sendPacketResponse(rp.getConnectionId(), rp.getPacket(), false, handlerFailure.getMessage());
                     }
                     break;
                 default:
@@ -1391,21 +1418,31 @@ public class Server implements Runnable {
      * @param packet - the <code>Packet</code> to be processed.
      */
     protected void handle(int connId, Packet packet) {
+        if (packet == null) {
+            LOGGER.error("Got null packet");
+            return;
+        }
+        if (isRetryableSynchronizationPacket(packet.command()) && packet.packetNumber() != 0) {
+            Packet previousResponse = synchronizationResponses.get(new InboundPacketKey(connId, packet.packetNumber()));
+            if (previousResponse != null) {
+                send(connId, previousResponse);
+                return;
+            }
+        }
+
         Player player = getGame().getPlayer(connId);
 
         // Check player. Please note, the connection may be pending.
         if ((player == null) && (getPendingConnection(connId) == null)) {
             String message = String.format("Server does not recognize player at connection %d", connId);
             LOGGER.error(message);
-            return;
-        }
-
-        if (packet == null) {
-            LOGGER.error("Got null packet");
+            sendPacketResponse(connId, packet, false, message);
             return;
         }
 
         // act on it
+        boolean succeeded = true;
+        String failureMessage = null;
         try {
             switch (packet.command()) {
                 case CLIENT_VERSIONS:
@@ -1448,11 +1485,11 @@ public class Server implements Runnable {
                     if (chat.startsWith("/")) {
                         processCommand(connId, chat);
                     } else if (packet.data().length > 1) {
-                        connId = packet.getIntValue(1);
-                        if (connId == Player.PLAYER_NONE) {
+                        int recipientConnId = packet.getIntValue(1);
+                        if (recipientConnId == Player.PLAYER_NONE) {
                             sendServerChat(chat);
                         } else {
-                            sendServerChat(connId, chat);
+                            sendServerChat(recipientConnId, chat);
                         }
                     } else {
                         if (player != null) {
@@ -1485,6 +1522,8 @@ public class Server implements Runnable {
                         }
                     } catch (Exception e) {
                         LOGGER.error(e, "Error loading save game sent from client");
+                        succeeded = false;
+                        failureMessage = e.getMessage();
                     }
                     break;
                 default:
@@ -1498,6 +1537,8 @@ public class Server implements Runnable {
             }
         } catch (InvalidPacketDataException invalidPacketData) {
             LOGGER.error("Invalid packet data:", invalidPacketData);
+            succeeded = false;
+            failureMessage = invalidPacketData.getMessage();
         } catch (RuntimeException handlerFailure) {
             // A packet handler that throws must not take the thread down with it. Both callers of this method
             // run on threads the server cannot lose: the packet pump, whose loop would end and leave the server
@@ -1506,7 +1547,39 @@ public class Server implements Runnable {
             // and leaves a stack trace to diagnose from.
             LOGGER.error(handlerFailure, "Uncaught exception handling {} packet from connection {} - the packet "
                   + "was dropped", packet.command(), connId);
+            succeeded = false;
+            failureMessage = handlerFailure.getMessage();
         }
+        sendPacketResponse(connId, packet, succeeded, failureMessage);
+    }
+
+    private void sendPacketResponse(int connId, Packet packet, boolean succeeded, String failureMessage) {
+        if (packet == null || packet.packetNumber() == 0) {
+            return;
+        }
+        Packet response;
+        if (succeeded) {
+            response = new Packet(PacketCommand.PACKET_CONFIRMATION, packet.packetNumber());
+        } else {
+            response = new Packet(PacketCommand.PACKET_FAILURE, packet.packetNumber(),
+                  failureMessage == null ? "Packet handling failed" : failureMessage);
+        }
+        if (isRetryableSynchronizationPacket(packet.command())) {
+            InboundPacketKey key = new InboundPacketKey(connId, packet.packetNumber());
+            synchronizationResponses.put(key, response);
+            CompletableFuture.delayedExecutor(60, TimeUnit.SECONDS)
+                  .execute(() -> synchronizationResponses.remove(key, response));
+        }
+        AbstractConnection connection = getConnection(connId);
+        if (connection != null) {
+            connection.send(response);
+        } else {
+            sendToPending(connId, response);
+        }
+    }
+
+    private boolean isRetryableSynchronizationPacket(PacketCommand command) {
+        return command == PacketCommand.LOAD_GAME || command == PacketCommand.SENDING_GAME_SETTINGS;
     }
 
     private void wargamesResponse() {

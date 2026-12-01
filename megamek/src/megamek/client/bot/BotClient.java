@@ -88,6 +88,7 @@ import megamek.common.game.Game;
 import megamek.common.game.InitiativeRoll;
 import megamek.common.moves.MovePath;
 import megamek.common.moves.MoveStep;
+import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.InvalidPacketDataException;
 import megamek.common.net.packets.Packet;
 import megamek.common.pathfinder.BoardClusterTracker;
@@ -213,7 +214,12 @@ public abstract class BotClient extends Client {
         lastMovedEntityId = id;
         lastMovedTurnIndex = game.getTurnIndex();
         recordWalkOnDeployment(id, md);
-        super.moveEntity(id, md);
+        super.moveEntity(id, md, response -> {
+            if (response.command() == PacketCommand.PACKET_FAILURE) {
+                LOGGER.warn("[TurnRestart] {}: server rejected movement for entity ID {} on turn {}: {}",
+                      getName(), id, lastMovedTurnIndex, response.getObject(1));
+            }
+        });
     }
 
     /**

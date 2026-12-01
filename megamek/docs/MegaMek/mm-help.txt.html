@@ -87,25 +87,27 @@ such as <code>/save campaign/turn3</code>; missing folders are created.</li>
 <li><code>/loadScenario name</code> starts a scenario in place of the current game. Players whose name matches a
 faction take it over, everyone else becomes an observer. <code>/replacePlayer name</code> hands a faction nobody
 plays to a bot.</li>
-<li><code>/claim</code> lists the factions nobody is playing, and <code>/claim faction name</code> takes one over without
-disconnecting (also <b>File &rarr; Claim Faction on Server...</b>, in the lobby and during a game). This only works
-while you have no units of your own, and every claim is announced to all players. After claiming, reconnect with the
-faction's name if you get disconnected.</li>
 </ul>
 <p>If the server has a password, loading a saved game or scenario needs it as the last word, for example
 <code>/load campaign/turn3 secret</code>. Names must stay inside the server's folders: names such as
 <code>../other</code> are refused. When you join, the server's welcome message says whether it has a password.</p>
-<p>The server owner can also set a <b>master password</b> when starting a dedicated server, with
-<code>-master_password_file master.txt</code> (the first line of the file is the password) or
-<code>-master_password secret</code>. The file is safer: a password typed on the command line can be seen in the list of
-running programs and in the shell's history. With the master password, the owner can change or remove the server
-password at any time from the chat: <code>/serverPassword masterpassword remove</code> or
-<code>/serverPassword masterpassword set newpassword</code>. After a wrong master password, that player must wait a few
-seconds before trying again.</p>
-<p>Security notes: passwords are never written to MegaMek's log files, and failed master password attempts are logged
-with the player name only (not their address). MegaMek's network traffic is not encrypted, so passwords typed in a game
-can be read by anyone who can watch that network traffic: use passwords you do not use anywhere else, and a different
-master password from the server password.</p>
+<p><b>Server admin.</b> The owner of a dedicated server can set a <b>master password</b> on the server computer by
+running MegaMek with <code>-set_master_password</code> in a terminal. It asks for the password twice (hidden unless
+you ask to see it); leaving both blank removes it. Only a key made from the password is saved, in
+<code>mmconf/master_password.key</code>, which only that computer account can read. A running server picks up the
+change at the next login.</p>
+<p>To become the admin, type <code>/admin masterpassword</code> in the chat, or use <b>File &rarr; Server Admin...</b>.
+The master password never leaves your computer: your client only proves to the server that it knows it. Everyone is
+told who the admin is, and admin rights end when you disconnect. Five wrong master passwords from one address lock it
+out for 15 minutes.</p>
+<p>The admin can set, change or remove the server password with <code>/serverPassword set newpassword</code> and
+<code>/serverPassword remove</code>, or in the Server Admin dialog (type the new password twice; leave both blank for
+no password). The admin also never needs the server password: <code>/reset</code>, <code>/load</code>,
+<code>/kick</code>, <code>/victory</code>, Game Options and the rest work without it, so a forgotten or unwanted
+server password can always be cleared.</p>
+<p>Security notes: passwords are never written to MegaMek's log files. Failed admin logins are logged with the
+player's address, so the owner can block it. MegaMek's network traffic is not encrypted, so the server password can be
+read by anyone who can watch that network traffic: use a server password you do not use anywhere else.</p>
 <h2 id="playing-the-game">PLAYING THE GAME</h2>
 <h3 id="pre-game-lobby">Pre-game Lobby</h3>
 <p>Here you can chat, specify what units you wish to use, select map settings, declare starting positions, and change your

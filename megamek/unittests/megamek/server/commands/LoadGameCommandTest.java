@@ -178,6 +178,20 @@ class LoadGameCommandTest {
     }
 
     @Test
+    void theServerAdminNeedsNoPasswordButMayStillTypeIt() throws IOException {
+        File save = create("campaign.sav.gz");
+        when(server.isPassworded()).thenReturn(true);
+        when(server.isPassword("secret")).thenReturn(true);
+        when(server.isAdmin(CONNECTION)).thenReturn(true);
+        when(server.loadGame(save, false)).thenReturn(true);
+
+        run("/load campaign");
+        run("/load campaign secret");
+
+        verify(server, times(2)).loadGame(save, false);
+    }
+
+    @Test
     void aWrongOrMissingPasswordIsRefused() throws IOException {
         create("campaign.sav.gz");
         when(server.isPassworded()).thenReturn(true);

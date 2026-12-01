@@ -70,7 +70,7 @@ public class SingleBlindCommand extends ServerCommand {
             server.sendServerChat(connId, "Double Blind rules not in effect.");
             return;
         }
-        if (server.isPassworded()
+        if (server.isPassworded() && !server.isAdmin(connId)
               && (args.length < 2 || !server.isPassword(args[1]))) {
             server.sendServerChat(connId, "The password is incorrect. Usage: /singleblind <password> <id#>");
         } else {

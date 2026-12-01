@@ -36,26 +36,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 import megamek.client.ui.Messages;
-import megamek.common.commandLine.ClientServerCommandLineParser;
-import megamek.common.commandLine.MegaMekCommandLineFlag;
+import megamek.server.admin.MasterPasswordKey;
 import megamek.server.totalWarfare.TWGameManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Tests the server password and the server owner's master password on a real {@link Server}, and reading the master
- * password from the dedicated server's command line.
+ * Tests the server password and the admin login hooks on a real {@link Server}.
  */
 class ServerPasswordTest {
-
-    @TempDir
-    File directory;
 
     private Server server;
 
@@ -94,48 +88,30 @@ class ServerPasswordTest {
     }
 
     @Test
-    void theMasterPasswordIsSeparateFromTheServerPassword() throws IOException {
+    void withoutAKeyFileThereIsNoAdmin() throws IOException {
         startServer("secret");
-        assertFalse(server.hasMasterPassword());
-        assertFalse(server.isMasterPassword("secret"));
 
-        server.setMasterPassword("owner-only");
+        assertFalse(server.hasMasterPassword());
+        assertFalse(server.isAdmin(1));
+    }
+
+    @Test
+    void theKeySourceIsAskedAgainSoASetupAppliesWithoutARestart() throws IOException {
+        startServer("secret");
+        AtomicReference<Optional<MasterPasswordKey>> currentKey = new AtomicReference<>(Optional.empty());
+        server.setMasterPasswordKeySource(currentKey::get);
+        assertFalse(server.hasMasterPassword());
+
+        currentKey.set(Optional.of(MasterPasswordKey.fromPassword("owner-only".toCharArray())));
 
         assertTrue(server.hasMasterPassword());
-        assertTrue(server.isMasterPassword("owner-only"));
-        assertFalse(server.isMasterPassword("secret"));
-        assertFalse(server.isPassword("owner-only"));
-    }
-
-    private static ClientServerCommandLineParser parsed(String... args) throws Exception {
-        ClientServerCommandLineParser parser = new ClientServerCommandLineParser(args,
-              MegaMekCommandLineFlag.DEDICATED.toString(), true, false, false);
-        parser.parse();
-        return parser;
     }
 
     @Test
-    void theMasterPasswordIsReadFromTheFirstLineOfItsFile() throws Exception {
-        File file = new File(directory, "master.txt");
-        Files.writeString(file.toPath(), "  owner-only  \nsecond line\n");
+    void someoneWhoIsNotAdminStillNeedsTheServerPassword() throws IOException {
+        startServer("secret");
 
-        assertEquals("owner-only", DedicatedServer.readMasterPassword(
-              parsed("-master_password_file", file.getAbsolutePath())));
-        assertEquals("direct", DedicatedServer.readMasterPassword(parsed("-master_password", "direct")));
-    }
-
-    @Test
-    void bothMasterPasswordOptionsOrAnEmptyFileAreRefused() throws Exception {
-        File empty = new File(directory, "empty.txt");
-        Files.writeString(empty.toPath(), "\n");
-
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
-              () -> DedicatedServer.readMasterPassword(parsed("-master_password", "a",
-                    "-master_password_file", empty.getAbsolutePath())));
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
-              () -> DedicatedServer.readMasterPassword(parsed("-master_password_file", empty.getAbsolutePath())));
-        org.junit.jupiter.api.Assertions.assertThrows(IOException.class,
-              () -> DedicatedServer.readMasterPassword(parsed("-master_password_file",
-                    new File(directory, "missing.txt").getAbsolutePath())));
+        assertFalse(server.passwordAccepted(1, "wrong"));
+        assertTrue(server.passwordAccepted(1, "secret"));
     }
 }

@@ -42,6 +42,7 @@ import java.io.IOException;
 import java.io.ObjectInputFilter;
 import java.lang.management.ManagementFactory;
 import java.net.URL;
+import java.nio.file.Path;
 import java.text.NumberFormat;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -72,6 +73,8 @@ import megamek.common.ui.RATGeneratorEditor;
 import megamek.common.util.HardwareDescription;
 import megamek.logging.MMLogger;
 import megamek.server.DedicatedServer;
+import megamek.server.admin.MasterPasswordFile;
+import megamek.server.admin.MasterPasswordSetup;
 import megamek.utilities.GifWriter;
 
 /**
@@ -139,6 +142,13 @@ public class MegaMek {
         LOGGER.info(ManagementFactory.getRuntimeMXBean().getInputArguments());
 
         String[] restArgs = parser.getRestArgs();
+
+        if (parser.setMasterPassword()) {
+            // optional argument: the key file, for a server started with -master_password_file
+            Path keyFile = (restArgs.length > 0) ? Path.of(restArgs[0]) : MasterPasswordFile.DEFAULT_PATH;
+            System.exit(MasterPasswordSetup.runInConsole(keyFile));
+            return;
+        }
 
         if (parser.dedicatedServer()) {
             startDedicatedServer(restArgs);

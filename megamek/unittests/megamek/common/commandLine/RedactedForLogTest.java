@@ -44,18 +44,17 @@ class RedactedForLogTest {
 
     @Test
     void passwordValuesAreRedacted() {
-        String logged = ClientServerCommandLineParser.redactedForLog("-port", "2346", "-password", "Pw-Secret-9",
-              "-MASTER_PASSWORD", "owner-only", "game.sav.gz");
+        String logged = ClientServerCommandLineParser.redactedForLog("-port", "2346", "-PASSWORD", "Pw-Secret-9",
+              "game.sav.gz");
 
-        assertEquals("[-port, 2346, -password, <redacted>, -MASTER_PASSWORD, <redacted>, game.sav.gz]", logged);
+        assertEquals("[-port, 2346, -PASSWORD, <redacted>, game.sav.gz]", logged);
         assertFalse(logged.contains("Pw-Secret-9"));
-        assertFalse(logged.contains("owner-only"));
     }
 
     @Test
     void otherArgumentsAndAFilePathAreKept() {
-        assertEquals("[-master_password_file, /srv/mm/master.txt, -password]",
-              ClientServerCommandLineParser.redactedForLog("-master_password_file", "/srv/mm/master.txt",
+        assertEquals("[-master_password_file, /srv/mm/master_password.key, -password]",
+              ClientServerCommandLineParser.redactedForLog("-master_password_file", "/srv/mm/master_password.key",
                     "-password"));
     }
 }

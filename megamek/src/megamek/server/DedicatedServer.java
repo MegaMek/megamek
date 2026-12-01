@@ -34,14 +34,12 @@
 
 package megamek.server;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.Properties;
 
 import jakarta.annotation.Nullable;
@@ -53,6 +51,8 @@ import megamek.common.compute.Compute;
 import megamek.common.preference.PreferenceManager;
 import megamek.common.util.EmailService;
 import megamek.logging.MMLogger;
+import megamek.server.admin.MasterPasswordFile;
+import megamek.server.admin.MasterPasswordKey;
 import megamek.server.totalWarfare.TWGameManager;
 
 public class DedicatedServer {
@@ -69,11 +69,21 @@ public class DedicatedServer {
             return;
         }
 
-        String masterPassword;
+        Path masterPasswordPath = (parser.getMasterPasswordFile() == null)
+              ? MasterPasswordFile.DEFAULT_PATH
+              : Path.of(parser.getMasterPasswordFile());
         try {
-            masterPassword = readMasterPassword(parser);
+            boolean hasMasterPassword = MasterPasswordFile.read(masterPasswordPath).isPresent();
+            if (hasMasterPassword) {
+                logger.info("[Admin] Admin login is on (master password key file {})",
+                      masterPasswordPath.toAbsolutePath());
+            } else {
+                logger.info("[Admin] Admin login is off: there is no master password key file at {}. Set one with "
+                      + "-set_master_password.", masterPasswordPath.toAbsolutePath());
+            }
         } catch (IllegalArgumentException | IOException e) {
-            logger.error("{}\n{}", e.getMessage(), parser.help());
+            logger.error("Could not read the master password key file {}: {}. Set the master password again with "
+                  + "-set_master_password.", masterPasswordPath.toAbsolutePath(), e.getMessage());
             System.exit(1);
             return;
         }
@@ -116,11 +126,7 @@ public class DedicatedServer {
             logger.error("Error: could not start server at localhost:{}", resolver.port, ex);
             return;
         }
-        server.setMasterPassword(masterPassword);
-        if (server.hasMasterPassword() && server.isPassworded() && server.isPassword(masterPassword)) {
-            logger.warn("The master password is the same as the server password. Use a different one: anyone who "
-                  + "knows the server password could otherwise change or remove it.");
-        }
+        server.setMasterPasswordKeySource(() -> readMasterPasswordKey(masterPasswordPath));
 
         if (parser.getSaveGameFileName() != null) {
             loadStartupGame(server, resolver.getSaveGameFile(), parser.getSaveGameFileName());
@@ -179,32 +185,18 @@ public class DedicatedServer {
     }
 
     /**
-     * Reads the master password from -master_password or -master_password_file (the first line of the file). The file
-     * is the safer choice: a password given on the command line can be seen in the list of running programs and in
-     * the shell's history.
+     * Reads the master password key for a login. It is read at every login, so the owner can set or remove the master
+     * password with {@code -set_master_password} while the server runs.
      *
-     * @return the master password, or {@code null} if none was given
-     *
-     * @throws IllegalArgumentException when both options are given or the file is empty
-     * @throws IOException              when the file cannot be read
+     * @return the key, or empty when there is none or the file cannot be read (logged)
      */
-    static String readMasterPassword(ClientServerCommandLineParser parser) throws IOException {
-        String fromOption = parser.getMasterPassword();
-        String fileName = parser.getMasterPasswordFile();
-        if ((fromOption != null) && (fileName != null)) {
-            throw new IllegalArgumentException("Give either -master_password or -master_password_file, not both.");
-        }
-        if (fileName == null) {
-            return fromOption;
-        }
-        try (BufferedReader reader = Files.newBufferedReader(Path.of(fileName), StandardCharsets.UTF_8)) {
-            String firstLine = reader.readLine();
-            if ((firstLine == null) || firstLine.isBlank()) {
-                throw new IllegalArgumentException("The master password file " + fileName + " is empty.");
-            }
-            return firstLine.trim();
-        } catch (IOException e) {
-            throw new IOException("Could not read the master password file " + fileName + ": " + e.getMessage(), e);
+    private static Optional<MasterPasswordKey> readMasterPasswordKey(Path path) {
+        try {
+            return MasterPasswordFile.read(path);
+        } catch (IllegalArgumentException | IOException e) {
+            logger.error("[Admin] Could not read the master password key file {}: {}", path.toAbsolutePath(),
+                  e.getMessage());
+            return Optional.empty();
         }
     }
 

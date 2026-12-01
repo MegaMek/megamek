@@ -91,6 +91,11 @@ public abstract class ServerCommand {
             return true;
         }
 
+        // the server admin looks after the server, so is never held back as an observer
+        if (server.isAdmin(connId)) {
+            return true;
+        }
+
         if (server.getPlayer(connId).isGhost()) {
             return false; // Just in case something funky happens
         }
@@ -124,6 +129,11 @@ public abstract class ServerCommand {
         List<String> arguments = Arrays.asList(args).subList(Math.min(1, args.length), args.length);
         if (!server.isPassworded()) {
             return arguments;
+        }
+        if (server.isAdmin(connId)) {
+            // the admin needs no password, but may still have typed it out of habit
+            boolean endsWithPassword = !arguments.isEmpty() && server.isPassword(arguments.get(arguments.size() - 1));
+            return endsWithPassword ? arguments.subList(0, arguments.size() - 1) : arguments;
         }
         if (arguments.isEmpty() || !server.isPassword(arguments.get(arguments.size() - 1))) {
             server.sendServerChat(connId, Messages.getString("ServerCommand.passwordRequired", usage));

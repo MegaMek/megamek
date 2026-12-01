@@ -53,7 +53,6 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
 
     private String saveGameFileName;
     private String scenarioFileName;
-    private String masterPassword;
     private String masterPasswordFile;
     private int port;
     private boolean useDefaults;
@@ -135,14 +134,7 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
     }
 
     /**
-     * @return the master password given with -master_password, or {@code null} if none was given
-     */
-    public @Nullable String getMasterPassword() {
-        return masterPassword;
-    }
-
-    /**
-     * @return the file named with -master_password_file, or {@code null} if none was given
+     * @return the master password key file named with -master_password_file, or {@code null} to use the default
      */
     public @Nullable String getMasterPasswordFile() {
         return masterPasswordFile;
@@ -157,12 +149,11 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
 
     /** Options whose value is secret and must never appear in logs. */
     private static final Set<String> SECRET_OPTIONS = Set.of(
-          ClientServerCommandLineFlag.PASSWORD.name().toLowerCase(Locale.ROOT),
-          ClientServerCommandLineFlag.MASTER_PASSWORD.name().toLowerCase(Locale.ROOT));
+          ClientServerCommandLineFlag.PASSWORD.name().toLowerCase(Locale.ROOT));
 
     /**
-     * Returns the arguments for logging, with the value after {@code -password} and {@code -master_password}
-     * replaced by {@code <redacted>}, so that passwords are never written to the log files.
+     * Returns the arguments for logging, with the value after {@code -password} replaced by {@code <redacted>}, so
+     * that passwords are never written to the log files.
      *
      * @param args the command line arguments
      *
@@ -240,13 +231,9 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
                                 nextToken();
                                 parseScenario();
                                 break;
-                            case MASTER_PASSWORD:
-                                nextToken();
-                                masterPassword = literal("master password expected");
-                                break;
                             case MASTER_PASSWORD_FILE:
                                 nextToken();
-                                masterPasswordFile = literal("master password file name expected");
+                                masterPasswordFile = literal("master password key file name expected");
                                 break;
                             case DATA_DIR:
                                 nextToken();

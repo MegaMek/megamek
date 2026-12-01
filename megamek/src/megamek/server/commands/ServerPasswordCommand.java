@@ -32,86 +32,48 @@
  */
 package megamek.server.commands;
 
-import java.util.HashMap;
-import java.util.Map;
-import java.util.function.LongSupplier;
-
 import megamek.client.ui.Messages;
 import megamek.common.Player;
 import megamek.logging.MMLogger;
 import megamek.server.Server;
 
 /**
- * Lets the server owner change or remove the server password with the master password set when the server was
- * started ({@code -master_password} / {@code -master_password_file}). Usage:
+ * Lets the server admin set, change or remove the server password while the server runs. Usage:
  * <ul>
- *     <li>{@code /serverPassword <master password> remove}</li>
- *     <li>{@code /serverPassword <master password> set <new password>}</li>
+ *     <li>{@code /serverPassword set <new password>}</li>
+ *     <li>{@code /serverPassword remove}</li>
  * </ul>
  *
- * <p>Security and privacy: passwords are never logged or shown in chat. A failed attempt is logged with the player
- * name and connection number only (no address), and that connection must wait {@link #RETRY_DELAY_MILLIS} before
- * trying again, which makes guessing the master password slow.</p>
+ * <p>Only a connection that logged in as admin ({@code /admin}, see {@link megamek.server.admin.AdminAccess}) may
+ * use it. The new password is never logged or shown to anyone else.</p>
  */
 public class ServerPasswordCommand extends ServerCommand {
     private static final MMLogger LOGGER = MMLogger.create(ServerPasswordCommand.class);
 
     public static final String COMMAND_NAME = "serverPassword";
 
-    /** How long a connection must wait after a wrong master password before it may try again. */
-    static final long RETRY_DELAY_MILLIS = 5000;
-
-    private final LongSupplier clock;
-
-    /** When each connection that gave a wrong master password may try again. */
-    private final Map<Integer, Long> retryAllowedAt = new HashMap<>();
-
     public ServerPasswordCommand(Server server) {
-        this(server, System::currentTimeMillis);
-    }
-
-    /**
-     * @param clock the current time in milliseconds; a parameter so that tests can control it
-     */
-    ServerPasswordCommand(Server server, LongSupplier clock) {
         super(server, COMMAND_NAME, Messages.getString("ServerPasswordCommand.help"));
-        this.clock = clock;
     }
 
     @Override
-    public synchronized void run(int connId, String[] args) {
+    public void run(int connId, String[] args) {
         if (!server.hasMasterPassword()) {
             server.sendServerChat(connId, Messages.getString("ServerPasswordCommand.noMasterPassword"));
             return;
         }
-        long now = clock.getAsLong();
-        Long allowedAt = retryAllowedAt.get(connId);
-        if ((allowedAt != null) && (now < allowedAt)) {
-            long secondsLeft = Math.max(1, (allowedAt - now + 999) / 1000);
-            server.sendServerChat(connId, Messages.getString("ServerPasswordCommand.wait", secondsLeft));
+        if (!server.isAdmin(connId)) {
+            server.sendServerChat(connId, Messages.getString("ServerPasswordCommand.notAdmin"));
             return;
         }
-        if (args.length < 3) {
-            server.sendServerChat(connId, Messages.getString("ServerPasswordCommand.usage"));
-            return;
-        }
-        if (!server.isMasterPassword(args[1])) {
-            retryAllowedAt.put(connId, now + RETRY_DELAY_MILLIS);
-            LOGGER.warn("Wrong master password for /{} from {} (connection {})", COMMAND_NAME, playerName(connId),
-                  connId);
-            server.sendServerChat(connId, Messages.getString("ServerPasswordCommand.wrongMasterPassword"));
-            return;
-        }
-        retryAllowedAt.remove(connId);
-
-        String action = args[2];
-        if ("remove".equalsIgnoreCase(action) && (args.length == 3)) {
+        String action = (args.length > 1) ? args[1] : "";
+        if ("remove".equalsIgnoreCase(action) && (args.length == 2)) {
             server.setPassword(null);
-            LOGGER.info("The server password was removed by {} (connection {})", playerName(connId), connId);
+            LOGGER.info("[Admin] The server password was removed by {} (connection {})", playerName(connId), connId);
             server.sendServerChat(Messages.getString("ServerPasswordCommand.removed"));
-        } else if ("set".equalsIgnoreCase(action) && (args.length == 4)) {
-            server.setPassword(args[3]);
-            LOGGER.info("The server password was changed by {} (connection {})", playerName(connId), connId);
+        } else if ("set".equalsIgnoreCase(action) && (args.length == 3)) {
+            server.setPassword(args[2]);
+            LOGGER.info("[Admin] The server password was changed by {} (connection {})", playerName(connId), connId);
             server.sendServerChat(Messages.getString("ServerPasswordCommand.changed"));
             server.sendServerChat(connId, Messages.getString("ServerPasswordCommand.changedPrivate"));
         } else {

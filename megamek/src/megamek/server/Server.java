@@ -58,6 +58,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.zip.GZIPInputStream;
 
 import com.thoughtworks.xstream.XStream;
@@ -91,6 +92,9 @@ import megamek.common.rolls.Roll;
 import megamek.common.util.EmailService;
 import megamek.common.util.SerializationHelper;
 import megamek.logging.MMLogger;
+import megamek.server.admin.AdminAccess;
+import megamek.server.admin.AdminLoginHandler;
+import megamek.server.admin.MasterPasswordKey;
 import megamek.server.commands.ServerCommand;
 import megamek.server.status.ServerStatus;
 import megamek.server.status.ServerStatusService;
@@ -104,10 +108,12 @@ public class Server implements Runnable {
     private volatile String password;
 
     /**
-     * The server owner's master password, which only allows changing or removing the server password. Null when none
-     * was set; it is never sent to clients or logged.
+     * Who is the server admin. A server has an admin only when its owner set a master password with
+     * {@code -set_master_password}; see {@link #setMasterPasswordKeySource}.
      */
-    private volatile String masterPassword;
+    private volatile AdminAccess adminAccess = new AdminAccess(Optional::empty, System::currentTimeMillis);
+
+    private volatile AdminLoginHandler adminLoginHandler = new AdminLoginHandler(this, adminAccess);
 
     private final IGameManager gameManager;
 
@@ -257,6 +263,7 @@ public class Server implements Runnable {
             LOGGER.info("s: connect {} disconnected.", conn.getId());
 
             connections.remove(conn);
+            adminLoginHandler.connectionClosed(conn.getId());
             synchronized (serverLock) {
                 connectionsPending.remove(conn);
                 connectionIds.remove(conn.getId());
@@ -286,6 +293,8 @@ public class Server implements Runnable {
                 case CLIENT_NAME:
                 case CLIENT_VERSIONS:
                 case CHAT:
+                case ADMIN_CHALLENGE_REQUEST:
+                case ADMIN_LOGIN:
                     // Some packets should be handled immediately
                     handle(rp.getConnectionId(), rp.getPacket());
                     break;
@@ -556,31 +565,37 @@ public class Server implements Runnable {
     }
 
     /**
-     * Sets the server owner's master password, which allows changing or removing the server password with
-     * /serverPassword. It is never logged.
+     * Gives the server an admin login. The key is fetched again at every login, so a master password set or removed
+     * with {@code -set_master_password} applies without a restart.
      *
-     * @param newMasterPassword the master password, or {@code null}/blank for none
+     * @param keySource supplies the master password key, or empty when there is none
      */
-    public void setMasterPassword(@Nullable String newMasterPassword) {
-        masterPassword = validatePassword(newMasterPassword);
-        if (masterPassword != null) {
-            LOGGER.info("s: master password is set (redacted)");
-        }
+    public void setMasterPasswordKeySource(Supplier<Optional<MasterPasswordKey>> keySource) {
+        adminAccess = new AdminAccess(keySource, System::currentTimeMillis);
+        adminLoginHandler = new AdminLoginHandler(this, adminAccess);
     }
 
     /**
-     * @return {@code true} if the server owner set a master password
+     * @return {@code true} if the server owner set a master password, so someone can log in as admin
      */
     public boolean hasMasterPassword() {
-        return masterPassword != null;
+        return adminAccess.hasMasterPassword();
     }
 
     /**
-     * @return {@code true} if the guess is the master password; always {@code false} when there is none
+     * @return {@code true} if this connection logged in as the server admin. The admin passes every server password
+     *       check without giving the password.
      */
-    public boolean isMasterPassword(@Nullable String guess) {
-        String current = masterPassword;
-        return (current != null) && (guess != null) && secretsMatch(current, guess);
+    public boolean isAdmin(int connId) {
+        return adminAccess.isAdmin(connId);
+    }
+
+    /**
+     * @return {@code true} if this connection may do what the server password guards: it is the admin, the server has
+     *       no password, or the guess is the server password
+     */
+    public boolean passwordAccepted(int connId, @Nullable Object guess) {
+        return isAdmin(connId) || passwordMatches(guess);
     }
 
     /**
@@ -590,6 +605,14 @@ public class Server implements Runnable {
     private static boolean secretsMatch(String expected, String guess) {
         return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
               guess.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * @return the network address of a connection, for the admin login lockout and its log lines
+     */
+    private @Nullable String addressOf(int connId) {
+        AbstractConnection connection = getConnection(connId);
+        return (connection == null) ? null : connection.getInetAddress();
     }
 
     /**
@@ -874,6 +897,7 @@ public class Server implements Runnable {
         // send the player the messageOfTheDay, and whether the server has a password
         sendServerChat(connId, messageOfTheDay);
         sendServerChat(connId, passwordStatusMessage());
+        adminLoginHandler.sendStatus(connId);
 
         // send info that the player has connected
         transmitPlayerConnect(player);
@@ -1183,50 +1207,6 @@ public class Server implements Runnable {
     }
 
     /**
-     * Lets a connected player take over a player slot nobody is connected to (a ghost), such as an unclaimed scenario
-     * faction or the slot of a player who left. The connection moves to the claimed slot, its old player leaves the
-     * game, and the client is sent the game from the claimed player's point of view. This is what reconnecting under
-     * the ghost's name does, without disconnecting.
-     *
-     * @param connId   the connection of the player who claims
-     * @param targetId the id of the ghost player to take over
-     *
-     * @return {@code true} if the claim was made; {@code false} if the connection or the player does not exist, the target is not a
-     *       ghost, or the claiming player still owns units
-     */
-    public boolean claimPlayer(int connId, int targetId) {
-        GAME_LOCK.lock();
-        try {
-            AbstractConnection connection = connectionIds.get(connId);
-            Player claimer = getPlayer(connId);
-            Player target = getGame().getPlayer(targetId);
-            if ((connection == null) || (claimer == null) || (target == null) || (connId == targetId)
-                  || !target.isGhost() || (getGame().getEntitiesOwnedBy(claimer) > 0)) {
-                return false;
-            }
-
-            connectionIds.remove(connId);
-            connection.setId(targetId);
-            connectionIds.put(targetId, connection);
-            target.setGhost(false);
-            target.setBot(false);
-
-            // the claimer's old, unit-less player leaves the game
-            getGame().removePlayer(connId);
-            send(targetId, new Packet(PacketCommand.LOCAL_PN, targetId));
-            send(new Packet(PacketCommand.PLAYER_REMOVE, connId));
-
-            sendCurrentInfo(targetId);
-            transmitAllPlayerUpdates();
-            LOGGER.info("s: {} (connection {}) claimed player #{} {}", claimer.getName(), connId, targetId,
-                  target.getName());
-            return true;
-        } finally {
-            GAME_LOCK.unlock();
-        }
-    }
-
-    /**
      * When the load command is used, there is a list of already connected players which have assigned names and player
      * id numbers with the id numbers matching the connection numbers. When a new game is loaded, this mapping may need
      * to be updated. This method takes a map of player names to their current ids, and uses the list of players to
@@ -1243,6 +1223,7 @@ public class Server implements Runnable {
         Map<Integer, AbstractConnection> remappedConnections = new HashMap<>();
         Set<Integer> usedPlayerIds = new HashSet<>();
         List<Integer> changedIds = new ArrayList<>();
+        Map<Integer, Integer> newIds = new HashMap<>();
 
         // A connected player whose name is in the new game takes that player over
         for (Player p : getGame().getPlayersList()) {
@@ -1253,6 +1234,7 @@ public class Server implements Runnable {
                 // nobody is connected under this name; the player waits as a ghost until someone is
                 continue;
             }
+            newIds.put(oldId, p.getId());
             conn.setId(p.getId());
             remappedConnections.put(p.getId(), conn);
             p.setGhost(false);
@@ -1275,6 +1257,7 @@ public class Server implements Runnable {
                 name = MMConstants.DEFAULT_PLAYER_NAME;
             }
             AbstractConnection conn = unmatched.getValue();
+            newIds.put(unmatched.getKey(), newId);
             conn.setId(newId);
             remappedConnections.put(newId, conn);
             Player newPlayer = addNewPlayer(newId, correctDupeName(name), false);
@@ -1284,6 +1267,7 @@ public class Server implements Runnable {
 
         connectionIds.clear();
         connectionIds.putAll(remappedConnections);
+        adminAccess.renumber(newIds);
         for (int newId : changedIds) {
             send(newId, new Packet(PacketCommand.LOCAL_PN, newId));
         }
@@ -1559,6 +1543,12 @@ public class Server implements Runnable {
                     } else {
                         transmitPlayerUpdate(getPlayer(connId));
                     }
+                    break;
+                case ADMIN_CHALLENGE_REQUEST:
+                    adminLoginHandler.requestChallenge(connId, addressOf(connId));
+                    break;
+                case ADMIN_LOGIN:
+                    adminLoginHandler.login(connId, addressOf(connId), packet.getObject(0));
                     break;
                 case CHAT:
                     String chat = packet.getStringValue(0);

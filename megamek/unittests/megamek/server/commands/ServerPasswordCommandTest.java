@@ -36,6 +36,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -46,26 +47,20 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Tests {@code /serverPassword}: only the master password can change or remove the server password, wrong guesses
- * are slowed down, and no password is ever echoed in chat.
+ * Tests {@link ServerPasswordCommand}: only the logged-in server admin may set, change or remove the server password.
  */
 class ServerPasswordCommandTest {
-
     private static final int CONNECTION = 1;
-    private static final String MASTER = "owner-only";
 
     private Server server;
     private ServerPasswordCommand command;
-    private long nowMillis;
 
     @BeforeEach
     void setUp() {
         server = mock(Server.class);
         when(server.getPlayer(CONNECTION)).thenReturn(new Player(CONNECTION, "Owner"));
         when(server.hasMasterPassword()).thenReturn(true);
-        when(server.isMasterPassword(MASTER)).thenReturn(true);
-        nowMillis = 100_000;
-        command = new ServerPasswordCommand(server, () -> nowMillis);
+        command = new ServerPasswordCommand(server);
     }
 
     private void run(String commandText) {
@@ -73,61 +68,57 @@ class ServerPasswordCommandTest {
     }
 
     @Test
-    void theMasterPasswordRemovesTheServerPassword() {
-        run("/serverPassword owner-only remove");
+    void theAdminSetsANewServerPasswordWithoutShowingItToOthers() {
+        when(server.isAdmin(CONNECTION)).thenReturn(true);
+
+        run("/serverPassword set mekwarrior");
+
+        verify(server).setPassword("mekwarrior");
+        verify(server).sendServerChat(Messages.getString("ServerPasswordCommand.changed"));
+        verify(server).sendServerChat(CONNECTION, Messages.getString("ServerPasswordCommand.changedPrivate"));
+    }
+
+    @Test
+    void theAdminRemovesTheServerPassword() {
+        when(server.isAdmin(CONNECTION)).thenReturn(true);
+
+        run("/serverPassword remove");
 
         verify(server).setPassword(null);
         verify(server).sendServerChat(Messages.getString("ServerPasswordCommand.removed"));
     }
 
     @Test
-    void theMasterPasswordSetsANewServerPasswordWithoutShowingIt() {
-        run("/serverPassword owner-only set newSecret");
+    void someoneWhoIsNotAdminChangesNothing() {
+        when(server.isAdmin(CONNECTION)).thenReturn(false);
 
-        verify(server).setPassword("newSecret");
-        verify(server).sendServerChat(Messages.getString("ServerPasswordCommand.changed"));
-        verify(server, never()).sendServerChat(org.mockito.ArgumentMatchers.contains("newSecret"));
-        verify(server, never()).sendServerChat(any(Integer.class),
-              org.mockito.ArgumentMatchers.contains("newSecret"));
-    }
+        run("/serverPassword set mekwarrior");
 
-    @Test
-    void aWrongMasterPasswordChangesNothingAndMustWaitBeforeTheNextTry() {
-        run("/serverPassword guess remove");
-        run("/serverPassword owner-only remove");
-
-        verify(server).sendServerChat(CONNECTION, Messages.getString("ServerPasswordCommand.wrongMasterPassword"));
-        verify(server).sendServerChat(CONNECTION, Messages.getString("ServerPasswordCommand.wait", 5L));
         verify(server, never()).setPassword(any());
-    }
-
-    @Test
-    void afterTheWaitTheMasterPasswordWorksAgain() {
-        run("/serverPassword guess remove");
-        nowMillis += ServerPasswordCommand.RETRY_DELAY_MILLIS;
-        run("/serverPassword owner-only remove");
-
-        verify(server).setPassword(null);
+        verify(server).sendServerChat(CONNECTION, Messages.getString("ServerPasswordCommand.notAdmin"));
     }
 
     @Test
     void withoutAMasterPasswordTheCommandIsUnavailable() {
         when(server.hasMasterPassword()).thenReturn(false);
+        when(server.isAdmin(CONNECTION)).thenReturn(false);
 
-        run("/serverPassword anything remove");
+        run("/serverPassword remove");
 
-        verify(server).sendServerChat(CONNECTION, Messages.getString("ServerPasswordCommand.noMasterPassword"));
-        verify(server, never()).isMasterPassword(anyString());
         verify(server, never()).setPassword(any());
+        verify(server).sendServerChat(CONNECTION, Messages.getString("ServerPasswordCommand.noMasterPassword"));
     }
 
     @Test
-    void anUnknownActionShowsTheUsage() {
-        run("/serverPassword owner-only delete");
-        run("/serverPassword owner-only set");
+    void anUnknownActionOrAMissingPasswordShowsTheUsage() {
+        when(server.isAdmin(CONNECTION)).thenReturn(true);
 
-        verify(server, org.mockito.Mockito.times(2)).sendServerChat(CONNECTION,
-              Messages.getString("ServerPasswordCommand.usage"));
-        verify(server, never()).setPassword(any());
+        run("/serverPassword change mekwarrior");
+        run("/serverPassword set");
+
+        verify(server, never()).setPassword(anyString());
+        verify(server, never()).setPassword(null);
+        verify(server, times(2))
+              .sendServerChat(CONNECTION, Messages.getString("ServerPasswordCommand.usage"));
     }
 }

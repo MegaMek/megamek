@@ -4082,6 +4082,10 @@ public class Princess extends BotClient {
     @Override
     protected void initFiring() {
         try {
+            // Weapon attacks are declared now, so this is how enemy units stand when they fire. Damage taken in this
+            // phase must not count against the shots they fire in it (issue #9867).
+            checkForBrokenEnemies();
+            rememberBrokenEnemiesAtDeclaration();
             initialize();
 
             // ----Debugging: print out any errors made in guessing to hit
@@ -4330,8 +4334,16 @@ public class Princess extends BotClient {
                         continue;
                     }
 
-                    boolean isAttackerBroken = getHonorUtil().isEnemyBroken(entity.getId(), entity.getOwnerId(),
-                          getForcedWithdrawal());
+                    // Judged by how the attacker stood when it fired, not now: a unit crippled by the fire it
+                    // exchanged this turn fired as a healthy unit (issue #9867).
+                    boolean isAttackerBroken = getHonorUtil().wasEnemyBrokenWhenAttacking(entity.getId(),
+                          entity.getOwnerId());
+                    if (judgesAttackers && !isAttackerBroken && getHonorUtil().isEnemyBroken(entity.getId(),
+                          entity.getOwnerId(), getForcedWithdrawal())) {
+                        msg.append("\n\t")
+                              .append(entity.getDisplayName())
+                              .append(" attacked me and is crippled now, but was not when it fired; no dishonor.");
+                    }
                     boolean isAttackerCivilian = !entity.isMilitary();
                     boolean hasAttackerFault = isAttackerBroken || isAttackerCivilian;
                     if (judgesAttackers && hasAttackerFault) {
@@ -4364,6 +4376,25 @@ public class Princess extends BotClient {
         } finally {
             LOGGER.info(msg.toString());
         }
+    }
+
+    /**
+     * Saves which enemy units are broken now, so this turn's attacks are judged by how the attackers stood when they
+     * fired. Logs the saved units so a dishonor decision can be traced from the log.
+     */
+    private void rememberBrokenEnemiesAtDeclaration() {
+        getHonorUtil().rememberBrokenEnemiesAtDeclaration();
+        if (!getForcedWithdrawal()) {
+            return;
+        }
+        final List<String> brokenNames = new ArrayList<>();
+        for (final Entity entity : getEnemyEntities()) {
+            if (getHonorUtil().wasEnemyBrokenWhenAttacking(entity.getId(), entity.getOwnerId())) {
+                brokenNames.add(entity.getDisplayName());
+            }
+        }
+        LOGGER.info("[Honor] {} round {} {}: enemy units that dishonor their side by attacking: {}", getName(),
+              getGame().getCurrentRound(), getGame().getPhase(), brokenNames.isEmpty() ? "none" : brokenNames);
     }
 
     private void checkForBrokenEnemies() {
@@ -4983,6 +5014,8 @@ public class Princess extends BotClient {
         final Set<Integer> unitsWithdrawingAtStartOfTurn = getMemory().crippledUnitIds();
         checkForDishonoredEnemies();
         checkForBrokenEnemies();
+        // The next turn's attacks are judged against this view if it has no firing phase to take a fresher one.
+        rememberBrokenEnemiesAtDeclaration();
         // After checkForDishonoredEnemies: attacks are declared at the same time, so an enemy shooting a unit in the
         // same turn it first fires while withdrawing still shot a protected unit. Before sendDishonoredData, so
         // clients stop tagging and warning about a unit that has given up its protection.

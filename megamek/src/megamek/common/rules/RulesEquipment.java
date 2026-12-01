@@ -177,4 +177,9 @@ public abstract class RulesEquipment {
     public boolean blueShieldStealth() {
         return blueShieldStealth(true);
     }
+
+    /**
+     * @return the Watchdog CEWS's ground active-probe range in hexes, before bonuses
+     */
+    public abstract int getWatchdogProbeRange();
 }

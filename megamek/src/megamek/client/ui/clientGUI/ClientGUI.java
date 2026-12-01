@@ -3309,16 +3309,21 @@ public class ClientGUI extends AbstractClientGUI
         if (soundPrompt != currentSetting) {
             GUIPreferences.getInstance().setSoundMuteMyTurn(soundPrompt);
         }
+        // The tick box decides whether to ask again, whichever answer was given
         if (chkSoundNagSuppress.isSelected()) {
-            GUIPreferences.getInstance()
-                          .setSoundPromptSuppress(soundPrompt);
+            GUIPreferences.getInstance().setSoundPromptSuppress(true);
         }
+        logger.debug("[TurnSoundPrompt] Answered: mute my turn = {}, don't ask again = {}",
+              soundPrompt, chkSoundNagSuppress.isSelected());
     }
 
     public void bingMyTurn() {
-        if (!GUIP.getSoundPromptSuppress() && firstBing) {
-            promptForSound();
+        if (firstBing && !GUIP.getSoundPromptSuppress()) {
+            // Clear the flag before the modal dialog opens: it keeps handling events while open, and a fast
+            // opponent such as a bot can call this again before it closes, which opened a second prompt
             firstBing = false;
+            logger.debug("[TurnSoundPrompt] Showing the game-start prompt");
+            promptForSound();
         }
         audioService.playSound(SoundType.BING_MY_TURN);
     }

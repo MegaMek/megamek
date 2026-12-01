@@ -127,4 +127,19 @@ class GameCommandsMenuTest {
 
         assertTrue(GameCommandsMenu.showsDisruptiveCommands(otherPlayer, ghostGameMaster));
     }
+
+    @Test
+    void passwordIsAddedAsTheFirstArgument() {
+        // VictoryCommand and ResetCommand read the password from args[1], so it must follow the command after a space
+        assertEquals("/victory hammer", GameCommandsMenu.buildPasswordedCommand("/victory", "hammer"));
+        assertEquals("/reset hammer", GameCommandsMenu.buildPasswordedCommand("/reset", "  hammer "));
+    }
+
+    @Test
+    void blankPasswordSendsTheCommandAlone() {
+        // A server without a password runs the bare command; a trailing space would be harmless but is not sent
+        assertEquals("/victory", GameCommandsMenu.buildPasswordedCommand("/victory", ""));
+        assertEquals("/victory", GameCommandsMenu.buildPasswordedCommand("/victory", "   "));
+        assertEquals("/reset", GameCommandsMenu.buildPasswordedCommand("/reset", null));
+    }
 }

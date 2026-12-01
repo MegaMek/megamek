@@ -33,11 +33,16 @@
 
 package megamek.client.ui.clientGUI;
 
+import java.awt.BorderLayout;
 import java.awt.event.ActionEvent;
 import java.util.List;
 import javax.swing.JCheckBoxMenuItem;
+import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JPasswordField;
 import javax.swing.JPopupMenu;
 
 import jakarta.annotation.Nullable;
@@ -45,8 +50,10 @@ import megamek.client.Client;
 import megamek.client.ui.Messages;
 import megamek.client.ui.dialogs.ClientCommandDialog;
 import megamek.client.ui.dialogs.GameMasterPlayerSetupDialog;
+import megamek.client.ui.util.UIUtil;
 import megamek.common.Player;
 import megamek.common.options.OptionsConstants;
+import megamek.common.preference.PreferenceManager;
 import megamek.logging.MMLogger;
 import megamek.server.commands.GameMasterPingCommand;
 import megamek.server.commands.KickCommand;
@@ -74,6 +81,11 @@ public class GameCommandsMenu {
     private static final String COMMAND_ALLOW_GAME_MASTER = "/allowGM";
     private static final String COMMAND_DENY_GAME_MASTER = "/denyGM";
     private static final String COMMAND_CANCEL_GAME_MASTER = "/cancelGM";
+
+    /** Width of the password box in the Request Victory and Reset Game confirmations, in characters */
+    private static final int PASSWORD_FIELD_COLUMNS = 16;
+    /** Unscaled gap between the parts of those confirmations; scaled through {@link UIUtil#scaleForGUI(int)} */
+    private static final int PANEL_GAP = 8;
 
     private final ClientGUI clientGUI;
 
@@ -113,11 +125,11 @@ public class GameCommandsMenu {
      * @param gameMaster  The player holding the Game Master role, or {@code null} when nobody holds it
      */
     private void addGameCommands(JPopupMenu popup, Player localPlayer, @Nullable Player gameMaster) {
-        popup.add(createConfirmedCommandItem("RequestVictory", COMMAND_VICTORY));
+        popup.add(createPasswordedCommandItem("RequestVictory", COMMAND_VICTORY));
         popup.add(createConfirmedCommandItem("AdmitDefeat", COMMAND_DEFEAT));
         if (showsDisruptiveCommands(localPlayer, gameMaster)) {
             popup.add(createConfirmedCommandItem("SkipTurn", COMMAND_SKIP));
-            popup.add(createConfirmedCommandItem("ResetGame", COMMAND_RESET));
+            popup.add(createPasswordedCommandItem("ResetGame", COMMAND_RESET));
             popup.add(createKickItem());
         } else {
             LOGGER.debug("[GameCommands] {}: skip, reset and kick hidden - {} holds the Game Master role",
@@ -385,6 +397,72 @@ public class GameCommandsMenu {
             sendChatCommand(messageKey, chatCommand);
         });
         return commandItem;
+    }
+
+    /**
+     * Creates a menu item for a command the server only accepts with the server password when the server has one
+     * ({@code /victory} and {@code /reset}). The confirmation carries a password box, because the client cannot tell
+     * whether the server is passworded. The box is filled with the password last used to host a game, so a player
+     * hosting their own game does not have to remember it. A server without a password ignores whatever is typed.
+     *
+     * @param messageKey  The resource key prefix for the item's title, tooltip and confirmation text
+     * @param chatCommand The chat command to send once the player confirms, without the password
+     *
+     * @return The created menu item
+     */
+    private JMenuItem createPasswordedCommandItem(String messageKey, String chatCommand) {
+        JMenuItem commandItem = new JMenuItem(Messages.getString("GameCommands." + messageKey + ".title"));
+        commandItem.setToolTipText(Messages.getString("GameCommands." + messageKey + ".tooltip"));
+        commandItem.addActionListener(event -> {
+            JPasswordField passwordField = new JPasswordField(
+                  PreferenceManager.getClientPreferences().getLastServerPass(), PASSWORD_FIELD_COLUMNS);
+            passwordField.setToolTipText(Messages.getString("GameCommands.password.tooltip"));
+            JPanel confirmPanel = new JPanel(new BorderLayout(0, UIUtil.scaleForGUI(PANEL_GAP)));
+            confirmPanel.add(new JLabel(toHtmlLines(
+                  Messages.getString("GameCommands." + messageKey + ".confirm.message"))), BorderLayout.NORTH);
+            JPanel passwordRow = new JPanel(new BorderLayout(UIUtil.scaleForGUI(PANEL_GAP), 0));
+            passwordRow.add(new JLabel(Messages.getString("GameCommands.password.label")), BorderLayout.WEST);
+            passwordRow.add(passwordField, BorderLayout.CENTER);
+            confirmPanel.add(passwordRow, BorderLayout.CENTER);
+            confirmPanel.add(new JLabel(toHtmlLines(Messages.getString("GameCommands.password.note"))),
+                  BorderLayout.SOUTH);
+
+            int answer = JOptionPane.showConfirmDialog(clientGUI.getFrame(), confirmPanel,
+                  Messages.getString("GameCommands." + messageKey + ".confirm.title"),
+                  JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE);
+            if (answer != JOptionPane.OK_OPTION) {
+                LOGGER.debug("[GameCommands] {} canceled at the confirmation dialog", chatCommand);
+                return;
+            }
+            String password = new String(passwordField.getPassword());
+            LOGGER.debug("[GameCommands] {}: sending {} {}", messageKey, chatCommand,
+                  password.isBlank() ? "without a password" : "with a password");
+            getClient().sendChat(buildPasswordedCommand(chatCommand, password));
+        });
+        return commandItem;
+    }
+
+    /**
+     * @return the text as label HTML, with each line break of the resource text kept as a line break
+     */
+    private static String toHtmlLines(String text) {
+        return "<html>" + text.replace("\n", "<br>") + "</html>";
+    }
+
+    /**
+     * Adds the server password to a chat command. The server reads the password as the command's first argument and
+     * ignores it when the server has no password.
+     *
+     * @param chatCommand The chat command, such as {@code /victory}
+     * @param password    The password typed by the player, possibly blank or {@code null}
+     *
+     * @return The command alone when the password is blank, otherwise the command followed by the trimmed password
+     */
+    static String buildPasswordedCommand(String chatCommand, @Nullable String password) {
+        if ((password == null) || password.isBlank()) {
+            return chatCommand;
+        }
+        return chatCommand + " " + password.trim();
     }
 
     /**

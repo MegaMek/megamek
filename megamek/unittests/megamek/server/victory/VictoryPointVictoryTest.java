@@ -356,9 +356,9 @@ class VictoryPointVictoryTest {
     }
 
     @Test
-    void testARaidPointStillCarriedByACarrierPushedOffTheBattlefieldPaysItsSide() {
-        // RAW: pushed over an edge it may leave by, the carrier counts as having left with it (a push over any other
-        // edge leaves the objective behind on the board, so a pushed carrier still holding one took a legal edge)
+    void testARaidPointOnACarrierPushedOffTheBattlefieldPaysNobody() {
+        // RAW (Displaced Off the Battlefield): a pushed carrier leaves its objective in its last hex, so being pushed
+        // off never counts as carrying one off the field
         enableObjectiveScoring();
         BipedMek carrier = carrierOf(playerOn(2));
         carrier.pickupCarryableObject(carriedRaidPoint(), Mek.LOC_RIGHT_ARM);
@@ -366,8 +366,8 @@ class VictoryPointVictoryTest {
 
         VictoryResult result = victoryPointVictory.checkAtGameEnd(game, game.getVictoryContext());
 
-        assertEquals(3, (int) result.getTeamScore(2));
-        assertTrue(result.getReports().stream().anyMatch(report -> report.messageId == 7174));
+        assertEquals(0, (int) result.getTeamScore(2));
+        assertFalse(result.getReports().stream().anyMatch(report -> report.messageId == 7174));
     }
 
     @Test

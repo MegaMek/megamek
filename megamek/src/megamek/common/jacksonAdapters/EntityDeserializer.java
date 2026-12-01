@@ -53,9 +53,13 @@ import megamek.common.compute.Compute;
 import megamek.common.compute.damage.PreExistingDamageApplier;
 import megamek.common.compute.damage.PreExistingDamageCommitter;
 import megamek.common.compute.damage.PreExistingDamageLevel;
+import megamek.common.equipment.AmmoMounted;
 import megamek.common.equipment.AmmoType;
+import megamek.common.equipment.AmmoType.AmmoTypeEnum;
 import megamek.common.equipment.BombLoadout;
+import megamek.common.equipment.EquipmentType;
 import megamek.common.equipment.Mounted;
+import megamek.common.equipment.WeaponType;
 import megamek.common.equipment.enums.BombType;
 import megamek.common.icons.Camouflage;
 import megamek.common.loaders.MekSummary;
@@ -99,6 +103,7 @@ public class EntityDeserializer extends StdDeserializer<Entity> {
     private static final String AMMO = "ammo";
     private static final String SLOT = "slot";
     private static final String SHOTS = "shots";
+    private static final String AMMO_TYPE = "type";
     public static final String FLEE_AREA = "fleefrom";
     private static final String AREA = "area";
     private static final String BOMBS = "bombs";
@@ -426,8 +431,11 @@ public class EntityDeserializer extends StdDeserializer<Entity> {
                             if ((cs.getType() == CriticalSlot.TYPE_SYSTEM) && (cs.getIndex() == Mek.SYSTEM_ENGINE)) {
                                 entity.engineHitsThisPhase++;
                             } else {
+                                // system slots other than the engine (gyro, sensors, actuators) have no equipment
                                 Mounted<?> mounted = cs.getMount();
-                                mounted.setDestroyed(true);
+                                if (mounted != null) {
+                                    mounted.setDestroyed(true);
+                                }
                             }
                         }
                     }
@@ -449,15 +457,53 @@ public class EntityDeserializer extends StdDeserializer<Entity> {
         }
     }
 
+    /**
+     * Swaps the ammo in a slot for another type from {@code type:}, given by its internal name (for example
+     * {@code IS LRM 20 Artemis-capable Ammo}). The new type must fit the bin and its weapon: same ammo family as the
+     * weapon it feeds, same rack size and same weight per ton. The swap refills the bin; a {@code shots:} value on the
+     * same entry is applied afterwards. Year and tech level are not checked, since a scenario sets its own.
+     *
+     * @throws IllegalArgumentException when the name is not an ammo type or does not fit the bin
+     */
+    private void changeAmmunitionType(Entity entity, Mounted<?> ammo, String typeName) {
+        if (!(ammo instanceof AmmoMounted ammoMounted)) {
+            throw new IllegalArgumentException("Cannot change the ammo type of " + ammo.getName() + " on " + entity);
+        }
+        if (!(EquipmentType.get(typeName) instanceof AmmoType newAmmoType)) {
+            throw new IllegalArgumentException("Unknown ammo type " + typeName + " for " + entity);
+        }
+        AmmoType currentAmmoType = ammoMounted.getType();
+        Mounted<?> weapon = ammoMounted.getLinkedBy();
+        // a bin that feeds no weapon has nothing to fit
+        AmmoTypeEnum weaponAmmoFamily = ((weapon != null) && (weapon.getType() instanceof WeaponType weaponType))
+              ? weaponType.getAmmoType()
+              : null;
+        boolean fitsWeapon = (weaponAmmoFamily == null) || (weaponAmmoFamily == newAmmoType.getAmmoType());
+        boolean isSameFamily = newAmmoType.getAmmoType() == currentAmmoType.getAmmoType();
+        boolean isSameRackSize = newAmmoType.getRackSize() == currentAmmoType.getRackSize();
+        boolean isSameWeight = newAmmoType.getTonnage(entity) == currentAmmoType.getTonnage(entity);
+        if (!fitsWeapon || !isSameFamily || !isSameRackSize || !isSameWeight) {
+            throw new IllegalArgumentException("Ammo type " + typeName + " does not fit the "
+                  + currentAmmoType.getName() + " bin on " + entity);
+        }
+        ammoMounted.changeAmmoType(newAmmoType);
+        LOGGER.debug("[ScenarioAmmo] {}: {} changed to {}", entity.getShortName(), currentAmmoType.getName(),
+              newAmmoType.getName());
+    }
+
     private void assignAmmunition(Entity entity, JsonNode node, int location) {
         int slot = node.get(SLOT).asInt() - 1;
-        int shots = node.get(SHOTS).asInt();
         CriticalSlot cs = entity.getCritical(location, slot);
         if (cs != null) {
             Mounted<?> ammo = cs.getMount();
             if (ammo.getType() instanceof AmmoType) {
-                // Also make sure we don't exceed the max allowed
-                ammo.setShotsLeft(Math.min(shots, ammo.getBaseShotsLeft()));
+                if (node.has(AMMO_TYPE)) {
+                    changeAmmunitionType(entity, ammo, node.get(AMMO_TYPE).asText());
+                }
+                if (node.has(SHOTS)) {
+                    // Also make sure we don't exceed the max allowed
+                    ammo.setShotsLeft(Math.min(node.get(SHOTS).asInt(), ammo.getBaseShotsLeft()));
+                }
             } else {
                 throw new IllegalArgumentException("Invalid ammo slot "
                       + location

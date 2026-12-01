@@ -50,9 +50,14 @@ import megamek.common.planetaryConditions.Atmosphere;
  * @param burstMode       ground burst or air burst; an air burst never makes a crater
  * @param atmosphereFactor how much the air pressure multiplies the Damage Reduction (IO:AE p.167); 1 in a standard
  *                         atmosphere
+ * @param customBlastHeight     a Blast Height worked out from a custom yield (IO:AE p.171), or 0 to take the
+ *                              standard weapon's
+ * @param customSecondaryHeight a Secondary Effect Height worked out from a custom yield, or 0 to take the standard
+ *                              weapon's
  */
 public record NuclearBlastProfile(int impactDamage, int damageReduction, int blastRadius, int secondaryRadius,
-      int craterDepth, NuclearBurstMode burstMode, double atmosphereFactor) {
+      int craterDepth, NuclearBurstMode burstMode, double atmosphereFactor, int customBlastHeight,
+      int customSecondaryHeight) {
 
     /**
      * Terrain damaged by less than this has no nuclear terrain effect (woods lose a level per 20 points, IO:AE
@@ -125,6 +130,23 @@ public record NuclearBlastProfile(int impactDamage, int damageReduction, int bla
     }
 
     /**
+     * A profile whose heights come from the standard weapon closest in impact damage.
+     *
+     * @param impactDamage     standard-scale damage at Ground Zero
+     * @param damageReduction  blast damage lost per hex from Ground Zero
+     * @param blastRadius      hexes from Ground Zero in which blast damage applies
+     * @param secondaryRadius  hexes from Ground Zero in which secondary effects apply
+     * @param craterDepth      levels the terrain is lowered at Ground Zero (0 for no crater)
+     * @param burstMode        ground burst or air burst
+     * @param atmosphereFactor how much the air pressure multiplies the Damage Reduction
+     */
+    public NuclearBlastProfile(int impactDamage, int damageReduction, int blastRadius, int secondaryRadius,
+          int craterDepth, NuclearBurstMode burstMode, double atmosphereFactor) {
+        this(impactDamage, damageReduction, blastRadius, secondaryRadius, craterDepth, burstMode, atmosphereFactor,
+              0, 0);
+    }
+
+    /**
      * How much the air pressure multiplies a nuclear weapon's Damage Reduction (Alternative Environments Table, IO:AE
      * p.167): x10 in vacuum, x3 in a trace atmosphere, x1.5 thin, x1 standard, x0.67 high and x0.5 very high.
      *
@@ -153,7 +175,7 @@ public record NuclearBlastProfile(int impactDamage, int damageReduction, int bla
      */
     public NuclearBlastProfile inAtmosphere(@Nullable Atmosphere atmosphere) {
         return new NuclearBlastProfile(impactDamage, damageReduction, blastRadius, secondaryRadius, craterDepth,
-              burstMode, atmosphereFactor(atmosphere));
+              burstMode, atmosphereFactor(atmosphere), customBlastHeight, customSecondaryHeight);
     }
 
     /**
@@ -304,12 +326,16 @@ public record NuclearBlastProfile(int impactDamage, int damageReduction, int bla
 
     /**
      * The Blast Height: the highest Low-Altitude Map altitude at which an airborne unit takes blast damage (IO:AE
-     * p.164). A custom device has no table row, so it takes the height of the standard weapon closest to it in impact
-     * damage: a custom 5,000-point device uses the Alamo's 8.
+     * p.164). A device built from a yield carries its own (IO:AE p.171). A custom device entered by hand has no
+     * table row, so it takes the height of the standard weapon closest to it in impact damage: a custom 5,000-point
+     * device uses the Alamo's 8.
      *
      * @return the blast height in Low-Altitude Map altitudes
      */
     public int blastHeight() {
+        if (customBlastHeight > 0) {
+            return customBlastHeight;
+        }
         return closestStandardWeapon().getBlastHeight();
     }
 
@@ -321,6 +347,9 @@ public record NuclearBlastProfile(int impactDamage, int damageReduction, int bla
      * @return the secondary effect height in Low-Altitude Map altitudes
      */
     public int secondaryHeight() {
+        if (customSecondaryHeight > 0) {
+            return customSecondaryHeight;
+        }
         return closestStandardWeapon().getSecondaryHeight();
     }
 

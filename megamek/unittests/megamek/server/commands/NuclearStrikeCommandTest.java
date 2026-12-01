@@ -45,6 +45,7 @@ import megamek.common.game.Game;
 import megamek.common.options.OptionsConstants;
 import megamek.server.Server;
 import megamek.server.nuclear.NuclearBlastProfile;
+import megamek.server.nuclear.NuclearYield;
 import megamek.server.nuclear.ScheduledNuke;
 import megamek.server.totalWarfare.TWGameManager;
 import org.junit.jupiter.api.BeforeEach;
@@ -144,6 +145,34 @@ class NuclearStrikeCommandTest {
         assertEquals(new Coords(9, 11), nuke.groundZero(), "hex 1012");
         assertEquals(NuclearBlastProfile.custom(1000, 23, 85, 1), nuke.profile());
         assertEquals(null, nuke.weaponType(), "a custom device has no standard weapon");
+    }
+
+    @Test
+    void yieldStrikeBuildsItsNumbersFromTheYield() {
+        new NuclearStrikeYieldCommand(server, gameManager).run(GAME_MASTER_CONNECTION,
+              new String[] { "nsy", "x=10", "y=12", "yield=20" });
+
+        ScheduledNuke nuke = scheduledNuke();
+        assertEquals(new Coords(9, 11), nuke.groundZero(), "hex 1012");
+        assertEquals(NuclearYield.profile(20, NuclearBurstMode.GROUND), nuke.profile());
+    }
+
+    @Test
+    void yieldStrikeTakesDecimalsAndAnAirBurst() {
+        new NuclearStrikeYieldCommand(server, gameManager).run(GAME_MASTER_CONNECTION,
+              new String[] { "nsy", "x=10", "y=12", "yield=0.5", "burst=AIR" });
+
+        assertEquals(NuclearYield.profile(0.5, NuclearBurstMode.AIR), scheduledNuke().profile());
+    }
+
+    @Test
+    void yieldStrikeRefusesAYieldOutOfRange() {
+        new NuclearStrikeYieldCommand(server, gameManager).run(GAME_MASTER_CONNECTION,
+              new String[] { "nsy", "x=10", "y=12", "yield=60000" });
+        new NuclearStrikeYieldCommand(server, gameManager).run(GAME_MASTER_CONNECTION,
+              new String[] { "nsy", "x=10", "y=12", "yield=big" });
+
+        Mockito.verify(gameManager, Mockito.never()).addScheduledNuke(Mockito.any());
     }
 
     @Test

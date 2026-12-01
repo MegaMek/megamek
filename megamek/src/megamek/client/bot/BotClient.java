@@ -212,13 +212,14 @@ public abstract class BotClient extends Client {
 
     @Override
     public void moveEntity(int id, MovePath md) {
+        int turnIndex = game.getTurnIndex();
         lastActedEntityId = id;
-        lastActedTurnIndex = game.getTurnIndex();
+        lastActedTurnIndex = turnIndex;
         recordWalkOnDeployment(id, md);
         super.moveEntity(id, md, response -> {
             if (response.command() == PacketCommand.PACKET_FAILURE) {
                 LOGGER.warn("[TurnRestart] {}: server rejected movement for entity ID {} on turn {}: {}",
-                      getName(), id, lastMovedTurnIndex, response.getObject(1));
+                      getName(), id, turnIndex, response.getObject(1));
             }
         });
     }

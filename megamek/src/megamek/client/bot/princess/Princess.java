@@ -5020,8 +5020,9 @@ public class Princess extends BotClient {
         final Set<Integer> unitsWithdrawingAtStartOfTurn = getMemory().crippledUnitIds();
         checkForDishonoredEnemies();
         checkForBrokenEnemies();
-        // The next turn's attacks are judged against this view if it has no firing phase to take a fresher one.
-        rememberBrokenEnemiesAtDeclaration();
+        // The next turn's attacks are judged against this view if it has no firing phase to take a fresher one. Not
+        // logged: the firing phase logs the view that normally applies, once per round.
+        getHonorUtil().rememberBrokenEnemiesAtDeclaration();
         // After checkForDishonoredEnemies: attacks are declared at the same time, so an enemy shooting a unit in the
         // same turn it first fires while withdrawing still shot a protected unit. Before sendDishonoredData, so
         // clients stop tagging and warning about a unit that has given up its protection.

@@ -428,7 +428,7 @@ public abstract class AbstractConnection {
             }
         } catch (Exception exception) {
             if (packet == null) {
-                LOGGER.error(exception, "{} had an error sending a null packet", getConnectionTypeText());
+                LOGGER.error(exception, getConnectionTypeText() + " had an error sending a null packet");
             } else {
                 LOGGER.error(exception,
                       "{} had an error sending command {}",
@@ -488,8 +488,8 @@ public abstract class AbstractConnection {
             try {
                 responseHandler.accept(packet);
             } catch (RuntimeException handlerFailure) {
-                LOGGER.error(handlerFailure, "Response handler failed for packet {} ({})",
-                      packetNumber, acknowledgedCommand);
+                LOGGER.error(handlerFailure, "Response handler failed for packet " + packetNumber
+                      + " (" + acknowledgedCommand + ")");
             }
         }
     }
@@ -519,7 +519,7 @@ public abstract class AbstractConnection {
                 try {
                     sendQueue.addPacket(new SendPacket(packet, this));
                 } catch (Exception exception) {
-                    LOGGER.error(exception, "Failed to retry packet {} ({})", packetNumber, command);
+                    LOGGER.error(exception, "Failed to retry packet " + packetNumber + " (" + command + ")");
                     return;
                 }
                 if (!sendQueuedPackets()) {
@@ -542,8 +542,8 @@ public abstract class AbstractConnection {
             try {
                 responseHandler.accept(new Packet(PacketCommand.PACKET_FAILURE, packetNumber, failureMessage));
             } catch (RuntimeException handlerFailure) {
-                LOGGER.error(handlerFailure, "Response timeout handler failed for packet {} ({})",
-                      packetNumber, command);
+                LOGGER.error(handlerFailure, "Response timeout handler failed for packet " + packetNumber
+                      + " (" + command + ")");
             }
         }
     }

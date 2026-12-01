@@ -282,8 +282,8 @@ public class Server implements Runnable {
                         gameManager.handleCfrPacket(rp);
                         sendPacketResponse(rp.getConnectionId(), rp.getPacket(), true, null);
                     } catch (RuntimeException handlerFailure) {
-                        LOGGER.error(handlerFailure, "Failed handling {} packet from connection {}",
-                              rp.getPacket().command(), rp.getConnectionId());
+                        LOGGER.error(handlerFailure, "Failed handling " + rp.getPacket().command()
+                              + " packet from connection " + rp.getConnectionId());
                         sendPacketResponse(rp.getConnectionId(), rp.getPacket(), false, handlerFailure.getMessage());
                     }
                     break;
@@ -302,8 +302,8 @@ public class Server implements Runnable {
                         }
                         sendPacketResponse(rp.getConnectionId(), rp.getPacket(), true, null);
                     } catch (RuntimeException handlerFailure) {
-                        LOGGER.error(handlerFailure, "Failed handling PAUSE packet from connection {}",
-                              rp.getConnectionId());
+                        LOGGER.error(handlerFailure, "Failed handling PAUSE packet from connection "
+                              + rp.getConnectionId());
                         sendPacketResponse(rp.getConnectionId(), rp.getPacket(), false, handlerFailure.getMessage());
                     }
                     break;
@@ -320,8 +320,8 @@ public class Server implements Runnable {
                         }
                         sendPacketResponse(rp.getConnectionId(), rp.getPacket(), true, null);
                     } catch (RuntimeException handlerFailure) {
-                        LOGGER.error(handlerFailure, "Failed handling UNPAUSE packet from connection {}",
-                              rp.getConnectionId());
+                        LOGGER.error(handlerFailure, "Failed handling UNPAUSE packet from connection "
+                              + rp.getConnectionId());
                         sendPacketResponse(rp.getConnectionId(), rp.getPacket(), false, handlerFailure.getMessage());
                     }
                     break;
@@ -1578,8 +1578,8 @@ public class Server implements Runnable {
             // silently ignoring every further packet from every client, and the connection receive thread that
             // dispatches immediate packets. Logging and dropping the offending packet keeps the game running
             // and leaves a stack trace to diagnose from.
-            LOGGER.error(handlerFailure, "Uncaught exception handling {} packet from connection {} - the packet "
-                  + "was dropped", packet.command(), connId);
+            LOGGER.error(handlerFailure, "Uncaught exception handling " + packet.command()
+                  + " packet from connection " + connId + " - the packet was dropped");
             succeeded = false;
             failureMessage = handlerFailure.getMessage();
         }

@@ -599,8 +599,9 @@ public class Server implements Runnable {
     }
 
     /**
-     * Compares two secrets in time that does not depend on where they differ, so that response times do not help
-     * someone guessing.
+     * Compares two secrets so that response times do not help someone guessing. {@link MessageDigest#isEqual} always
+     * walks the whole of the expected secret, whatever the guess is, so the time depends only on the expected secret's
+     * length: not on the guess's length, nor on where the two differ.
      */
     private static boolean secretsMatch(String expected, String guess) {
         return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),

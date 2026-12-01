@@ -1403,7 +1403,7 @@ public class ClientGUI extends AbstractClientGUI
         try {
             JTextField nameField = new JTextField(30);
             JPasswordField passwordField = new JPasswordField(30);
-            JPanel panel = new JPanel(new GridLayout(0, 1, 0, 4));
+            JPanel panel = new JPanel(new GridLayout(0, 1, 0, UIUtil.scaleForGUI(4)));
             panel.add(new JLabel(Messages.getString(keyPrefix + ".message")));
             panel.add(nameField);
             panel.add(new JLabel(Messages.getString("ClientGUI.LoadServerDialog.password")));

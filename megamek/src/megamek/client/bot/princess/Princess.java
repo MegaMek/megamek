@@ -4342,8 +4342,10 @@ public class Princess extends BotClient {
                     // exchanged this turn fired as a healthy unit (issue #9867).
                     boolean isAttackerBroken = getHonorUtil().wasEnemyBrokenWhenAttacking(entity.getId(),
                           entity.getOwnerId());
-                    if (judgesAttackers && !isAttackerBroken && getHonorUtil().isEnemyBroken(entity.getId(),
-                          entity.getOwnerId(), getForcedWithdrawal())) {
+                    boolean isAttackerBrokenNow = getHonorUtil().isEnemyBroken(entity.getId(), entity.getOwnerId(),
+                          getForcedWithdrawal());
+                    boolean wasCrippledByThisTurnsFire = isAttackerBrokenNow && !isAttackerBroken;
+                    if (judgesAttackers && wasCrippledByThisTurnsFire) {
                         msg.append("\n\t")
                               .append(entity.getDisplayName())
                               .append(" attacked me and is crippled now, but was not when it fired; no dishonor.");

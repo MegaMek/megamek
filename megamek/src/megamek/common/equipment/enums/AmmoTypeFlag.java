@@ -68,6 +68,6 @@ public enum AmmoTypeFlag implements EquipmentFlag {
     F_TELE_MISSILE, // Tele-Missile
 
     F_NUCLEAR, // Nuclear missile
-    F_SANTA_ANNA, // Nuke Santa Anna Missile
+    F_SANTA_ANA, // Nuke Santa Ana Missile
     F_PEACEMAKER, // Nuke Peacemaker Missile
 }

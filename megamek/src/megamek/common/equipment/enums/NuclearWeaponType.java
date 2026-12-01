@@ -160,7 +160,7 @@ public enum NuclearWeaponType {
         if (ammoType.hasFlag(AmmoType.F_PEACEMAKER)) {
             return PEACEMAKER;
         }
-        if (ammoType.hasFlag(AmmoType.F_SANTA_ANNA)) {
+        if (ammoType.hasFlag(AmmoType.F_SANTA_ANA)) {
             return SANTA_ANA;
         }
         if (ammoType.getAmmoType() == AmmoType.AmmoTypeEnum.ALAMO) {

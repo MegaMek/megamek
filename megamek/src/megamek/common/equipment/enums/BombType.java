@@ -863,7 +863,7 @@ public class BombType extends AmmoType {
         bomb.ammoType = AmmoTypeEnum.ALAMO;
         bomb.bombType = BombTypeEnum.ALAMO;
         bomb.shots = 1;
-        bomb.bv = 100;
+        bomb.bv = 0; // Nuclear weapons have no Battle Value (IO:AE p.160)
         bomb.cost = 1000000;
         bomb.flags = bomb.flags.or(F_NUCLEAR).or(AmmoType.F_OTHER_BOMB);
         bomb.capital = true;

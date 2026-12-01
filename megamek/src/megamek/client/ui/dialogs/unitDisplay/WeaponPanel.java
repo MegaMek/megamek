@@ -2341,7 +2341,18 @@ public class WeaponPanel extends PicMap implements ListSelectionListener, Action
                 }
             }
         } else if (ammoType.getAmmoType() == AmmoType.AmmoTypeEnum.AR10) {
-            if (ammoType.hasFlag(AmmoType.F_AR10_KILLER_WHALE)) {
+            // The nuclear flags come first: an AR10 Peacemaker also carries the Killer Whale flag
+            if (ammoType.hasFlag(AmmoType.F_PEACEMAKER)) {
+                avShort = 1000;
+                avMed = 1000;
+                avLong = 1000;
+                avExt = 1000;
+            } else if (ammoType.hasFlag(AmmoType.F_SANTA_ANA)) {
+                avShort = 100;
+                avMed = 100;
+                avLong = 100;
+                avExt = 100;
+            } else if (ammoType.hasFlag(AmmoType.F_AR10_KILLER_WHALE)) {
                 avShort = 4;
                 avMed = 4;
                 avLong = 4;
@@ -2351,16 +2362,6 @@ public class WeaponPanel extends PicMap implements ListSelectionListener, Action
                 avMed = 3;
                 avLong = 3;
                 avExt = 3;
-            } else if (ammoType.hasFlag(AmmoType.F_SANTA_ANNA)) {
-                avShort = 100;
-                avMed = 100;
-                avLong = 100;
-                avExt = 100;
-            } else if (ammoType.hasFlag(AmmoType.F_PEACEMAKER)) {
-                avShort = 1000;
-                avMed = 1000;
-                avLong = 1000;
-                avExt = 1000;
             } else {
                 avShort = 2;
                 avMed = 2;
@@ -2380,7 +2381,7 @@ public class WeaponPanel extends PicMap implements ListSelectionListener, Action
                 avExt = 4;
             }
         } else if (ammoType.getAmmoType() == AmmoType.AmmoTypeEnum.WHITE_SHARK) {
-            if (ammoType.hasFlag(AmmoType.F_SANTA_ANNA)) {
+            if (ammoType.hasFlag(AmmoType.F_SANTA_ANA)) {
                 avShort = 100;
                 avMed = 100;
                 avLong = 100;

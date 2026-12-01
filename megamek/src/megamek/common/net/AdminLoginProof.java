@@ -38,8 +38,11 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Base64;
+import javax.crypto.AEADBadTagException;
+import javax.crypto.Cipher;
 import javax.crypto.Mac;
 import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -59,6 +62,9 @@ public final class AdminLoginProof {
 
     /** The lowest round count accepted from a key file or a server, so a tampered value cannot weaken the key. */
     public static final int MINIMUM_ITERATIONS = 100_000;
+
+    /** Master passwords shorter than this are refused by the setup command and the Server Admin dialog. */
+    public static final int MINIMUM_PASSWORD_LENGTH = 8;
 
     /** Length of the salt and of the one-time challenge, in bytes. */
     public static final int RANDOM_BYTES = 16;
@@ -140,6 +146,106 @@ public final class AdminLoginProof {
      */
     public static boolean matches(byte[] expected, byte[] given) {
         return MessageDigest.isEqual(expected, given);
+    }
+
+    /** Letters and digits a setup code is made of: no 0/O or 1/I, so it can be read off a log without mistakes. */
+    private static final String SETUP_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+    /** Characters in a setup code: 16 from a 32-character alphabet is 80 random bits. */
+    public static final int SETUP_CODE_LENGTH = 16;
+
+    private static final String SEAL_ALGORITHM = "AES/GCM/NoPadding";
+    private static final int SEAL_IV_BYTES = 12;
+    private static final int SEAL_TAG_BITS = 128;
+
+    /**
+     * @return a new one-time setup code, in groups of four such as {@code K7QM-2XRV-9PLA-WT4C}
+     */
+    public static String newSetupCode() {
+        StringBuilder code = new StringBuilder();
+        for (int i = 0; i < SETUP_CODE_LENGTH; i++) {
+            if ((i > 0) && ((i % 4) == 0)) {
+                code.append('-');
+            }
+            code.append(SETUP_CODE_ALPHABET.charAt(RANDOM.nextInt(SETUP_CODE_ALPHABET.length())));
+        }
+        return code.toString();
+    }
+
+    /**
+     * Reduces a typed setup code to its letters and digits in upper case, so dashes, spaces and case do not matter.
+     */
+    public static char[] normalizeSetupCode(char[] typed) {
+        StringBuilder normalized = new StringBuilder();
+        for (char character : typed) {
+            if (Character.isLetterOrDigit(character)) {
+                normalized.append(Character.toUpperCase(character));
+            }
+        }
+        char[] result = new char[normalized.length()];
+        normalized.getChars(0, normalized.length(), result, 0);
+        normalized.setLength(0);
+        return result;
+    }
+
+    /**
+     * Derives the key that seals a new master password key during setup, from the setup code and the server's
+     * one-time challenge. The caller should clear the code array afterwards.
+     */
+    public static byte[] deriveSetupKey(char[] setupCode, byte[] challenge) {
+        char[] normalized = normalizeSetupCode(setupCode);
+        try {
+            return deriveKey(normalized, challenge, ITERATIONS);
+        } finally {
+            Arrays.fill(normalized, ' ');
+        }
+    }
+
+    /**
+     * Encrypts and authenticates data with AES-GCM, bound to the challenge so it cannot be replayed with another one.
+     *
+     * @return the random IV followed by the encrypted data, Base64 encoded
+     */
+    public static String seal(byte[] key, byte[] challenge, byte[] data) {
+        byte[] iv = new byte[SEAL_IV_BYTES];
+        RANDOM.nextBytes(iv);
+        try {
+            Cipher cipher = Cipher.getInstance(SEAL_ALGORITHM);
+            cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(SEAL_TAG_BITS, iv));
+            cipher.updateAAD(challenge);
+            byte[] sealed = cipher.doFinal(data);
+            byte[] message = new byte[iv.length + sealed.length];
+            System.arraycopy(iv, 0, message, 0, iv.length);
+            System.arraycopy(sealed, 0, message, iv.length, sealed.length);
+            return encode(message);
+        } catch (GeneralSecurityException exception) {
+            throw new IllegalStateException("AES-GCM is not available in this Java runtime", exception);
+        }
+    }
+
+    /**
+     * Opens what {@link #seal} made.
+     *
+     * @return the data
+     *
+     * @throws IllegalArgumentException when the key or challenge is wrong or the message was changed
+     */
+    public static byte[] open(byte[] key, byte[] challenge, String sealed) {
+        byte[] message = decode(sealed);
+        if (message.length <= SEAL_IV_BYTES) {
+            throw new IllegalArgumentException("Sealed data is too short");
+        }
+        try {
+            Cipher cipher = Cipher.getInstance(SEAL_ALGORITHM);
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"),
+                  new GCMParameterSpec(SEAL_TAG_BITS, message, 0, SEAL_IV_BYTES));
+            cipher.updateAAD(challenge);
+            return cipher.doFinal(message, SEAL_IV_BYTES, message.length - SEAL_IV_BYTES);
+        } catch (AEADBadTagException exception) {
+            throw new IllegalArgumentException("Sealed data does not match the key", exception);
+        } catch (GeneralSecurityException exception) {
+            throw new IllegalStateException("AES-GCM is not available in this Java runtime", exception);
+        }
     }
 
     public static String encode(byte[] bytes) {

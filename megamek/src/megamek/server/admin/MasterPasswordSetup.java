@@ -40,6 +40,7 @@ import java.util.Arrays;
 import java.util.Locale;
 
 import megamek.client.ui.Messages;
+import megamek.common.net.AdminLoginProof;
 import megamek.logging.MMLogger;
 
 /**
@@ -51,7 +52,7 @@ public final class MasterPasswordSetup {
     private static final MMLogger LOGGER = MMLogger.create(MasterPasswordSetup.class);
 
     /** Shorter master passwords are refused. */
-    public static final int MINIMUM_LENGTH = 8;
+    public static final int MINIMUM_LENGTH = AdminLoginProof.MINIMUM_PASSWORD_LENGTH;
 
     /** Reads one line from the owner, hidden or shown as typed. */
     public interface Terminal {

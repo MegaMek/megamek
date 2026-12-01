@@ -36,6 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -178,5 +180,93 @@ class AdminAccessTest {
 
         assertEquals(AdminAccess.Result.WRONG, logIn(CONNECTION, ADDRESS, MASTER));
         assertEquals(AdminAccess.Result.ACCEPTED, logIn(CONNECTION, ADDRESS, "Brand-New-Master"));
+    }
+
+    /** Answers a setup challenge the way the client does, from the typed code and the new master password. */
+    private AdminAccess.Result setUp(int connId, String address, String typedCode, String newPassword) {
+        AdminAccess.SetupChallenge challenge = access.setupChallenge(connId, address).orElseThrow();
+        byte[] sealKey = AdminLoginProof.deriveSetupKey(typedCode.toCharArray(), challenge.challenge());
+        byte[] newKey = AdminLoginProof.deriveKey(newPassword.toCharArray(), challenge.newKeySalt(),
+              challenge.iterations());
+        return access.setup(connId, address, AdminLoginProof.seal(sealKey, challenge.challenge(), newKey));
+    }
+
+    private String startSetupWithoutMasterPassword() {
+        currentKey = Optional.empty();
+        return access.startSetup(newKey -> currentKey = Optional.of(newKey)).orElseThrow();
+    }
+
+    @Test
+    void theRightSetupCodeSetsTheMasterPasswordAndMakesTheConnectionAdmin() {
+        String code = startSetupWithoutMasterPassword();
+        assertTrue(access.isSetupAvailable());
+
+        // dashes, spaces and case do not matter when the code is typed
+        String typed = code.toLowerCase(Locale.ROOT).replace("-", " ");
+        assertEquals(AdminAccess.Result.ACCEPTED, setUp(CONNECTION, ADDRESS, typed, "Brand-New-Master"));
+
+        assertTrue(access.isAdmin(CONNECTION));
+        assertTrue(access.hasMasterPassword());
+        assertFalse(access.isSetupAvailable());
+        // the new master password now logs in, from another connection
+        assertEquals(AdminAccess.Result.ACCEPTED, logIn(CONNECTION + 1, ADDRESS, "Brand-New-Master"));
+    }
+
+    @Test
+    void aWrongSetupCodeSavesNothingAndCountsTowardTheLockout() {
+        startSetupWithoutMasterPassword();
+
+        for (int attempt = 1; attempt < AdminAccess.MAXIMUM_FAILURES; attempt++) {
+            assertEquals(AdminAccess.Result.WRONG,
+                  setUp(CONNECTION, ADDRESS, "AAAA-BBBB-CCCC-DDD" + attempt, "Brand-New-Master"));
+        }
+        assertEquals(AdminAccess.Result.LOCKED_OUT,
+              setUp(CONNECTION, ADDRESS, "AAAA-BBBB-CCCC-DDDD", "Brand-New-Master"));
+
+        assertFalse(access.hasMasterPassword());
+        assertFalse(access.isAdmin(CONNECTION));
+        assertTrue(access.setupChallenge(CONNECTION, ADDRESS).isEmpty());
+    }
+
+    @Test
+    void aChangedSealedKeyIsRefused() {
+        String code = startSetupWithoutMasterPassword();
+        AdminAccess.SetupChallenge challenge = access.setupChallenge(CONNECTION, ADDRESS).orElseThrow();
+        byte[] sealKey = AdminLoginProof.deriveSetupKey(code.toCharArray(), challenge.challenge());
+        byte[] sealed = AdminLoginProof.decode(AdminLoginProof.seal(sealKey, challenge.challenge(), new byte[32]));
+        sealed[sealed.length - 1] ^= 1;
+
+        assertEquals(AdminAccess.Result.WRONG,
+              access.setup(CONNECTION, ADDRESS, AdminLoginProof.encode(sealed)));
+        assertFalse(access.hasMasterPassword());
+    }
+
+    @Test
+    void aFailedSaveLeavesTheSetupOpen() {
+        currentKey = Optional.empty();
+        String code = access.startSetup(newKey -> {
+            throw new IOException("disk full");
+        }).orElseThrow();
+
+        assertEquals(AdminAccess.Result.SAVE_FAILED, setUp(CONNECTION, ADDRESS, code, "Brand-New-Master"));
+
+        assertFalse(access.isAdmin(CONNECTION));
+        assertTrue(access.isSetupAvailable());
+    }
+
+    @Test
+    void thereIsNoSetupWhenAMasterPasswordExists() {
+        assertTrue(access.startSetup(newKey -> currentKey = Optional.of(newKey)).isEmpty());
+
+        assertFalse(access.isSetupAvailable());
+        assertTrue(access.setupChallenge(CONNECTION, ADDRESS).isEmpty());
+        assertEquals(AdminAccess.Result.SETUP_UNAVAILABLE, access.setup(CONNECTION, ADDRESS, "anything"));
+    }
+
+    @Test
+    void setupCodesAreLongAndReadable() {
+        String code = AdminLoginProof.newSetupCode();
+
+        assertTrue(code.matches("[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){3}"), code);
     }
 }

@@ -127,6 +127,8 @@ public class DedicatedServer {
             return;
         }
         server.setMasterPasswordKeySource(() -> readMasterPasswordKey(masterPasswordPath));
+        server.startAdminSetup(key -> MasterPasswordFile.write(masterPasswordPath, key))
+              .ifPresent(DedicatedServer::announceSetupCode);
 
         if (parser.getSaveGameFileName() != null) {
             loadStartupGame(server, resolver.getSaveGameFile(), parser.getSaveGameFileName());
@@ -182,6 +184,18 @@ public class DedicatedServer {
         }
         logger.info("Started scenario {}. Players claim a faction by connecting with exactly its name: {}",
               lookup.file().getAbsolutePath(), describeWaitingPlayers(server));
+    }
+
+    /**
+     * Shows the one-time admin setup code in the server log and on the server's console (so {@code docker logs}
+     * shows it too). Only someone who can read these can set the master password from the game.
+     */
+    private static void announceSetupCode(String code) {
+        String message = "[Admin] This server has no master password. To set one from the game, connect, open File > "
+              + "Server Admin and enter this one-time setup code: " + code + " (It stops working once a master "
+              + "password is set. You can also set it on this computer with -set_master_password.)";
+        logger.warn(message);
+        System.out.println(message);
     }
 
     /**

@@ -122,8 +122,75 @@ public final class AdminLoginHandler {
             }
             case NO_CHALLENGE -> server.sendServerChat(connId, Messages.getString("AdminLogin.expired"));
             case NO_MASTER_PASSWORD -> server.sendServerChat(connId, Messages.getString("AdminLogin.noMasterPassword"));
+            case SETUP_UNAVAILABLE, SAVE_FAILED -> server.sendServerChat(connId,
+                  Messages.getString("AdminLogin.expired"));
         }
         sendStatus(connId);
+    }
+
+    /**
+     * Answers {@link PacketCommand#ADMIN_SETUP_REQUEST}: sends a setup challenge, or says why there is none.
+     *
+     * @param address the connection's network address
+     */
+    public void requestSetup(int connId, @Nullable String address) {
+        if (!access.isSetupAvailable()) {
+            sendStatus(connId);
+            server.sendServerChat(connId, Messages.getString("AdminLogin.setupUnavailable"));
+            return;
+        }
+        long secondsLeft = access.secondsLockedOut(address);
+        if (secondsLeft > 0) {
+            sendStatus(connId);
+            server.sendServerChat(connId, Messages.getString("AdminLogin.lockedOut", minutes(secondsLeft)));
+            return;
+        }
+        Optional<AdminAccess.SetupChallenge> challenge = access.setupChallenge(connId, address);
+        if (challenge.isEmpty()) {
+            sendStatus(connId);
+            return;
+        }
+        server.send(connId, new Packet(PacketCommand.ADMIN_SETUP_CHALLENGE,
+              AdminLoginProof.encode(challenge.get().newKeySalt()), challenge.get().iterations(),
+              AdminLoginProof.encode(challenge.get().challenge())));
+    }
+
+    /**
+     * Checks {@link PacketCommand#ADMIN_SETUP}.
+     *
+     * @param address the connection's network address
+     * @param sealed  the sealed key from the packet
+     */
+    public void setup(int connId, @Nullable String address, @Nullable Object sealed) {
+        AdminAccess.Result result = access.setup(connId, address, (sealed instanceof String text) ? text : null);
+        String name = playerName(connId);
+        switch (result) {
+            case ACCEPTED -> {
+                LOGGER.info("[Admin] {} (connection {}, {}) set the master password with the setup code and is now "
+                      + "the server admin", name, connId, address);
+                server.sendServerChat(Messages.getString("AdminLogin.setupDone", name));
+            }
+            case WRONG -> {
+                LOGGER.warn("[Admin] Wrong setup code from {} (connection {}, {})", name, connId, address);
+                server.sendServerChat(connId, Messages.getString("AdminLogin.wrongSetupCode"));
+            }
+            case LOCKED_OUT -> {
+                LOGGER.warn("[Admin] {} is locked out of the admin setup after too many wrong setup codes "
+                      + "(last try by {}, connection {})", address, name, connId);
+                server.sendServerChat(connId, Messages.getString("AdminLogin.lockedOut",
+                      minutes(access.secondsLockedOut(address))));
+            }
+            case SAVE_FAILED -> {
+                LOGGER.error("[Admin] The master password key file could not be saved; setup stays open");
+                server.sendServerChat(connId, Messages.getString("AdminLogin.setupFailed"));
+            }
+            case SETUP_UNAVAILABLE -> server.sendServerChat(connId,
+                  Messages.getString("AdminLogin.setupUnavailable"));
+            case NO_CHALLENGE, NO_MASTER_PASSWORD -> server.sendServerChat(connId,
+                  Messages.getString("AdminLogin.expired"));
+        }
+        // every client learns that the server now has a master password and no setup
+        server.getGame().getPlayersList().forEach(player -> sendStatus(player.getId()));
     }
 
     /**
@@ -140,7 +207,7 @@ public final class AdminLoginHandler {
      */
     public void sendStatus(int connId) {
         server.send(connId, new Packet(PacketCommand.ADMIN_STATUS, access.isAdmin(connId),
-              access.hasMasterPassword()));
+              access.hasMasterPassword(), access.isSetupAvailable()));
     }
 
     private static long minutes(long seconds) {

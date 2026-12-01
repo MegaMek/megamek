@@ -346,10 +346,25 @@ public enum PacketCommand {
      */
     ADMIN_LOGIN,
     /**
-     * A Server to Client packet telling one client whether it is the server admin now, and whether the server has a
-     * master password at all.
+     * A Server to Client packet telling one client whether it is the server admin now, whether the server has a
+     * master password at all, and whether the master password can be set up from the game with a setup code.
      */
-    ADMIN_STATUS;
+    ADMIN_STATUS,
+    /**
+     * A Client to Server packet asking to set the master password with the setup code. It carries nothing; the server
+     * answers with {@link #ADMIN_SETUP_CHALLENGE}, or with {@link #ADMIN_STATUS} when setup is not open.
+     */
+    ADMIN_SETUP_REQUEST,
+    /**
+     * A Server to Client packet with a one-time setup challenge: the salt for the new master password key (Base64),
+     * its round count, and the challenge (Base64).
+     */
+    ADMIN_SETUP_CHALLENGE,
+    /**
+     * A Client to Server packet answering {@link #ADMIN_SETUP_CHALLENGE}: the new master password key sealed with a
+     * key made from the setup code (Base64). Neither the password nor the setup code is sent.
+     */
+    ADMIN_SETUP;
     //endregion Enum Declarations
 
     //region Boolean Comparison Methods

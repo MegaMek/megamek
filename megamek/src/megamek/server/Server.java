@@ -295,6 +295,8 @@ public class Server implements Runnable {
                 case CHAT:
                 case ADMIN_CHALLENGE_REQUEST:
                 case ADMIN_LOGIN:
+                case ADMIN_SETUP_REQUEST:
+                case ADMIN_SETUP:
                     // Some packets should be handled immediately
                     handle(rp.getConnectionId(), rp.getPacket());
                     break;
@@ -573,6 +575,18 @@ public class Server implements Runnable {
     public void setMasterPasswordKeySource(Supplier<Optional<MasterPasswordKey>> keySource) {
         adminAccess = new AdminAccess(keySource, System::currentTimeMillis);
         adminLoginHandler = new AdminLoginHandler(this, adminAccess);
+    }
+
+    /**
+     * Lets the master password be set from the game while the server has none, with a one-time setup code that only
+     * the server's log shows.
+     *
+     * @param writer saves the new master password key
+     *
+     * @return the setup code, or empty when the server already has a master password
+     */
+    public Optional<String> startAdminSetup(AdminAccess.KeyWriter writer) {
+        return adminAccess.startSetup(writer);
     }
 
     /**
@@ -1550,6 +1564,12 @@ public class Server implements Runnable {
                     break;
                 case ADMIN_LOGIN:
                     adminLoginHandler.login(connId, addressOf(connId), packet.getObject(0));
+                    break;
+                case ADMIN_SETUP_REQUEST:
+                    adminLoginHandler.requestSetup(connId, addressOf(connId));
+                    break;
+                case ADMIN_SETUP:
+                    adminLoginHandler.setup(connId, addressOf(connId), packet.getObject(0));
                     break;
                 case CHAT:
                     String chat = packet.getStringValue(0);

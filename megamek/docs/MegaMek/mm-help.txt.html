@@ -91,11 +91,15 @@ plays to a bot.</li>
 <p>If the server has a password, loading a saved game or scenario needs it as the last word, for example
 <code>/load campaign/turn3 secret</code>. Names must stay inside the server's folders: names such as
 <code>../other</code> are refused. When you join, the server's welcome message says whether it has a password.</p>
-<p><b>Server admin.</b> The owner of a dedicated server can set a <b>master password</b> on the server computer by
-running MegaMek with <code>-set_master_password</code> in a terminal. It asks for the password twice (hidden unless
-you ask to see it); leaving both blank removes it. Only a key made from the password is saved, in
-<code>mmconf/master_password.key</code>, which only that computer account can read. A running server picks up the
-change at the next login.</p>
+<p><b>Server admin.</b> A dedicated server can have a <b>master password</b>, which makes its owner the server
+admin. The easiest way to set it: start the server, and when it has no master password it writes a one-time
+<b>setup code</b> to its log and console (on Docker, <code>docker logs</code> shows it). Connect, open
+<b>File &rarr; Server Admin...</b>, enter the setup code and the new master password twice. The code then stops
+working. Neither the code nor the password is sent over the network.</p>
+<p>The master password can also be set on the server computer by running MegaMek with
+<code>-set_master_password</code> in a terminal; leaving both entries blank removes it. Either way, only a key made
+from the password is saved, in <code>mmconf/master_password.key</code> (or the file named with
+<code>-master_password_file</code>), which only that computer account can read.</p>
 <p>To become the admin, type <code>/admin masterpassword</code> in the chat, or use <b>File &rarr; Server Admin...</b>.
 The master password never leaves your computer: your client only proves to the server that it knows it. Everyone is
 told who the admin is, and admin rights end when you disconnect. Five wrong master passwords from one address lock it

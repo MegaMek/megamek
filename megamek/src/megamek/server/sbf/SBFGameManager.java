@@ -39,6 +39,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 
+import megamek.client.ui.Messages;
 import megamek.common.Player;
 import megamek.common.actions.EntityAction;
 import megamek.common.game.IGame;
@@ -58,6 +59,7 @@ import megamek.common.strategicBattleSystems.SBFTurn;
 import megamek.common.turns.TurnOrdered;
 import megamek.logging.MMLogger;
 import megamek.server.AbstractGameManager;
+import megamek.server.PacketProcessingException;
 import megamek.server.Server;
 import megamek.server.commands.ServerCommand;
 
@@ -97,16 +99,21 @@ public final class SBFGameManager extends AbstractGameManager implements SBFRule
                 case ENTITY_ATTACK:
                     receiveAttack(packet, connId);
                     break;
-                default:
+                case PLAYER_READY:
+                case REQUEST_GAME_SETTINGS:
                     break;
+                default:
+                    throw new PacketProcessingException(Messages.getString("Server.packet.unhandledCommand",
+                          packet.command()));
             }
         } catch (InvalidPacketDataException e) {
-            logger.error("Invalid packet data:", e);
+            throw new PacketProcessingException(Messages.getString("Server.packet.invalidCommand", packet.command()),
+                  e);
+        } finally {
+            logger.info("Leaving handle packet: {}", packet.command());
+            logger.info(pendingPackets);
+            sendPendingPackets();
         }
-
-        logger.info("Leaving handle packet: {}", packet.command());
-        logger.info(pendingPackets);
-        sendPendingPackets();
     }
 
     /**
@@ -174,6 +181,7 @@ public final class SBFGameManager extends AbstractGameManager implements SBFRule
 
     @Override
     public void handleCfrPacket(Server.ReceivedPacket rp) {
+        throw new PacketProcessingException(Messages.getString("Server.packet.cfrUnsupported"));
     }
 
     @Override
@@ -435,16 +443,19 @@ public final class SBFGameManager extends AbstractGameManager implements SBFRule
             movePath.restore(game);
             Optional<SBFFormation> formationInfo = game.getFormation(movePath.getEntityId());
             if (formationInfo.isEmpty()) {
-                logger.error("Malformed packet {}", packet);
-                return;
+                throw new PacketProcessingException(Messages.getString("Server.packet.moveUnknownFormation"));
             }
             SBFTurn turn = game.getTurn();
             if ((turn == null) || !turn.isValid(connId, formationInfo.get(), game)) {
                 logger.error("It is not player {}'s turn! ", connId);
-                return;
+                throw new PacketProcessingException(Messages.getString("Server.packet.moveNotFormationTurn"));
             }
 
-            movementProcessor.processMovement(movePath, formationInfo.get());
+            if (!movementProcessor.processMovement(movePath, formationInfo.get())) {
+                throw new PacketProcessingException(Messages.getString("Server.packet.moveRejected"));
+            }
+        } else {
+            throw new PacketProcessingException(Messages.getString("Server.packet.moveMissingPath"));
         }
     }
 
@@ -533,14 +544,14 @@ public final class SBFGameManager extends AbstractGameManager implements SBFRule
         if (formationInfo.isEmpty() ||
               !attacks.stream().map(EntityAction::getEntityId).allMatch(id -> id == formationId)) {
             logger.error("Invalid formation ID or diverging attacker IDs");
-            repeatTurn(connId); // TODO: This is untested; questionable if this can save a game after an error
-            return;
+            repeatTurn(connId);
+            throw new PacketProcessingException(Messages.getString("Server.packet.attackInvalidFormation"));
         }
 
         for (EntityAction action : attacks) {
             if (!validateEntityAction(action, connId)) {
                 repeatTurn(connId);
-                return;
+                throw new PacketProcessingException(Messages.getString("Server.packet.attackNotFormationTurn"));
             }
         }
 
@@ -550,7 +561,7 @@ public final class SBFGameManager extends AbstractGameManager implements SBFRule
               !getGame().getPhase().isTargeting() &&
               !getGame().getPhase().isOffboard()) {
             logger.error("Server got attack packet in wrong phase");
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.attackWrongPhase"));
         }
 
         // looks like mostly everything's okay

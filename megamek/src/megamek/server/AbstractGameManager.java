@@ -33,6 +33,7 @@
 
 package megamek.server;
 
+import megamek.client.ui.Messages;
 import megamek.common.Player;
 import megamek.common.enums.GamePhase;
 import megamek.common.game.IGame;
@@ -88,6 +89,9 @@ public abstract class AbstractGameManager implements IGameManager {
             return;
         }
         if (packet.command() == PacketCommand.PLAYER_READY) {
+            if (getGame().getPlayer(connId) == null) {
+                throw new PacketProcessingException(Messages.getString("Server.packet.playerReadyUnknownPlayer"));
+            }
             try {
                 receivePlayerDone(packet, connId);
                 if (getGame().getPlayer(connId) != null) {
@@ -95,7 +99,7 @@ public abstract class AbstractGameManager implements IGameManager {
                     checkReady();
                 }
             } catch (InvalidPacketDataException e) {
-                logger.error("Invalid packet data:", e);
+                throw new PacketProcessingException(Messages.getString("Server.packet.invalidPlayerReady"), e);
             }
         }
     }

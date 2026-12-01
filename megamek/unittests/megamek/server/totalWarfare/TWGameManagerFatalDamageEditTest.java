@@ -142,6 +142,7 @@ class TWGameManagerFatalDamageEditTest {
     @Test
     void skipsDestructionCheckInTheLounge() {
         game.setPhase(GamePhase.LOUNGE);
+        game.addEntity(mek);
         mek.setInternal(IArmorState.ARMOR_DESTROYED, Mek.LOC_CENTER_TORSO);
 
         sendEntityUpdate();

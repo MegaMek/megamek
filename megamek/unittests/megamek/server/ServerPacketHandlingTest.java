@@ -37,17 +37,21 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import java.io.IOException;
 
+import megamek.client.ui.Messages;
 import megamek.common.Player;
 import megamek.common.game.Game;
+import megamek.common.game.GameChecksum;
 import megamek.common.net.connections.AbstractConnection;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.Packet;
@@ -128,5 +132,59 @@ class ServerPacketHandlingTest {
         verify(sendingConnection).send(argThat(response ->
               response.command() == PacketCommand.PACKET_CONFIRMATION
                     && response.getObject(0).equals(packetNumber)));
+    }
+
+    @Test
+    void aRejectedPacketReceivesAFailureResponse() {
+        server = spy(server);
+        AbstractConnection sendingConnection = mock(AbstractConnection.class);
+        doReturn(sendingConnection).when(server).getConnection(TEST_CONNECTION_ID);
+        doThrow(new PacketProcessingException(Messages.getString("Server.packet.moveRejected")))
+                    .when(gameManager).handlePacket(anyInt(), any());
+        long packetNumber = 43L;
+
+        server.handle(TEST_CONNECTION_ID,
+                    new Packet(PacketCommand.ENTITY_MOVE, 1, null).withPacketNumber(packetNumber));
+
+        verify(sendingConnection).send(argThat(response ->
+                    response.command() == PacketCommand.PACKET_FAILURE
+                          && response.getObject(0).equals(packetNumber)
+                          && response.getObject(1).equals(Messages.getString("Server.packet.moveRejected"))));
+    }
+
+    @Test
+    void aGameLoadWithAMismatchedChecksumIsRejectedBeforeReplacingTheGame() {
+        server = spy(server);
+        AbstractConnection sendingConnection = mock(AbstractConnection.class);
+        doReturn(sendingConnection).when(server).getConnection(TEST_CONNECTION_ID);
+        clearInvocations(gameManager);
+        long packetNumber = 44L;
+
+        server.handle(TEST_CONNECTION_ID,
+              new Packet(PacketCommand.LOAD_GAME, new Game(), "incorrect checksum").withPacketNumber(packetNumber));
+
+        verify(sendingConnection).send(argThat(response ->
+              response.command() == PacketCommand.PACKET_FAILURE
+                    && response.getObject(0).equals(packetNumber)
+                    && response.getObject(1).equals(Messages.getString("Server.gameLoadChecksumMismatch"))));
+        verify(gameManager, never()).setGame(any(Game.class));
+    }
+
+    @Test
+    void aGameLoadWithAMatchingChecksumIsConfirmed() throws IOException {
+        server = spy(server);
+        AbstractConnection sendingConnection = mock(AbstractConnection.class);
+        doReturn(sendingConnection).when(server).getConnection(TEST_CONNECTION_ID);
+        Game receivedGame = new Game();
+        long packetNumber = 45L;
+
+        server.handle(TEST_CONNECTION_ID,
+              new Packet(PacketCommand.LOAD_GAME, receivedGame, GameChecksum.sha256(receivedGame))
+                    .withPacketNumber(packetNumber));
+
+        verify(sendingConnection).send(argThat(response ->
+              response.command() == PacketCommand.PACKET_CONFIRMATION
+                    && response.getObject(0).equals(packetNumber)));
+        verify(gameManager).setGame(receivedGame);
     }
 }

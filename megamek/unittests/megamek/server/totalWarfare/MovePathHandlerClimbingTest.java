@@ -34,6 +34,7 @@ package megamek.server.totalWarfare;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -69,6 +70,7 @@ import megamek.common.units.Entity;
 import megamek.common.units.EntityMovementMode;
 import megamek.common.units.EntityMovementType;
 import megamek.common.units.Mek;
+import megamek.server.PacketProcessingException;
 import megamek.utils.ServerFactory;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -81,6 +83,7 @@ import org.mockito.ArgumentCaptor;
 public class MovePathHandlerClimbingTest extends GameBoardTestCase {
 
     private TWGameManager lastMovementManager;
+    private Mek lastMovedMek;
 
     static {
         initializeBoard("BOARD_5_FLOOR_BUILDING", """
@@ -686,6 +689,7 @@ public class MovePathHandlerClimbingTest extends GameBoardTestCase {
         getGame().addPlayer(0, player);
 
         Mek mek = createClimbableMek();
+        lastMovedMek = mek;
         mek.setOwner(player);
         MovePath movePath = getMovePathFor(mek, 0, EntityMovementMode.BIPED, steps);
 
@@ -698,15 +702,16 @@ public class MovePathHandlerClimbingTest extends GameBoardTestCase {
 
     @Test
     void walkingToEdgeThenSteppingOffStopsAtTheEdgeAndReturnsTheIllegalHex() throws Exception {
-        Mek mek = sendClimbingMoveWithoutLeaping("BOARD_WALK_THEN_DROP_4",
-              MoveStepType.CLIMB_MODE_ON,
-              MoveStepType.FORWARDS,
-              MoveStepType.FORWARDS);
+        assertThrows(PacketProcessingException.class,
+              () -> sendClimbingMoveWithoutLeaping("BOARD_WALK_THEN_DROP_4",
+                    MoveStepType.CLIMB_MODE_ON,
+                    MoveStepType.FORWARDS,
+                    MoveStepType.FORWARDS));
 
-        assertEquals(new Coords(0, 1), mek.getPosition(),
+        assertEquals(new Coords(0, 1), lastMovedMek.getPosition(),
               "The Mek walks to the edge but must not walk down the 4-level drop.");
-        assertEquals(0, mek.getElevation(), "The Mek stays standing on the cliff top.");
-        assertFalse(mek.isClimbing(), "Nothing about this move is a climb.");
+        assertEquals(0, lastMovedMek.getElevation(), "The Mek stays standing on the cliff top.");
+        assertFalse(lastMovedMek.isClimbing(), "Nothing about this move is a climb.");
         verify(lastMovementManager).sendServerChat(0,
               Messages.getString("MovementDisplay.serverRejectedIllegalStep", "0103"));
     }

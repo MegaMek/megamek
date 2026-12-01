@@ -75,6 +75,7 @@ import megamek.common.commandLine.AbstractCommandLineParser.ParseException;
 import megamek.common.equipment.Minefield;
 import megamek.common.equipment.ObjectiveMarker;
 import megamek.common.game.Game;
+import megamek.common.game.GameChecksum;
 import megamek.common.game.IGame;
 import megamek.common.icons.Camouflage;
 import megamek.common.loaders.MapSettings;
@@ -1544,15 +1545,23 @@ public class Server implements Runnable {
                     break;
                 case LOAD_GAME:
                     try {
-                        sendServerChat(getPlayer(connId).getName() + " loaded a new game.");
-                        Game receivedGame = (Game) packet.getObject(0);
-                        if (receivedGame != null) {
-                            receivedGame.initializeAfterLoad();
+                        if (!(packet.getObject(0) instanceof Game receivedGame)
+                              || !(packet.getObject(1) instanceof String expectedChecksum)) {
+                            throw new PacketProcessingException(Messages.getString("Server.gameLoadChecksumMissing"));
                         }
+                        if (!GameChecksum.sha256(receivedGame).equals(expectedChecksum)) {
+                            throw new PacketProcessingException(Messages.getString("Server.gameLoadChecksumMismatch"));
+                        }
+                        receivedGame.initializeAfterLoad();
+                        sendServerChat(getPlayer(connId).getName() + " loaded a new game.");
                         setGame(receivedGame);
                         for (AbstractConnection conn : connections) {
                             sendCurrentInfo(conn.getId());
                         }
+                    } catch (PacketProcessingException e) {
+                        LOGGER.warn("Rejected game load from connection {}: {}", connId, e.getMessage());
+                        succeeded = false;
+                        failureMessage = e.getMessage();
                     } catch (Exception e) {
                         LOGGER.error(e, "Error loading save game sent from client");
                         succeeded = false;
@@ -1572,6 +1581,11 @@ public class Server implements Runnable {
             LOGGER.error("Invalid packet data:", invalidPacketData);
             succeeded = false;
             failureMessage = invalidPacketData.getMessage();
+        } catch (PacketProcessingException rejectedPacket) {
+            LOGGER.warn("Rejected {} packet from connection {}: {}",
+                  packet.command(), connId, rejectedPacket.getMessage());
+            succeeded = false;
+            failureMessage = rejectedPacket.getMessage();
         } catch (RuntimeException handlerFailure) {
             // A packet handler that throws must not take the thread down with it. Both callers of this method
             // run on threads the server cannot lose: the packet pump, whose loop would end and leave the server

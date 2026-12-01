@@ -40,9 +40,9 @@ import megamek.logging.MMLogger;
 record SBFMovementProcessor(SBFGameManager gameManager) implements SBFGameManagerHelper {
     private static final MMLogger logger = MMLogger.create(SBFMovementProcessor.class);
 
-    void processMovement(SBFMovePath movePath, SBFFormation formation) {
+    boolean processMovement(SBFMovePath movePath, SBFFormation formation) {
         if (!validatePermitted(movePath, formation)) {
-            return;
+            return false;
         }
 
         formation.setPosition(movePath.getLastPosition());
@@ -50,6 +50,7 @@ record SBFMovementProcessor(SBFGameManager gameManager) implements SBFGameManage
         formation.setDone(true);
         gameManager.sendUnitUpdate(formation);
         gameManager.endCurrentTurn(formation);
+        return true;
     }
 
     private boolean validatePermitted(SBFMovePath movePath, SBFFormation formation) {

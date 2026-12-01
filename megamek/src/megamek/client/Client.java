@@ -52,6 +52,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.zip.GZIPInputStream;
+import javax.swing.SwingUtilities;
 
 import jakarta.annotation.Nullable;
 import megamek.MMConstants;
@@ -99,6 +100,7 @@ import megamek.common.force.Forces;
 import megamek.common.game.BotHonorReport;
 import megamek.common.game.ForcedWithdrawalReports;
 import megamek.common.game.Game;
+import megamek.common.game.GameChecksum;
 import megamek.common.game.GameTurn;
 import megamek.common.game.IGame;
 import megamek.common.game.InitiativeRoll;
@@ -1794,7 +1796,41 @@ public class Client extends AbstractClient {
      * Send mode-change data to the server
      */
     public void sendModeChange(int nEntity, int nEquip, int nMode) {
-        send(new Packet(PacketCommand.ENTITY_MODE_CHANGE, nEntity, nEquip, nMode));
+        sendModeChange(nEntity, nEquip, nMode, false);
+    }
+
+    private void sendModeChange(int entityId, int equipmentId, int mode, boolean retried) {
+        Packet modeChange = new Packet(PacketCommand.ENTITY_MODE_CHANGE, entityId, equipmentId, mode);
+        send(modeChange, response -> {
+            if (response.command() != PacketCommand.PACKET_FAILURE) {
+                return;
+            }
+            if (!retried) {
+                LOGGER.warn("Equipment mode change for entity {} equipment {} was rejected; retrying once",
+                      entityId, equipmentId);
+                notifyModeChangeFailure(entityId, equipmentId, "Client.modeChangeRetrying");
+                sendModeChange(entityId, equipmentId, mode, true);
+                return;
+            }
+
+            notifyModeChangeFailure(entityId, equipmentId, "Client.modeChangeFailed");
+            LOGGER.error("Equipment mode change for entity {} equipment {} failed after retry: {}",
+                  entityId, equipmentId, response.getObject(1));
+        });
+    }
+
+    private void notifyModeChangeFailure(int entityId, int equipmentId, String messageKey) {
+        if (isBot()) {
+            return;
+        }
+        Entity entity = game.getEntity(entityId);
+        Mounted<?> mounted = (entity == null) ? null : entity.getEquipment(equipmentId);
+        String equipmentName = (mounted == null)
+              ? Messages.getString("Client.modeChangeUnknownEquipment")
+              : mounted.getName();
+        String message = Messages.getString(messageKey, equipmentName);
+        SwingUtilities.invokeLater(() -> game.fireGameEvent(new GameToastEvent(this,
+              GameToastEvent.Level.ERROR, message, entityId)));
     }
 
     /**
@@ -1958,8 +1994,10 @@ public class Client extends AbstractClient {
                 gzi = is;
             }
 
+            Game loadedGame = (Game) SerializationHelper.getLoadSaveGameXStream().fromXML(gzi);
+            String checksum = GameChecksum.sha256(loadedGame);
             game.reset();
-            send(new Packet(PacketCommand.LOAD_GAME, SerializationHelper.getLoadSaveGameXStream().fromXML(gzi)));
+            send(new Packet(PacketCommand.LOAD_GAME, loadedGame, checksum));
         } catch (Exception ex) {
             String message = String.format("Can't find the local savegame %s", f);
             LOGGER.error(ex, message);

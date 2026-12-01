@@ -69,21 +69,21 @@ public class DedicatedServer {
             return;
         }
 
-        Path masterPasswordPath = (parser.getMasterPasswordFile() == null)
+        Path keyFile = (parser.getMasterPasswordFile() == null)
               ? MasterPasswordFile.DEFAULT_PATH
               : Path.of(parser.getMasterPasswordFile());
         try {
-            boolean hasMasterPassword = MasterPasswordFile.read(masterPasswordPath).isPresent();
+            boolean hasMasterPassword = MasterPasswordFile.read(keyFile).isPresent();
             if (hasMasterPassword) {
                 logger.info("[Admin] Admin login is on (master password key file {})",
-                      masterPasswordPath.toAbsolutePath());
+                      keyFile.toAbsolutePath());
             } else {
                 logger.info("[Admin] Admin login is off: there is no master password key file at {}. Set one with "
-                      + "-set_master_password.", masterPasswordPath.toAbsolutePath());
+                      + "-set_master_password.", keyFile.toAbsolutePath());
             }
         } catch (IllegalArgumentException | IOException e) {
             logger.error("Could not read the master password key file {}: {}. Set the master password again with "
-                  + "-set_master_password.", masterPasswordPath.toAbsolutePath(), e.getMessage());
+                  + "-set_master_password.", keyFile.toAbsolutePath(), e.getMessage());
             System.exit(1);
             return;
         }
@@ -126,8 +126,8 @@ public class DedicatedServer {
             logger.error("Error: could not start server at localhost:{}", resolver.port, ex);
             return;
         }
-        server.setMasterPasswordKeySource(() -> readMasterPasswordKey(masterPasswordPath));
-        server.startAdminSetup(key -> MasterPasswordFile.write(masterPasswordPath, key))
+        server.setMasterPasswordKeySource(() -> readMasterPasswordKey(keyFile));
+        server.startAdminSetup(key -> MasterPasswordFile.write(keyFile, key))
               .ifPresent(DedicatedServer::announceSetupCode);
 
         if (parser.getSaveGameFileName() != null) {

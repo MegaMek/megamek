@@ -122,8 +122,9 @@ public final class AdminLoginHandler {
             }
             case NO_CHALLENGE -> server.sendServerChat(connId, Messages.getString("AdminLogin.expired"));
             case NO_MASTER_PASSWORD -> server.sendServerChat(connId, Messages.getString("AdminLogin.noMasterPassword"));
-            case SETUP_UNAVAILABLE, SAVE_FAILED -> server.sendServerChat(connId,
-                  Messages.getString("AdminLogin.expired"));
+            // a login never gives these; they belong to the setup
+            case SETUP_UNAVAILABLE -> server.sendServerChat(connId, Messages.getString("AdminLogin.expired"));
+            case SAVE_FAILED -> server.sendServerChat(connId, Messages.getString("AdminLogin.expired"));
         }
         sendStatus(connId);
     }
@@ -186,8 +187,9 @@ public final class AdminLoginHandler {
             }
             case SETUP_UNAVAILABLE -> server.sendServerChat(connId,
                   Messages.getString("AdminLogin.setupUnavailable"));
-            case NO_CHALLENGE, NO_MASTER_PASSWORD -> server.sendServerChat(connId,
-                  Messages.getString("AdminLogin.expired"));
+            case NO_CHALLENGE -> server.sendServerChat(connId, Messages.getString("AdminLogin.expired"));
+            // the setup never gives this; it says SETUP_UNAVAILABLE instead
+            case NO_MASTER_PASSWORD -> server.sendServerChat(connId, Messages.getString("AdminLogin.expired"));
         }
         // every client learns that the server now has a master password and no setup
         server.getGame().getPlayersList().forEach(player -> sendStatus(player.getId()));

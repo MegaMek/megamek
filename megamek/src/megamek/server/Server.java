@@ -142,7 +142,7 @@ public class Server implements Runnable {
     }
 
     private class PacketPump implements Runnable {
-        boolean shouldStop;
+        volatile boolean shouldStop;
 
         PacketPump() {
             shouldStop = false;
@@ -155,19 +155,25 @@ public class Server implements Runnable {
         @Override
         public void run() {
             while (!shouldStop) {
-                while (!packetQueue.isEmpty()) {
-                    ReceivedPacket rp = packetQueue.poll();
+                ReceivedPacket rp;
+                // Checking for packets and waiting for them under one lock: a packet queued between an unlocked check
+                // and the wait was left unhandled until the next one came, and a game of bots only, whose last Done
+                // of a phase is the only packet due, waited for it forever
+                synchronized (packetQueue) {
+                    while (packetQueue.isEmpty() && !shouldStop) {
+                        try {
+                            packetQueue.wait();
+                        } catch (InterruptedException ignored) {
+                            // If we are interrupted, just keep going, generally this happens after we are signalled
+                            // to stop.
+                        }
+                    }
+                    rp = packetQueue.poll();
+                }
+                if (rp != null) {
                     synchronized (serverLock) {
                         handle(rp.getConnectionId(), rp.getPacket());
                     }
-                }
-
-                try {
-                    synchronized (packetQueue) {
-                        packetQueue.wait();
-                    }
-                } catch (InterruptedException ignored) {
-                    // If we are interrupted, just keep going, generally this happens after we are signalled to stop.
                 }
             }
         }

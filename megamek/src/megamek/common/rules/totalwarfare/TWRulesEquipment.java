@@ -33,6 +33,12 @@ package megamek.common.rules.totalwarfare;
  * affiliated with Microsoft.
  */
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.Vector;
+
 import megamek.common.CriticalSlot;
 import megamek.common.Report;
 import megamek.common.board.Coords;
@@ -45,12 +51,6 @@ import megamek.common.rolls.TargetRoll;
 import megamek.common.rules.RulesEquipment;
 import megamek.common.units.Entity;
 import megamek.common.units.Mek;
-
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedList;
-import java.util.List;
-import java.util.Vector;
 
 public class TWRulesEquipment extends RulesEquipment {
     /**
@@ -158,7 +158,7 @@ public class TWRulesEquipment extends RulesEquipment {
     public ArrayList<Coords> getECMCoordsAffected(Coords a, Coords b) {
         return Coords.intervening(a, b);
     }
-    
+
     /**
      * What are the ECM ranges other than angel.
      * ECM ranges.
@@ -234,7 +234,7 @@ public class TWRulesEquipment extends RulesEquipment {
         return !checkECM ||
               !ComputeECM.isAffectedByECM(entity, position, position);
     }
-    
+
     /**
      * Is there an init bonus for the command console or tripod tech officer?
      * Command console and tech officer return bonus to init.
@@ -318,4 +318,10 @@ public class TWRulesEquipment extends RulesEquipment {
      */
     @Override
     public boolean blueShieldStealth(boolean activeBlueShield) { return false; }
+
+    /** TO:AUE p. 90 gives the Watchdog the Clan light active probe. */
+    @Override
+    public int getWatchdogProbeRange() {
+        return 3;
+    }
 }

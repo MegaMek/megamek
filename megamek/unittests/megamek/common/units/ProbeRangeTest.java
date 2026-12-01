@@ -39,6 +39,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import megamek.common.equipment.EquipmentType;
 import megamek.common.equipment.Sensor;
 import megamek.common.game.Game;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.core.CoreRulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -82,5 +85,20 @@ class ProbeRangeTest {
     @Test
     void testAClanActiveProbeStillReachesFiveHexes() throws Exception {
         assertEquals(5, mekCarrying(Sensor.CLAN_AP).getBAPRange());
+    }
+
+    @Test
+    void testWatchdogProbeRangeDependsOnRuleset() throws Exception {
+        RulesManager originalRulesManager = Game.rulesManager;
+        try {
+            Game.rulesManager = new CoreRulesManager();
+            Entity mek = mekCarrying(Sensor.WATCHDOG);
+            assertEquals(5, mek.getBAPRange());
+
+            Game.rulesManager = new TWRulesManager();
+            assertEquals(3, mek.getBAPRange());
+        } finally {
+            Game.rulesManager = originalRulesManager;
+        }
     }
 }

@@ -62,6 +62,7 @@ class HonorReportRelayTest {
     private static final int BOT_ID = 0;
     private static final int HUMAN_ID = 1;
 
+
     private TWGameManager gameManager;
 
     @BeforeEach

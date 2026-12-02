@@ -39,6 +39,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import java.io.File;
+import java.lang.reflect.Constructor;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Vector;
@@ -54,6 +55,7 @@ import megamek.client.ui.clientGUI.CommonMenuBar;
 import megamek.client.ui.clientGUI.MegaMekGUI;
 import megamek.client.ui.dialogs.unitDisplay.UnitDisplayDialog;
 import megamek.client.ui.dialogs.unitDisplay.UnitDisplayPanel;
+import megamek.client.ui.dialogs.unitDisplay.WeaponPanel;
 import megamek.client.ui.util.MegaMekController;
 import megamek.common.Player;
 import megamek.common.actions.EntityAction;
@@ -113,6 +115,10 @@ class SimultaneousFiringNetworkTest {
         protected boolean keepGameLog() {
             return false;
         }
+
+        /** Report icons are never shown here, and unit images cannot be built on a machine without a screen. */
+        @Override
+        protected void cacheImgTag(Entity entity) {}
 
         @Override
         protected void handlePacket(Packet packet) {
@@ -248,14 +254,20 @@ class SimultaneousFiringNetworkTest {
                     + System.lineSeparator() + String.join(System.lineSeparator(), eventLog));
     }
 
-    private FiringDisplay createFiringDisplay(Peer peer) {
+    private FiringDisplay createFiringDisplay(Peer peer) throws ReflectiveOperationException {
         ClientGUI gui = mock(ClientGUI.class);
         gui.controller = mock(MegaMekController.class);
         when(gui.getClient()).thenReturn(peer);
         when(gui.getMenuBar()).thenReturn(mock(CommonMenuBar.class));
         when(gui.getUnitDisplayDialog()).thenReturn(mock(UnitDisplayDialog.class));
-        // A real unit display, so the turn-start code that fills in the weapon panel runs as it does in a game
-        UnitDisplayPanel unitDisplay = new UnitDisplayPanel(gui);
+        // A real weapon panel, so the turn-start code that fills it in runs as it does in a game. The rest of the
+        // unit display is mocked: its other tabs build AWT components that cannot be created without a screen.
+        UnitDisplayPanel unitDisplay = mock(UnitDisplayPanel.class);
+        when(unitDisplay.getClientGUI()).thenReturn(gui);
+        Constructor<WeaponPanel> weaponPanelConstructor =
+              WeaponPanel.class.getDeclaredConstructor(UnitDisplayPanel.class, Client.class);
+        weaponPanelConstructor.setAccessible(true);
+        unitDisplay.wPan = weaponPanelConstructor.newInstance(unitDisplay, peer);
         when(gui.getUnitDisplay()).thenReturn(unitDisplay);
         FiringDisplay display = new FiringDisplay(gui);
         peer.getGame().addGameListener(new GameListenerAdapter() {

@@ -42,6 +42,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Vector;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
@@ -94,7 +95,8 @@ class SimultaneousFiringNetworkTest {
     private static final String BOARD = "size 24 17\nend\n";
 
     private final List<Peer> peers = new ArrayList<>();
-    private final List<String> eventLog = new ArrayList<>();
+    /** Written on the Swing thread, where clients handle packets, and read on the test thread. */
+    private final List<String> eventLog = new CopyOnWriteArrayList<>();
     private Server server;
     private MockedStatic<MegaMekGUI> mockedMegaMekGUI;
 
@@ -240,10 +242,10 @@ class SimultaneousFiringNetworkTest {
                 }
             }
         });
-        eventLog.forEach(System.out::println);
-
+        // The event log is only printed when the test fails, as part of the failure message
         assertEquals(List.of(), lostAttacks,
-              "these players lost their declared attack when Bob fired out of turn order");
+              () -> "these players lost their declared attack when Bob fired out of turn order:"
+                    + System.lineSeparator() + String.join(System.lineSeparator(), eventLog));
     }
 
     private FiringDisplay createFiringDisplay(Peer peer) {
@@ -267,7 +269,7 @@ class SimultaneousFiringNetworkTest {
         return display;
     }
 
-    private synchronized void log(Peer peer, String message) {
+    private void log(Peer peer, String message) {
         eventLog.add("[SimFireHarness] " + peer.getName() + ": " + message);
     }
 

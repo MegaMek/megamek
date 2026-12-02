@@ -36,6 +36,7 @@ package megamek.common.verifier;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.StringTokenizer;
 
 import jakarta.xml.bind.annotation.XmlElement;
@@ -279,33 +280,43 @@ public class TestXMLOption implements TestEntityOption {
     @XmlType
     private static class WeightCeiling {
         @XmlElement
+        @XmlJavaTypeAdapter(CeilAdapter.class)
         Ceil engine = Ceil.HALF_TON;
 
         @XmlElement
+        @XmlJavaTypeAdapter(CeilAdapter.class)
         Ceil structure = Ceil.HALF_TON;
 
         @XmlElement
+        @XmlJavaTypeAdapter(CeilAdapter.class)
         Ceil armor = Ceil.HALF_TON;
 
         @XmlElement
+        @XmlJavaTypeAdapter(CeilAdapter.class)
         Ceil controls = Ceil.HALF_TON;
 
         @XmlElement
+        @XmlJavaTypeAdapter(CeilAdapter.class)
         Ceil weapons = Ceil.TON;
 
         @XmlElement(name = "targcomp")
+        @XmlJavaTypeAdapter(CeilAdapter.class)
         Ceil targComp = Ceil.TON;
 
         @XmlElement
+        @XmlJavaTypeAdapter(CeilAdapter.class)
         Ceil turret = Ceil.HALF_TON;
 
         @XmlElement
+        @XmlJavaTypeAdapter(CeilAdapter.class)
         Ceil lifting = Ceil.HALF_TON;
 
         @XmlElement(name = "poweramp")
+        @XmlJavaTypeAdapter(CeilAdapter.class)
         Ceil powerAmp = Ceil.HALF_TON;
 
         @XmlElement
+        @XmlJavaTypeAdapter(CeilAdapter.class)
         Ceil gyro = Ceil.HALF_TON;
 
         WeightCeiling() {
@@ -387,5 +398,40 @@ public class TestXMLOption implements TestEntityOption {
             return list;
         }
 
+    }
+
+    /**
+     * Reads a {@link Ceil} value leniently, ignoring case, surrounding whitespace, and any underscores, spaces or
+     * hyphens. This keeps older configuration files working, such as the {@code UnitVerifierOptions.xml} shipped
+     * before September 2025 which used {@code HALFTON} instead of {@code HALF_TON}. Values that still don't match
+     * a constant are read as {@code null} and later replaced by {@link #restoreInvalidWeightCeilings()}.
+     */
+    static class CeilAdapter extends XmlAdapter<String, Ceil> {
+
+        @Override
+        public Ceil unmarshal(String value) {
+            if (value == null) {
+                return null;
+            }
+            String normalized = normalize(value);
+            if (normalized.isEmpty()) {
+                return null;
+            }
+            for (Ceil ceil : Ceil.values()) {
+                if (normalize(ceil.name()).equals(normalized)) {
+                    return ceil;
+                }
+            }
+            return null;
+        }
+
+        @Override
+        public String marshal(Ceil value) {
+            return (value == null) ? null : value.name();
+        }
+
+        private static String normalize(String value) {
+            return value.replaceAll("[\\s_-]", "").toUpperCase(Locale.ROOT);
+        }
     }
 }

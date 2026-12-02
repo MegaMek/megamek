@@ -162,7 +162,7 @@ class EntityVerifierTest {
               <entityverifier>
                   <mek>
                       <ceilWeight>
-                          <structure>Half Ton</structure>
+                          <structure>NOT_A_CEIL</structure>
                       </ceilWeight>
                   </mek>
               </entityverifier>
@@ -171,10 +171,71 @@ class EntityVerifierTest {
         EntityVerifier raw = (EntityVerifier) jc.createUnmarshaller()
               .unmarshal(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
 
-        // Confirms the underlying problem: JAXB silently turns an unknown value into null
+        // Confirms the underlying problem: an unrecognized value is silently read as null
         assertNull(raw.mekOption.getWeightCeilingStructure());
 
         assertEquals(List.of("structure"), raw.mekOption.restoreInvalidWeightCeilings());
         assertEquals(Ceil.HALF_TON, raw.mekOption.getWeightCeilingStructure());
+    }
+
+    @Test
+    void testLegacySpellingFromPre2025ConfigIsAccepted() throws Exception {
+        // UnitVerifierOptions.xml shipped before September 2025 used HALFTON instead of HALF_TON
+        // (see MegaMek/megameklab#2458)
+        String xml = """
+              <entityverifier>
+                  <mek>
+                      <ceilWeight>
+                          <engine>HALFTON</engine>
+                          <structure>HALFTON</structure>
+                          <armor>HALFTON</armor>
+                          <controls>HALFTON</controls>
+                          <weapons>TON</weapons>
+                          <targcomp>TON</targcomp>
+                          <gyro>HALFTON</gyro>
+                      </ceilWeight>
+                  </mek>
+                  <tank>
+                      <ceilWeight>
+                          <engine>HALFTON</engine>
+                          <turret>HALFTON</turret>
+                          <lifting>HALFTON</lifting>
+                          <poweramp>HALFTON</poweramp>
+                      </ceilWeight>
+                  </tank>
+              </entityverifier>
+              """;
+        JAXBContext jc = JAXBContext.newInstance(EntityVerifier.class);
+        EntityVerifier raw = (EntityVerifier) jc.createUnmarshaller()
+              .unmarshal(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+
+        // Read directly, with nothing needing to be restored
+        assertTrue(raw.mekOption.restoreInvalidWeightCeilings().isEmpty());
+        assertTrue(raw.tankOption.restoreInvalidWeightCeilings().isEmpty());
+        assertEquals(Ceil.HALF_TON, raw.mekOption.getWeightCeilingEngine());
+        assertEquals(Ceil.HALF_TON, raw.mekOption.getWeightCeilingStructure());
+        assertEquals(Ceil.HALF_TON, raw.mekOption.getWeightCeilingGyro());
+        assertEquals(Ceil.TON, raw.mekOption.getWeightCeilingWeapons());
+        assertEquals(Ceil.HALF_TON, raw.tankOption.getWeightCeilingTurret());
+        assertEquals(Ceil.HALF_TON, raw.tankOption.getWeightCeilingPowerAmp());
+    }
+
+    @Test
+    void testCeilAdapterIsLenientButRejectsUnknownValues() {
+        TestXMLOption.CeilAdapter adapter = new TestXMLOption.CeilAdapter();
+        assertEquals(Ceil.HALF_TON, adapter.unmarshal("HALF_TON"));
+        assertEquals(Ceil.HALF_TON, adapter.unmarshal("HALFTON"));
+        assertEquals(Ceil.HALF_TON, adapter.unmarshal("  half_ton  "));
+        assertEquals(Ceil.HALF_TON, adapter.unmarshal("Half Ton"));
+        assertEquals(Ceil.QUARTER_TON, adapter.unmarshal("quarter-ton"));
+        assertEquals(Ceil.TENTH_TON, adapter.unmarshal("TENTHTON"));
+        assertEquals(Ceil.TON, adapter.unmarshal("ton"));
+        assertEquals(Ceil.KILO, adapter.unmarshal("KILO"));
+        assertNull(adapter.unmarshal("NOT_A_CEIL"));
+        assertNull(adapter.unmarshal("HALF"));
+        assertNull(adapter.unmarshal(""));
+        assertNull(adapter.unmarshal("   "));
+        assertNull(adapter.unmarshal(null));
+        assertEquals("HALF_TON", adapter.marshal(Ceil.HALF_TON));
     }
 }

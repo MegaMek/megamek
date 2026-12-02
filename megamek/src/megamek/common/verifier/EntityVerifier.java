@@ -39,7 +39,9 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.text.NumberFormat;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import jakarta.xml.bind.JAXBContext;
@@ -117,18 +119,54 @@ public class EntityVerifier implements MekSummaryCache.Listener {
 
         instance = new EntityVerifier();
 
-        try {
-            JAXBContext jc = JAXBContext.newInstance(EntityVerifier.class);
-
-            Unmarshaller um = jc.createUnmarshaller();
-            InputStream is = new FileInputStream(config);
-            instance = (EntityVerifier) um.unmarshal(MMXMLUtility.createSafeXmlSource(is));
+        try (InputStream is = new FileInputStream(config)) {
+            instance = load(is);
         } catch (Exception e) {
             String message = String.format("Error loading XML for entity verifier: %s", e.getMessage());
             logger.error(e, message);
         }
 
         return instance;
+    }
+
+    /**
+     * Reads an EntityVerifier configuration from XML. Any weight ceiling value that cannot be read (for example a
+     * misspelled or empty value in a hand-edited file) is replaced with its default and a warning is logged, rather
+     * than being left {@code null} and causing a crash later during unit weight calculations.
+     *
+     * @param is the XML configuration to read
+     *
+     * @return the EntityVerifier with the configuration loaded from XML
+     *
+     * @throws Exception if the XML cannot be parsed at all
+     */
+    static EntityVerifier load(InputStream is) throws Exception {
+        JAXBContext jc = JAXBContext.newInstance(EntityVerifier.class);
+        Unmarshaller um = jc.createUnmarshaller();
+        EntityVerifier verifier = (EntityVerifier) um.unmarshal(MMXMLUtility.createSafeXmlSource(is));
+        verifier.restoreInvalidWeightCeilings();
+        return verifier;
+    }
+
+    private void restoreInvalidWeightCeilings() {
+        restoreInvalidWeightCeilings("mek", mekOption);
+        restoreInvalidWeightCeilings("protomek", protomekOption);
+        restoreInvalidWeightCeilings("tank", tankOption);
+        restoreInvalidWeightCeilings("aero", aeroOption);
+        restoreInvalidWeightCeilings("ba", baOption);
+        restoreInvalidWeightCeilings("infantry", infOption);
+    }
+
+    private static void restoreInvalidWeightCeilings(String section, TestXMLOption option) {
+        if (option == null) {
+            return;
+        }
+        List<String> restored = option.restoreInvalidWeightCeilings();
+        if (!restored.isEmpty()) {
+            logger.warn("{}: invalid or empty <ceilWeight> value(s) in section <{}>: {}. Using default value(s) "
+                  + "instead. Valid values are: {}", CONFIG_FILENAME, section, String.join(", ", restored),
+                  Arrays.toString(Ceil.values()));
+        }
     }
 
     public boolean checkEntity(Entity entity, String fileString, boolean verbose) {

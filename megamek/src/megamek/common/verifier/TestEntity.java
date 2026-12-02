@@ -195,7 +195,7 @@ public abstract class TestEntity implements TestEntityOption {
 
     @Override
     public Ceil getWeightCeilingStructure() {
-        if (options.getWeightCeilingEngine() == null) {
+        if (options.getWeightCeilingStructure() == null) {
             throw new CeilNotProvidedForWeightException();
         }
 

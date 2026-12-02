@@ -37,10 +37,16 @@ package megamek.common.verifier;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 
+import jakarta.xml.bind.JAXBContext;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -80,5 +86,95 @@ class EntityVerifierTest {
         assertTrue(result.aeroOption.showFailedEquip());
         assertEquals(0, result.aeroOption.getTargetingComputerCrits());
         assertEquals(70, result.aeroOption.getPrintSize());
+    }
+
+    private static EntityVerifier loadFromString(String xml) throws Exception {
+        try (InputStream is = new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8))) {
+            return EntityVerifier.load(is);
+        }
+    }
+
+    @Test
+    void testInvalidWeightCeilingsAreRestoredToDefaults() throws Exception {
+        String xml = """
+              <entityverifier>
+                  <mek>
+                      <ceilWeight>
+                          <engine>Half Ton</engine>
+                          <structure></structure>
+                          <armor>half_ton</armor>
+                          <controls>HALF_TON</controls>
+                          <weapons>NOT_A_CEIL</weapons>
+                          <targcomp>TON</targcomp>
+                          <gyro>   </gyro>
+                      </ceilWeight>
+                  </mek>
+                  <tank>
+                      <ceilWeight>
+                          <turret>BAD</turret>
+                          <lifting>BAD</lifting>
+                          <poweramp>BAD</poweramp>
+                      </ceilWeight>
+                  </tank>
+              </entityverifier>
+              """;
+
+        EntityVerifier result = loadFromString(xml);
+
+        assertEquals(Ceil.HALF_TON, result.mekOption.getWeightCeilingEngine());
+        assertEquals(Ceil.HALF_TON, result.mekOption.getWeightCeilingStructure());
+        assertEquals(Ceil.HALF_TON, result.mekOption.getWeightCeilingArmor());
+        assertEquals(Ceil.HALF_TON, result.mekOption.getWeightCeilingControls());
+        assertEquals(Ceil.TON, result.mekOption.getWeightCeilingWeapons());
+        assertEquals(Ceil.TON, result.mekOption.getWeightCeilingTargComp());
+        assertEquals(Ceil.HALF_TON, result.mekOption.getWeightCeilingGyro());
+
+        assertEquals(Ceil.HALF_TON, result.tankOption.getWeightCeilingTurret());
+        assertEquals(Ceil.HALF_TON, result.tankOption.getWeightCeilingLifting());
+        assertEquals(Ceil.HALF_TON, result.tankOption.getWeightCeilingPowerAmp());
+    }
+
+    @Test
+    void testValidNonDefaultWeightCeilingsAreKept() throws Exception {
+        String xml = """
+              <entityverifier>
+                  <protomek>
+                      <ceilWeight>
+                          <engine>KILO</engine>
+                          <structure>KILO</structure>
+                          <armor>KILO</armor>
+                      </ceilWeight>
+                  </protomek>
+              </entityverifier>
+              """;
+
+        EntityVerifier result = loadFromString(xml);
+
+        assertEquals(Ceil.KILO, result.protomekOption.getWeightCeilingEngine());
+        assertEquals(Ceil.KILO, result.protomekOption.getWeightCeilingStructure());
+        assertEquals(Ceil.KILO, result.protomekOption.getWeightCeilingArmor());
+        assertTrue(result.protomekOption.restoreInvalidWeightCeilings().isEmpty());
+    }
+
+    @Test
+    void testRestoreInvalidWeightCeilingsReportsRestoredValues() throws Exception {
+        String xml = """
+              <entityverifier>
+                  <mek>
+                      <ceilWeight>
+                          <structure>Half Ton</structure>
+                      </ceilWeight>
+                  </mek>
+              </entityverifier>
+              """;
+        JAXBContext jc = JAXBContext.newInstance(EntityVerifier.class);
+        EntityVerifier raw = (EntityVerifier) jc.createUnmarshaller()
+              .unmarshal(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+
+        // Confirms the underlying problem: JAXB silently turns an unknown value into null
+        assertNull(raw.mekOption.getWeightCeilingStructure());
+
+        assertEquals(List.of("structure"), raw.mekOption.restoreInvalidWeightCeilings());
+        assertEquals(Ceil.HALF_TON, raw.mekOption.getWeightCeilingStructure());
     }
 }

@@ -214,6 +214,21 @@ public class TestXMLOption implements TestEntityOption {
         return printSize;
     }
 
+    /**
+     * Replaces any weight ceiling that could not be read from the XML configuration (and is therefore
+     * {@code null}) with its default value, so that a hand-edited or damaged configuration file cannot cause
+     * crashes when unit weights are calculated.
+     *
+     * @return the XML tag names of the weight ceilings that were restored to their defaults; empty if all were valid
+     */
+    public List<String> restoreInvalidWeightCeilings() {
+        if (weightCeiling == null) {
+            weightCeiling = new WeightCeiling();
+            return List.of("ceilWeight");
+        }
+        return weightCeiling.restoreInvalidValues();
+    }
+
     public String printIgnoredFailedEquip() {
         System.out.println("--->printIgnoredFailedEquip");
         StringBuilder sb = new StringBuilder();
@@ -294,6 +309,59 @@ public class TestXMLOption implements TestEntityOption {
         Ceil gyro = Ceil.HALF_TON;
 
         WeightCeiling() {
+        }
+
+        /**
+         * Replaces any weight ceiling that is {@code null} with its default value. JAXB sets an enum field to
+         * {@code null} without reporting an error when the XML contains a value that doesn't match a {@link Ceil}
+         * constant (e.g. {@code Half Ton} or an empty tag).
+         *
+         * @return the XML tag names of the values that were restored to their defaults
+         */
+        List<String> restoreInvalidValues() {
+            WeightCeiling defaults = new WeightCeiling();
+            List<String> restored = new ArrayList<>();
+            if (engine == null) {
+                engine = defaults.engine;
+                restored.add("engine");
+            }
+            if (structure == null) {
+                structure = defaults.structure;
+                restored.add("structure");
+            }
+            if (armor == null) {
+                armor = defaults.armor;
+                restored.add("armor");
+            }
+            if (controls == null) {
+                controls = defaults.controls;
+                restored.add("controls");
+            }
+            if (weapons == null) {
+                weapons = defaults.weapons;
+                restored.add("weapons");
+            }
+            if (targComp == null) {
+                targComp = defaults.targComp;
+                restored.add("targcomp");
+            }
+            if (turret == null) {
+                turret = defaults.turret;
+                restored.add("turret");
+            }
+            if (lifting == null) {
+                lifting = defaults.lifting;
+                restored.add("lifting");
+            }
+            if (powerAmp == null) {
+                powerAmp = defaults.powerAmp;
+                restored.add("poweramp");
+            }
+            if (gyro == null) {
+                gyro = defaults.gyro;
+                restored.add("gyro");
+            }
+            return restored;
         }
     }
 

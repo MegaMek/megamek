@@ -6919,16 +6919,11 @@ public abstract class Mek extends Entity implements Fortifiable, RubbleClearer, 
 
     @Override
     public boolean isCrippled(boolean checkCrew) {
-        if (countInternalDamagedLimbs() >= 3) {
-            LOGGER.debug("{} CRIPPLED: 3+ limbs have taken internals.", getDisplayName());
+        if (countInternalDamagedLimbs() >= 2 && (getInternal(LOC_LEFT_LEG) <= 0 || getInternal(LOC_RIGHT_LEG) <= 0)) {
+            LOGGER.debug("{} CRIPPLED: 2+ limbs have taken internals, one of which is a leg.", getDisplayName());
             return true;
         }
-
-        if (countInternalDamagedTorsos() >= 2) {
-            LOGGER.debug("{} CRIPPLED: 2+ torsos have taken internals.", getDisplayName());
-            return true;
-        }
-
+        
         if (isLocationBad(LOC_LEFT_TORSO)) {
             LOGGER.debug("{} CRIPPLED: Left Torso destroyed.", getDisplayName());
             return true;
@@ -6945,39 +6940,6 @@ public abstract class Mek extends Entity implements Fortifiable, RubbleClearer, 
 
         }
 
-        if ((getEngineHits() >= 1) && (getGyroHits() >= 1)) {
-            LOGGER.debug("{} CRIPPLED: Engine + Gyro hit.", getDisplayName());
-            return true;
-        }
-
-        if (getHitCriticalSlots(CriticalSlot.TYPE_SYSTEM, SYSTEM_SENSORS, LOC_HEAD) > 1) {
-            // If the cockpit isn't torso-mounted, we're done; if it is, we
-            // need to look at the CT sensor slot as well.
-            if ((getCockpitType() != COCKPIT_TORSO_MOUNTED)
-                  || (getHitCriticalSlots(CriticalSlot.TYPE_SYSTEM,
-                  SYSTEM_SENSORS, LOC_CENTER_TORSO) > 0)) {
-                LOGGER.debug("{} CRIPPLED: Sensors destroyed.", getDisplayName());
-                return true;
-            }
-        }
-
-        if (checkCrew && (getCrew() != null) && (getCrew().getHits() >= 4)) {
-            LOGGER.debug("{} CRIPPLED: Pilot has taken 4+ damage.", getDisplayName());
-            return true;
-        }
-
-        // If this is not a military unit, we don't care about weapon status.
-        if (!isMilitary()) {
-            return false;
-        }
-
-        // no weapons can fire anymore, can cause no more than 5 points of
-        // combined weapons damage,
-        // or has no weapons with range greater than 5 hexes
-        if (!hasViableWeapons()) {
-            LOGGER.debug("{} CRIPPLED: has no more viable weapons.", getDisplayName());
-            return true;
-        }
         return false;
     }
 

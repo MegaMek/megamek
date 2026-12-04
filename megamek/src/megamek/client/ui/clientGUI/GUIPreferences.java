@@ -90,6 +90,8 @@ public class GUIPreferences extends PreferenceStoreProxy {
     public static final String ADVANCED_SHOW_BOT_ARTILLERY_HEATMAP = "AdvancedShowBotArtilleryHeatMap";
     public static final String ADVANCED_NO_SAVE_NAG = "AdvancedNoSaveNag";
     public static final String ADVANCED_SAVE_LOBBY_ON_START = "AdvancedSaveLobbyOnStart";
+    // Shows the Scenario Editor button on the main menu; off until the editor is complete
+    public static final String ADVANCED_SHOW_SCENARIO_EDITOR = "AdvancedShowScenarioEditor";
     public static final String ADVANCED_LOBBY_BACKUPS_TO_KEEP = "AdvancedLobbyBackupsToKeep";
 
     /* --End advanced settings-- */
@@ -601,6 +603,7 @@ public class GUIPreferences extends PreferenceStoreProxy {
         store.setDefault(RULER_DIAGRAM_VISIBLE, true);
         setDefault(ADVANCED_NO_SAVE_NAG, false);
         store.setDefault(ADVANCED_SAVE_LOBBY_ON_START, false);
+        store.setDefault(ADVANCED_SHOW_SCENARIO_EDITOR, false);
         store.setDefault(ADVANCED_LOBBY_BACKUPS_TO_KEEP, 5);
         store.setDefault(ADVANCED_MOVE_STEP_DELAY, 50);
         setDefault(ADVANCED_CHATBOX2_BACKCOLOR, DEFAULT_WHITE);
@@ -2016,6 +2019,11 @@ public class GUIPreferences extends PreferenceStoreProxy {
 
     public boolean getNoSaveNag() {
         return store.getBoolean(ADVANCED_NO_SAVE_NAG);
+    }
+
+    /** @return {@code true} when the main menu shows the Scenario Editor button */
+    public boolean getShowScenarioEditor() {
+        return store.getBoolean(ADVANCED_SHOW_SCENARIO_EDITOR);
     }
 
     public boolean getSaveLobbyOnStart() {

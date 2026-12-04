@@ -41,10 +41,21 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
 import java.net.SocketException;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Vector;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.zip.GZIPInputStream;
 
+import jakarta.annotation.Nullable;
+import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.events.AbstractConnectionEvent;
 import megamek.common.net.events.ConnectedEvent;
 import megamek.common.net.events.DisconnectedEvent;
@@ -63,6 +74,14 @@ public abstract class AbstractConnection {
 
     private static final PacketMarshallerFactory marshallerFactory = PacketMarshallerFactory.getInstance();
     private static final int DEFAULT_MARSHALLING = PacketMarshaller.NATIVE_SERIALIZATION_MARSHALING;
+    private static final long PACKET_RESPONSE_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(30);
+    private static final long PACKET_RETRY_DELAY_MILLIS = PACKET_RESPONSE_TIMEOUT_MILLIS / 2;
+    private static final ScheduledExecutorService PACKET_TIMEOUT_EXECUTOR =
+          Executors.newSingleThreadScheduledExecutor(runnable -> {
+              Thread thread = new Thread(runnable, "Packet Response Timeout");
+              thread.setDaemon(true);
+              return thread;
+          });
 
     private Socket socket;
     private int connectionId;
@@ -84,6 +103,14 @@ public abstract class AbstractConnection {
 
     /** Queue of Packets to send */
     private final SendQueue sendQueue = new SendQueue();
+
+    private final AtomicLong nextPacketNumber =
+          new AtomicLong(ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE / 2));
+    private final Map<Long, PacketCommand> pendingPackets = new ConcurrentHashMap<>();
+    private final Map<Long, Consumer<Packet>> packetResponseHandlers = new ConcurrentHashMap<>();
+    private final Map<Long, Packet> pendingPacketData = new ConcurrentHashMap<>();
+    private final Map<Long, Integer> pendingPacketRetries = new ConcurrentHashMap<>();
+    private final Map<Long, ScheduledFuture<?>> packetTimeouts = new ConcurrentHashMap<>();
 
     /** Connection listeners list */
     private final Vector<ConnectionListener> connectionListeners = new Vector<>();
@@ -168,6 +195,12 @@ public abstract class AbstractConnection {
     public void close() {
         synchronized (this) {
             LOGGER.info("Starting to close {}", getConnectionTypeText());
+            packetTimeouts.values().forEach(timeout -> timeout.cancel(false));
+            packetTimeouts.clear();
+            pendingPackets.clear();
+            pendingPacketData.clear();
+            pendingPacketRetries.clear();
+            packetResponseHandlers.clear();
             sendQueue.reportContents();
             sendQueue.finish();
             try {
@@ -231,19 +264,46 @@ public abstract class AbstractConnection {
      * connection's lock is released, so the disconnect listeners never run while holding it (issue #8668).
      */
     public void send(Packet packet) {
+        send(packet, null);
+    }
+
+    /**
+     * Sends a packet and invokes the optional handler when the peer confirms or rejects it.
+     *
+     * @return the packet number assigned to this packet
+     */
+    public long send(Packet packet, @Nullable Consumer<Packet> responseHandler) {
         boolean sent;
+        long packetNumber;
         synchronized (this) {
             try {
-                sendQueue.addPacket(new SendPacket(packet, this));
+                Packet numberedPacket = packet.withPacketNumber(nextPacketNumber.incrementAndGet());
+                packetNumber = numberedPacket.packetNumber();
+                if (!isPacketResponse(numberedPacket.command())) {
+                    pendingPackets.put(packetNumber, numberedPacket.command());
+                    pendingPacketData.put(packetNumber, numberedPacket);
+                    pendingPacketRetries.put(packetNumber, 0);
+                    if (responseHandler != null) {
+                        packetResponseHandlers.put(packetNumber, responseHandler);
+                    }
+                }
+                sendQueue.addPacket(new SendPacket(numberedPacket, this));
+                if (!isPacketResponse(numberedPacket.command())) {
+                    long delay = shouldRetryPacket(numberedPacket.command())
+                          ? PACKET_RETRY_DELAY_MILLIS : PACKET_RESPONSE_TIMEOUT_MILLIS;
+                    packetTimeouts.put(packetNumber, PACKET_TIMEOUT_EXECUTOR.schedule(
+                          () -> handlePacketTimeout(packetNumber), delay, TimeUnit.MILLISECONDS));
+                }
             } catch (Exception exception) {
                 LOGGER.error("Failed to send packet {}", packet, exception);
-                return;
+                return 0;
             }
             sent = sendQueuedPackets();
         }
         if (!sent) {
             close();
         }
+        return packetNumber;
     }
 
     /** Send the packet now, on a separate thread; This is the blocking call. */
@@ -368,7 +428,7 @@ public abstract class AbstractConnection {
             }
         } catch (Exception exception) {
             if (packet == null) {
-                LOGGER.error(exception, "{} had an error sending a null packet", getConnectionTypeText());
+                LOGGER.error(exception, getConnectionTypeText() + " had an error sending a null packet");
             } else {
                 LOGGER.error(exception,
                       "{} had an error sending command {}",
@@ -390,7 +450,101 @@ public abstract class AbstractConnection {
         InputStream in = np.isCompressed() ? new GZIPInputStream(bis) : bis;
         Packet packet = pm.unmarshall(in);
         if (packet != null) {
+            if (isPacketResponse(packet.command())) {
+                receivePacketResponse(packet);
+                return;
+            }
             processConnectionEvent(new PacketReceivedEvent(this, packet));
+        }
+    }
+
+    private boolean isPacketResponse(PacketCommand command) {
+        return command == PacketCommand.PACKET_CONFIRMATION || command == PacketCommand.PACKET_FAILURE;
+    }
+
+    private void receivePacketResponse(Packet packet) {
+        Object acknowledgedNumber = packet.getObject(0);
+        if (!(acknowledgedNumber instanceof Long packetNumber)) {
+            LOGGER.warn("Received malformed packet response {}", packet.command());
+            return;
+        }
+
+        PacketCommand acknowledgedCommand = pendingPackets.remove(packetNumber);
+        Consumer<Packet> responseHandler = packetResponseHandlers.remove(packetNumber);
+        pendingPacketData.remove(packetNumber);
+        pendingPacketRetries.remove(packetNumber);
+        ScheduledFuture<?> timeout = packetTimeouts.remove(packetNumber);
+        if (timeout != null) {
+            timeout.cancel(false);
+        }
+        if (acknowledgedCommand == null) {
+            LOGGER.warn("Received {} for unknown packet number {}", packet.command(), packetNumber);
+        } else if (packet.command() == PacketCommand.PACKET_FAILURE) {
+            LOGGER.error("Packet {} ({}) failed: {}", packetNumber, acknowledgedCommand, packet.getObject(1));
+        } else {
+            LOGGER.trace("Packet {} ({}) was confirmed", packetNumber, acknowledgedCommand);
+        }
+        if (responseHandler != null) {
+            try {
+                responseHandler.accept(packet);
+            } catch (RuntimeException handlerFailure) {
+                LOGGER.error(handlerFailure, "Response handler failed for packet " + packetNumber
+                      + " (" + acknowledgedCommand + ")");
+            }
+        }
+    }
+
+    private boolean shouldRetryPacket(PacketCommand command) {
+        return command == PacketCommand.LOAD_GAME || command == PacketCommand.SENDING_GAME_SETTINGS;
+    }
+
+    private void handlePacketTimeout(long packetNumber) {
+        Consumer<Packet> responseHandler;
+        PacketCommand command;
+        synchronized (this) {
+            command = pendingPackets.get(packetNumber);
+            Packet packet = pendingPacketData.get(packetNumber);
+            if (command == null || packet == null) {
+                return;
+            }
+
+            if (shouldRetryPacket(command) && pendingPacketRetries.getOrDefault(packetNumber, 0) == 0) {
+                pendingPacketRetries.put(packetNumber, 1);
+                packetTimeouts.put(packetNumber, PACKET_TIMEOUT_EXECUTOR.schedule(
+                      () -> handlePacketTimeout(packetNumber),
+                      PACKET_RESPONSE_TIMEOUT_MILLIS - PACKET_RETRY_DELAY_MILLIS,
+                      TimeUnit.MILLISECONDS));
+                LOGGER.warn("{} did not confirm packet {} ({}); retrying it",
+                      getConnectionTypeText(), packetNumber, command);
+                try {
+                    sendQueue.addPacket(new SendPacket(packet, this));
+                } catch (Exception exception) {
+                    LOGGER.error(exception, "Failed to retry packet " + packetNumber + " (" + command + ")");
+                    return;
+                }
+                if (!sendQueuedPackets()) {
+                    close();
+                }
+                return;
+            }
+
+            pendingPackets.remove(packetNumber);
+            pendingPacketData.remove(packetNumber);
+            pendingPacketRetries.remove(packetNumber);
+            packetTimeouts.remove(packetNumber);
+            responseHandler = packetResponseHandlers.remove(packetNumber);
+        }
+
+        String failureMessage = "No response received within 30 seconds";
+        LOGGER.error("{} timed out waiting for confirmation of packet {} ({})",
+              getConnectionTypeText(), packetNumber, command);
+        if (responseHandler != null) {
+            try {
+                responseHandler.accept(new Packet(PacketCommand.PACKET_FAILURE, packetNumber, failureMessage));
+            } catch (RuntimeException handlerFailure) {
+                LOGGER.error(handlerFailure, "Response timeout handler failed for packet " + packetNumber
+                      + " (" + command + ")");
+            }
         }
     }
 

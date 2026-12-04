@@ -35,7 +35,7 @@
 
 package megamek.client;
 
-import java.awt.Image;
+import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.BufferedOutputStream;
 import java.io.File;
@@ -46,10 +46,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.*;
+import java.util.List;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.zip.GZIPInputStream;
+import javax.swing.SwingUtilities;
 
 import jakarta.annotation.Nullable;
 import megamek.MMConstants;
@@ -97,6 +100,7 @@ import megamek.common.force.Forces;
 import megamek.common.game.BotHonorReport;
 import megamek.common.game.ForcedWithdrawalReports;
 import megamek.common.game.Game;
+import megamek.common.game.GameChecksum;
 import megamek.common.game.GameTurn;
 import megamek.common.game.IGame;
 import megamek.common.game.InitiativeRoll;
@@ -143,6 +147,7 @@ public class Client extends AbstractClient {
 
     private Set<BoardDimensions> availableSizes = new TreeSet<>();
     private AbstractSkillGenerator skillGenerator;
+    private String lastRequestedOptionsChecksum;
 
     // FIXME: Should ideally be located elsewhere; the client should handle data, not gfx or UI-related stuff:
     private TilesetManager tilesetManager;
@@ -412,6 +417,13 @@ public class Client extends AbstractClient {
      */
     public void sendGameOptions(String password, Vector<IBasicOption> options) {
         send(new Packet(PacketCommand.SENDING_GAME_SETTINGS, password, options));
+    }
+
+    /**
+     * Requests the current server game options and includes this client's checksum for comparison.
+     */
+    public void requestGameOptions() {
+        send(new Packet(PacketCommand.REQUEST_GAME_SETTINGS, GameOptions.checksumOf(game.getOptions())));
     }
 
     /**
@@ -1343,6 +1355,26 @@ public class Client extends AbstractClient {
 
                     if (options != null) {
                         game.setOptions(options);
+                        if ((packet.getObject(1) instanceof String serverChecksum)
+                            && !serverChecksum.equals(game.getOptions().getChecksum())) {
+                            if (!serverChecksum.equals(lastRequestedOptionsChecksum)) {
+                                LOGGER.warn("Received game options with checksum {}, expected {}; requesting a fresh "
+                                            + "copy",
+                                            options.getChecksum(), serverChecksum);
+                                lastRequestedOptionsChecksum = serverChecksum;
+                                requestGameOptions();
+                            } else {
+                                String message = Messages.getString("Client.gameOptionsSyncFailed");
+                                LOGGER.error("{} Client checksum: {}; server checksum: {}",
+                                             message, options.getChecksum(), serverChecksum);
+                                game.fireGameEvent(new GameToastEvent(this, GameToastEvent.Level.ERROR, message,
+                                                                      Entity.NONE));
+                            }
+                        } else {
+                            lastRequestedOptionsChecksum = null;
+                        }
+                    } else {
+                        throw new InvalidPacketDataException("Received null game options");
                     }
 
                     break;
@@ -1764,7 +1796,41 @@ public class Client extends AbstractClient {
      * Send mode-change data to the server
      */
     public void sendModeChange(int nEntity, int nEquip, int nMode) {
-        send(new Packet(PacketCommand.ENTITY_MODE_CHANGE, nEntity, nEquip, nMode));
+        sendModeChange(nEntity, nEquip, nMode, false);
+    }
+
+    private void sendModeChange(int entityId, int equipmentId, int mode, boolean retried) {
+        Packet modeChange = new Packet(PacketCommand.ENTITY_MODE_CHANGE, entityId, equipmentId, mode);
+        send(modeChange, response -> {
+            if (response.command() != PacketCommand.PACKET_FAILURE) {
+                return;
+            }
+            if (!retried) {
+                LOGGER.warn("Equipment mode change for entity {} equipment {} was rejected; retrying once",
+                      entityId, equipmentId);
+                notifyModeChangeFailure(entityId, equipmentId, "Client.modeChangeRetrying");
+                sendModeChange(entityId, equipmentId, mode, true);
+                return;
+            }
+
+            notifyModeChangeFailure(entityId, equipmentId, "Client.modeChangeFailed");
+            LOGGER.error("Equipment mode change for entity {} equipment {} failed after retry: {}",
+                  entityId, equipmentId, response.getObject(1));
+        });
+    }
+
+    private void notifyModeChangeFailure(int entityId, int equipmentId, String messageKey) {
+        if (isBot()) {
+            return;
+        }
+        Entity entity = game.getEntity(entityId);
+        Mounted<?> mounted = (entity == null) ? null : entity.getEquipment(equipmentId);
+        String equipmentName = (mounted == null)
+              ? Messages.getString("Client.modeChangeUnknownEquipment")
+              : mounted.getName();
+        String message = Messages.getString(messageKey, equipmentName);
+        SwingUtilities.invokeLater(() -> game.fireGameEvent(new GameToastEvent(this,
+              GameToastEvent.Level.ERROR, message, entityId)));
     }
 
     /**
@@ -1907,6 +1973,15 @@ public class Client extends AbstractClient {
     }
 
     /**
+     * Sends movement data and reports the server's acknowledgement.
+     */
+    public void moveEntity(int id,
+                           MovePath md,
+                           Consumer<Packet> responseHandler) {
+        send(new Packet(PacketCommand.ENTITY_MOVE, id, md), responseHandler);
+    }
+
+    /**
      * sends a load game file to the server
      */
     public void sendLoadGame(File f) {
@@ -1919,8 +1994,10 @@ public class Client extends AbstractClient {
                 gzi = is;
             }
 
+            Game loadedGame = (Game) SerializationHelper.getLoadSaveGameXStream().fromXML(gzi);
+            String checksum = GameChecksum.sha256(loadedGame);
             game.reset();
-            send(new Packet(PacketCommand.LOAD_GAME, SerializationHelper.getLoadSaveGameXStream().fromXML(gzi)));
+            send(new Packet(PacketCommand.LOAD_GAME, loadedGame, checksum));
         } catch (Exception ex) {
             String message = String.format("Can't find the local savegame %s", f);
             LOGGER.error(ex, message);

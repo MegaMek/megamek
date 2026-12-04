@@ -33,6 +33,7 @@
 package megamek.server.totalWarfare;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.File;
@@ -47,6 +48,7 @@ import megamek.common.net.packets.Packet;
 import megamek.common.units.Crew;
 import megamek.common.units.CrewType;
 import megamek.common.units.Entity;
+import megamek.server.PacketProcessingException;
 import megamek.server.Server;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -124,7 +126,8 @@ class EntityAddOwnershipTest {
 
     @Test
     void aPlayerMayNotAddUnitsForAnotherHuman() {
-        sendUnitFor(OTHER_HUMAN_CONNECTION, SENDER_CONNECTION);
+        assertThrows(PacketProcessingException.class,
+              () -> sendUnitFor(OTHER_HUMAN_CONNECTION, SENDER_CONNECTION));
         assertEquals(0, game.getEntitiesVector().size(), "handing your units to another player must be refused");
     }
 
@@ -156,7 +159,8 @@ class EntityAddOwnershipTest {
         entity.setCrew(new Crew(CrewType.SINGLE));
         // A player object the server never saw, which is what an id for a departed or invented player looks like.
         entity.setOwner(playerNamed(99, "Ghost"));
-        gameManager.handlePacket(SENDER_CONNECTION, new Packet(PacketCommand.ENTITY_ADD, List.of(entity)));
+        assertThrows(PacketProcessingException.class, () -> gameManager.handlePacket(SENDER_CONNECTION,
+              new Packet(PacketCommand.ENTITY_ADD, List.of(entity))));
         assertEquals(0, game.getEntitiesVector().size(), "an owner who is not in the game must be refused");
     }
 

@@ -328,7 +328,16 @@ public enum PacketCommand {
      * <p>Packet commands travel as their position in this list, so new commands must always be added at the end;
      * inserting one earlier would shift the handshake commands and break the version check against older builds.</p>
      */
-    PLAYER_REFUSED_DIFFERENT_VERSION;
+    PLAYER_REFUSED_DIFFERENT_VERSION,
+
+    /** A successful processing confirmation containing the acknowledged packet number. */
+    PACKET_CONFIRMATION,
+
+    /** A processing failure containing the failed packet number and an error message. */
+    PACKET_FAILURE,
+
+    /** A Client to Server packet requesting the current game options, optionally carrying the client's checksum. */
+    REQUEST_GAME_SETTINGS;
     //endregion Enum Declarations
 
     //region Boolean Comparison Methods

@@ -43,6 +43,7 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.zip.GZIPInputStream;
@@ -110,6 +111,22 @@ class GameManagerSaveHelperTest {
 
         assertEquals(OLD_SAVE_CONTENT, readGzip(target));
         assertFalse(Files.exists(temporaryFileFor(target)));
+    }
+
+    @Test
+    void reportsSaveFailureRatherThanCleanupFailure() throws IOException {
+        Path target = saveDirectory.resolve("autosave.sav.gz");
+        writeGzip(target, OLD_SAVE_CONTENT);
+        // A non-empty folder where the temporary file should go: the write fails, and so does deleting it afterwards
+        Path blockingFolder = Files.createDirectory(temporaryFileFor(target));
+        Files.writeString(blockingFolder.resolve("blocker.txt"), "keeps the folder from being deleted");
+
+        IOException thrown = assertThrows(IOException.class,
+              () -> GameManagerSaveHelper.writeSaveFileSafely(target, writer -> writer.write(NEW_SAVE_CONTENT)));
+
+        assertFalse(thrown instanceof DirectoryNotEmptyException,
+              "The cleanup failure replaced the error that stopped the save");
+        assertEquals(OLD_SAVE_CONTENT, readGzip(target));
     }
 
     @Test

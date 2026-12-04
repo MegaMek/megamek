@@ -3229,7 +3229,7 @@ public class MiscType extends EquipmentType {
         misc.setInternalName(misc.name);
         misc.damageDivisor = 1.0;
         misc.cost = 50;
-        misc.flags = misc.flags.or(F_INF_EQUIPMENT, F_ARMOR_KIT);
+        misc.flags = misc.flags.or(F_INF_EQUIPMENT, F_ARMOR_KIT, MiscTypeFlag.S_COLD_WEATHER);
         misc.rulesRefs = rulesRefs(SourceBookCode.TO_AUE, 130);
         misc.techAdvancement.setTechBase(TechBase.ALL)
               .setTechRating(TechRating.C)

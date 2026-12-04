@@ -61,6 +61,7 @@ import megamek.common.enums.GamePhase;
 import megamek.common.equipment.AmmoType;
 import megamek.common.equipment.AmmoType.Munitions;
 import megamek.common.equipment.Minefield;
+import megamek.common.equipment.enums.NuclearWeaponType;
 import megamek.common.event.player.GamePlayerStrategicActionEvent;
 import megamek.common.game.Game;
 import megamek.common.loaders.EntityLoadingException;
@@ -434,6 +435,9 @@ public class ArtilleryWeaponDistantFireHandler extends AmmoWeaponHandler {
             return false;
         }
         if (ammoType.getMunitionType().contains(Munitions.M_DAVY_CROCKETT_M)) {
+            logger.info("[Nukes] Davy Crockett-M from {} aimed at hex {}, landed at hex {}",
+                  attackingEntity.getDisplayName(), target.isOffBoard() ? "off board" : targetPos.getBoardNum(),
+                  finalPos.getBoardNum());
             if (target.isOffBoard()) {
                 gameManager.getGame().processGameEvent(
                       new GamePlayerStrategicActionEvent(gameManager,
@@ -442,17 +446,17 @@ public class ArtilleryWeaponDistantFireHandler extends AmmoWeaponHandler {
                                   AmmoType.Munitions.M_DAVY_CROCKETT_M)));
                 AreaEffectHelper.doNuclearExplosion((Entity) artilleryAttackAction.getTarget(game),
                       finalPos,
-                      1,
+                      NuclearWeaponType.DAVY_CROCKETT_M,
                       vPhaseReport,
                       gameManager);
             } else {
-                gameManager.drawNukeHitOnBoard(targetPos);
+                gameManager.drawNukeHitOnBoard(finalPos);
                 gameManager.getGame().processGameEvent(
                       new GamePlayerStrategicActionEvent(gameManager,
                             new NukeDetonatedAction(attackingEntity.getId(),
                                   attackingEntity.getOwnerId(),
                                   AmmoType.Munitions.M_DAVY_CROCKETT_M)));
-                gameManager.doNuclearExplosion(finalPos, 1, vPhaseReport);
+                gameManager.doNuclearExplosion(finalPos, NuclearWeaponType.DAVY_CROCKETT_M, vPhaseReport);
             }
             return false;
         }

@@ -83,6 +83,7 @@ import megamek.common.equipment.AmmoType.Munitions;
 import megamek.common.equipment.enums.BombType;
 import megamek.common.equipment.enums.BombType.BombTypeEnum;
 import megamek.common.equipment.enums.MiscTypeFlag;
+import megamek.common.equipment.enums.NuclearWeaponType;
 import megamek.common.event.GameToastEvent;
 import megamek.common.exceptions.LocationFullException;
 import megamek.common.force.Force;
@@ -140,7 +141,6 @@ import megamek.common.weapons.Weapon;
 import megamek.common.weapons.handlers.AreaEffectHelper;
 import megamek.common.weapons.handlers.AttackHandler;
 import megamek.common.weapons.handlers.DamageFalloff;
-import megamek.common.weapons.handlers.NukeStats;
 import megamek.common.weapons.handlers.TAGHandler;
 import megamek.common.weapons.handlers.WeaponHandler;
 import megamek.common.weapons.handlers.artillery.ArtilleryBayWeaponDistantHomingHandler;
@@ -150,6 +150,9 @@ import megamek.logging.MMLogger;
 import megamek.server.*;
 import megamek.server.UnitOwnershipRules.OwnershipVerdict;
 import megamek.server.commands.*;
+import megamek.server.nuclear.NuclearBlastProfile;
+import megamek.server.nuclear.NuclearDetonationResolver;
+import megamek.server.nuclear.ScheduledNuke;
 import megamek.server.props.OrbitalBombardment;
 import megamek.server.victory.VictoryResult;
 
@@ -213,7 +216,7 @@ public class TWGameManager extends AbstractGameManager {
 
     private final List<DynamicTerrainProcessor> terrainProcessors = new ArrayList<>();
 
-    private final ArrayList<int[]> scheduledNukes = new ArrayList<>();
+    private final List<ScheduledNuke> scheduledNukes = new ArrayList<>();
     private final ArrayList<OrbitalBombardment> scheduledOrbitalBombardment = new ArrayList<>();
 
     /**
@@ -12227,7 +12230,11 @@ public class TWGameManager extends AbstractGameManager {
                 magma.setTerrainFactor(tf);
             }
         }
-        sendChangedHex(c, boardId);
+        // Only woods, jungle, ice and magma can be cleared, so a hex with none of them has not changed. Skipping it
+        // spares the clients one update per bare hex, which is every hex of a large blast on open ground.
+        if ((woods != null) || (jungle != null) || (ice != null) || (magma != null)) {
+            sendChangedHex(c, boardId);
+        }
 
         // any attempt to clear a heavy industrial hex may cause an explosion
         checkExplodeIndustrialZone(c, boardId, vPhaseReport);
@@ -20121,13 +20128,13 @@ public class TWGameManager extends AbstractGameManager {
     /**
      * add a nuke to be exploded in the next weapons attack phase
      *
-     * @param nuke this is an int[] with i=0 and i=1 being X and Y coordinates respectively, If the input array is
-     *             length 3, then i=2 is NukeType (from HS:3070) If the input array is length 6, then i=2 is the base
-     *             damage dealt, i=3 is the degradation, i=4 is the secondary radius, and i=5 is the crater depth
+     * @param nuke the Ground Zero hex and the detonation's numbers
      */
-    public void addScheduledNuke(int[] nuke) {
+    public void addScheduledNuke(ScheduledNuke nuke) {
+        LOGGER.info("[Nukes] Scheduled for the end of the next weapons phase at hex {}: {}",
+              nuke.groundZero().getBoardNum(), nuke.profile());
         scheduledNukes.add(nuke);
-        drawNukeIncomingOnBoard(nuke);
+        drawNukeIncomingOnBoard(nuke.groundZero());
     }
 
     /**
@@ -20225,28 +20232,13 @@ public class TWGameManager extends AbstractGameManager {
         }
     }
 
-    public void drawNukeHitOnBoard(Coords coord) {
-        int[] position = { coord.getX(), coord.getY() };
-        drawNukeHitOnBoard(position);
-    }
-
     /**
      * explode any scheduled nukes
      */
     void resolveScheduledNukes() {
-        for (int[] nuke : scheduledNukes) {
-            drawNukeHitOnBoard(nuke);
-            if (nuke.length == 3) {
-                doNuclearExplosion(new Coords(nuke[0] - 1, nuke[1] - 1), nuke[2], mainPhaseReport);
-            }
-            if (nuke.length == 6) {
-                doNuclearExplosion(new Coords(nuke[0] - 1, nuke[1] - 1),
-                      nuke[2],
-                      nuke[3],
-                      nuke[4],
-                      nuke[5],
-                      mainPhaseReport);
-            }
+        for (ScheduledNuke nuke : scheduledNukes) {
+            drawNukeHitOnBoard(nuke.groundZero());
+            new NuclearDetonationResolver(this).resolve(nuke.groundZero(), nuke.profile(), mainPhaseReport);
         }
         scheduledNukes.clear();
     }
@@ -20277,9 +20269,18 @@ public class TWGameManager extends AbstractGameManager {
         getMainPhaseReport().add(r);
     }
 
-    public void drawNukeHitOnBoard(int[] nukeArgs) {
+    /**
+     * Marks the hexes around a nuclear detonation on the board.
+     *
+     * @param groundZero the Ground Zero hex
+     */
+    public void drawNukeHitOnBoard(Coords groundZero) {
         // Turns out this object can be used here
-        var nuke = new OrbitalBombardment.Builder().x(nukeArgs[0] - 1).y(nukeArgs[1] - 1).radius(4).damage(0).build();
+        var nuke = new OrbitalBombardment.Builder().x(groundZero.getX())
+              .y(groundZero.getY())
+              .radius(4)
+              .damage(0)
+              .build();
 
         var allCoords = nuke.getAllAffectedCoords();
         var hexes = getGame().getBoard().getSpecialHexDisplayTable();
@@ -20315,8 +20316,12 @@ public class TWGameManager extends AbstractGameManager {
         }
     }
 
-    private void drawNukeIncomingOnBoard(int[] nukeArgs) {
-        var nuke = new OrbitalBombardment.Builder().x(nukeArgs[0] - 1).y(nukeArgs[1] - 1).radius(4).damage(0).build();
+    private void drawNukeIncomingOnBoard(Coords groundZero) {
+        var nuke = new OrbitalBombardment.Builder().x(groundZero.getX())
+              .y(groundZero.getY())
+              .radius(4)
+              .damage(0)
+              .build();
 
         var allCoords = nuke.getAllAffectedCoords();
         for (var coord : allCoords) {
@@ -20343,20 +20348,8 @@ public class TWGameManager extends AbstractGameManager {
      * @param nukeType the type of nuke
      * @param vDesc    a vector that contains the output report
      */
-    public void doNuclearExplosion(Coords position, int nukeType, Vector<Report> vDesc) {
-        NukeStats nukeStats = AreaEffectHelper.getNukeStats(nukeType);
-
-        if (nukeStats == null) {
-            LOGGER.error("Illegal nuke not listed in HS:3070");
-            return;
-        }
-
-        doNuclearExplosion(position,
-              nukeStats.baseDamage,
-              nukeStats.degradation,
-              nukeStats.secondaryRadius,
-              nukeStats.craterDepth,
-              vDesc);
+    public void doNuclearExplosion(Coords position, NuclearWeaponType nukeType, Vector<Report> vDesc) {
+        new NuclearDetonationResolver(this).resolve(position, NuclearBlastProfile.groundBurst(nukeType), vDesc);
     }
 
     /**
@@ -20381,249 +20374,6 @@ public class TWGameManager extends AbstractGameManager {
         doExplosion(damage, degradation, false, position, true, tmpV, blastedUnitsVec, -1, true);
         Report.indentAll(tmpV, 2);
         getMainPhaseReport().addAll(tmpV);
-    }
-
-    /**
-     * explode a nuke
-     *
-     * @param position        the position that will be hit by the nuke
-     * @param baseDamage      the base damage from the blast
-     * @param degradation     how fast the blast's power degrades
-     * @param secondaryRadius the secondary blast radius
-     * @param craterDepth     the depth of the crater created by the blast
-     * @param vDesc           a vector that contains the output report
-     */
-    public void doNuclearExplosion(Coords position, int baseDamage, int degradation, int secondaryRadius,
-          int craterDepth, Vector<Report> vDesc) {
-        // Just in case.
-        if (vDesc == null) {
-            vDesc = new Vector<>();
-        }
-
-        // First, crater the terrain.
-        // All terrain, units, buildings... EVERYTHING in here is just gone.
-        // Got to love nukes.
-        Report r = new Report(1215, Report.PUBLIC);
-
-        r.indent();
-        r.add(position.getBoardNum(), true);
-        vDesc.add(r);
-
-        int curDepth = craterDepth;
-        int range = 0;
-        while (range < (2 * craterDepth)) {
-            // Get the set of hexes at this range.
-            List<Coords> hexSet = position.allAtDistance(range);
-
-            // Iterate through the hexes.
-            for (Coords myHexCoords : hexSet) {
-                // ignore out of bounds coordinates
-                if (!game.getBoard().contains(myHexCoords)) {
-                    continue;
-                }
-
-                Hex myHex = game.getBoard().getHex(myHexCoords);
-                // In each hex, first, sink the terrain if necessary.
-                myHex.setLevel((myHex.getLevel() - curDepth));
-
-                // Then, remove ANY terrains here.
-                // I mean ALL of them; they're all just gone.
-                // No ruins, no water, no rough, no nothing.
-                if (myHex.containsTerrain(Terrains.WATER)) {
-                    myHex.setLevel(myHex.floor());
-                }
-                myHex.removeAllTerrains();
-                myHex.clearExits();
-
-                sendChangedHex(myHexCoords);
-            }
-
-            // Lastly, if the next distance is a multiple of 2...
-            // The crater depth goes down one.
-            if ((range > 0) && ((range % 2) == 0)) {
-                curDepth--;
-            }
-
-            // Now that the hexes are dealt with, increment the distance.
-            range++;
-        }
-
-        // This is technically part of cratering, but...
-        // Now we destroy all the units inside the cratering range.
-        for (Entity entity : game.getEntitiesVector()) {
-            // loaded units and off board units don't have a position,
-            // so we don't count 'em here
-            if ((entity.getTransportId() != Entity.NONE) || (entity.getPosition() == null)) {
-                continue;
-            }
-
-            // If it's too far away for this...
-            if (position.distance(entity.getPosition()) >= range) {
-                continue;
-            }
-
-            // If it's already destroyed...
-            if (entity.isDestroyed()) {
-                continue;
-            }
-
-            vDesc.addAll(destroyEntity(entity, "nuclear explosion proximity", false, false));
-            // Kill the crew
-            entity.getCrew().setDoomed(true);
-        }
-
-        // Then, do actual blast damage.
-        // Use the standard blast function for this.
-        Vector<Report> tmpV = new Vector<>();
-        Vector<Integer> blastedUnitsVec = new Vector<>();
-
-        doExplosion(baseDamage, degradation, true, position, true, tmpV, blastedUnitsVec, -1, false);
-        Report.indentAll(tmpV, 2);
-        vDesc.addAll(tmpV);
-
-        // Everything that was blasted by the explosion has to make a piloting
-        // check at +6.
-        for (int i : blastedUnitsVec) {
-            Entity o = game.getEntity(i);
-
-            if (o == null) {
-                continue;
-            }
-
-            if (o.canFall()) {
-                // Needs a piloting check at +6 to avoid falling over.
-                game.addPSR(new PilotingRollData(o.getId(), 6, "hit by nuclear blast"));
-            } else if (o instanceof VTOL vt) {
-                // Needs a piloting check at +6 to avoid crashing.
-
-                // Check only applies if it's in the air.
-                // FIXME: is this actually correct? What about
-                // buildings/bridges?
-                if (vt.getElevation() > 0) {
-                    game.addPSR(new PilotingRollData(vt.getId(), 6, "hit by nuclear blast"));
-                }
-            } else if (o instanceof Tank) {
-                // As per official answer on the rules questions board...
-                // Needs a piloting check at +6 to avoid a 1-level fall...
-                // But ONLY if a hover-tank.
-                // TODO : Fix me
-            }
-        }
-
-        // This ISN'T part of the blast, but if there's ANYTHING in the ground
-        // zero hex, destroy it.
-        IBuilding tmpB = game.getBoard().getBuildingAt(position);
-        if (tmpB != null) {
-            r = new Report(2415);
-            r.add(tmpB.getName());
-            addReport(r);
-            tmpB.setCurrentCF(0, position);
-        }
-        Hex gzHex = game.getBoard().getHex(position);
-        if (gzHex.containsTerrain(Terrains.WATER)) {
-            gzHex.setLevel(gzHex.floor());
-        }
-        gzHex.removeAllTerrains();
-
-        // Next, for whatever's left, do terrain effects
-        // such as clearing, roughing, and boiling off water.
-        boolean damageFlag = true;
-        int damageAtRange = baseDamage - (degradation * range);
-        if (damageAtRange > 0) {
-            for (int x = range; damageFlag; x++) {
-                // Damage terrain as necessary.
-                // Get all the hexes, and then iterate through them.
-                List<Coords> hexSet = position.allAtDistance(x);
-
-                // Iterate through the hexes.
-                for (Coords myHexCoords : hexSet) {
-                    // ignore out of bounds coordinates
-                    if (!game.getBoard().contains(myHexCoords)) {
-                        continue;
-                    }
-
-                    Hex myHex = game.getBoard().getHex(myHexCoords);
-
-                    // For each 3000 damage, water level is reduced by 1.
-                    if ((damageAtRange >= 3000) && (myHex.containsTerrain(Terrains.WATER))) {
-                        int numCleared = damageAtRange / 3000;
-                        int oldLevel = myHex.terrainLevel(Terrains.WATER);
-                        myHex.removeTerrain(Terrains.WATER);
-                        if (oldLevel > numCleared) {
-                            myHex.setLevel(myHex.getLevel() - numCleared);
-                            myHex.addTerrain(new Terrain(Terrains.WATER, oldLevel - numCleared));
-                        } else {
-                            myHex.setLevel(myHex.getLevel() - oldLevel);
-                        }
-                    }
-
-                    // ANY non-water hex that takes 200 becomes rough.
-                    if ((damageAtRange >= 200) && (!myHex.containsTerrain(Terrains.WATER))) {
-                        myHex.removeAllTerrains();
-                        myHex.clearExits();
-                        myHex.addTerrain(new Terrain(Terrains.ROUGH, 1));
-                    } else if ((damageAtRange >= 20) &&
-                          ((myHex.containsTerrain(Terrains.WOODS)) ||
-                                (myHex.containsTerrain(Terrains.JUNGLE)))) {
-                        // Each 20 clears woods by 1 level.
-                        int numCleared = damageAtRange / 20;
-                        int terrainType = (myHex.containsTerrain(Terrains.WOODS) ? Terrains.WOODS : Terrains.JUNGLE);
-                        int oldLevel = myHex.terrainLevel(terrainType);
-                        int oldEl = myHex.terrainLevel(Terrains.FOLIAGE_ELEV);
-                        myHex.removeTerrain(terrainType);
-                        if (oldLevel > numCleared) {
-                            myHex.addTerrain(new Terrain(terrainType, oldLevel - numCleared));
-                            if (oldEl != 1) {
-                                myHex.addTerrain(new Terrain(Terrains.FOLIAGE_ELEV,
-                                      oldLevel - numCleared == 3 ? 3 : 2));
-                            }
-                        } else {
-                            myHex.removeTerrain(Terrains.FOLIAGE_ELEV);
-                        }
-                    }
-
-                    sendChangedHex(myHexCoords);
-                }
-
-                // Initialize for the next iteration.
-                damageAtRange = baseDamage - ((degradation * x) + 1);
-
-                // If the damage is less than 20, it has no terrain effect.
-                if (damageAtRange < 20) {
-                    damageFlag = false;
-                }
-            }
-        }
-
-        // Lastly, do secondary effects.
-        for (Entity entity : game.getEntitiesVector()) {
-            // loaded units and off board units don't have a position,
-            // so we don't count 'em here
-            if ((entity.getTransportId() != Entity.NONE) || (entity.getPosition() == null)) {
-                continue;
-            }
-
-            // If it's already destroyed...
-            if ((entity.isDoomed()) || (entity.isDestroyed())) {
-                continue;
-            }
-
-            // If it's too far away for this...
-            if (position.distance(entity.getPosition()) > secondaryRadius) {
-                continue;
-            }
-
-            // Actually do secondary effects against it.
-            // Since the effects are unit-dependant, we'll just define it in the
-            // entity.
-            applySecondaryNuclearEffects(entity, position, vDesc);
-        }
-
-        // All right. We're done.
-        r = new Report(1216, Report.PUBLIC);
-        r.indent();
-        r.newlines = 2;
-        vDesc.add(r);
     }
 
     /**
@@ -28175,6 +27925,25 @@ public class TWGameManager extends AbstractGameManager {
             send(createHexChangePacket(coords, boardId, game.getHex(coords, boardId)));
         } else {
             IGame.LOGGER.error("Trying to send a hex update for a non-existent hex!");
+        }
+    }
+
+    /**
+     * Sends the given hexes of one board to the clients in a single update, so that a change touching many hexes
+     * redraws the board once rather than once per hex.
+     *
+     * @param changedCoords the hexes that changed; those not on the board are skipped
+     * @param boardId       the board the hexes are on
+     */
+    public void sendChangedHexes(Collection<Coords> changedCoords, int boardId) {
+        Map<BoardLocation, Hex> changedHexes = new HashMap<>();
+        for (Coords coords : changedCoords) {
+            if (game.hasBoardLocation(coords, boardId)) {
+                changedHexes.put(BoardLocation.of(coords, boardId), game.getHex(coords, boardId));
+            }
+        }
+        if (!changedHexes.isEmpty()) {
+            send(new Packet(PacketCommand.CHANGE_HEXES, changedHexes));
         }
     }
 

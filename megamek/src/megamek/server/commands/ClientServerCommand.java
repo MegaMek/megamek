@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 
 import megamek.client.ui.Messages;
+import megamek.common.options.OptionsConstants;
 import megamek.logging.MMLogger;
 import megamek.server.Server;
 import megamek.server.commands.arguments.Argument;
@@ -108,12 +109,26 @@ public abstract class ClientServerCommand extends ServerCommand {
         return server.getGameManager().getGame().getPlayer(connId).getGameMaster();
     }
 
+    /**
+     * Logs that a nuclear strike command got past the game option check, and why: the option is on, or the sender
+     * is the GM, who may fire with it off.
+     *
+     * @param connId the connection that sent the command
+     */
+    protected void logNuclearOptionCheckPassed(int connId) {
+        boolean optionOn = server.getGame().getOptions().booleanOption(OptionsConstants.ALLOWED_NUCLEAR_WEAPONS);
+        logger.info("[Nukes] /{} from connection {} allowed: nuclear weapons option {}, sender {} the GM", getName(),
+              connId, optionOn ? "on" : "off", isGM(connId) ? "is" : "is not");
+    }
+
     protected void safeParseArgumentsAndRun(int connId, String[] args) {
         try {
             var parsedArguments = new Arguments(parseArguments(args, defineArguments()));
             runCommand(connId, parsedArguments);
             postRunCommand(connId);
         } catch (IllegalArgumentException e) {
+            logger.info("[Commands] /{} from connection {} refused, invalid arguments {}: {}", getName(), connId,
+                  String.join(" ", args), e.getMessage());
             server.sendServerChat(connId, "Invalid arguments: " + e.getMessage() + "\nUsage: " + this.getHelp());
         } catch (Exception e) {
             server.sendServerChat(connId,
@@ -147,6 +162,8 @@ public abstract class ClientServerCommand extends ServerCommand {
         if (!gameManager.getGame()
               .getBoard()
               .contains(((int) args.get("x").getValue()) - 1, ((int) args.get("y").getValue()) - 1)) {
+            logger.info("[Commands] /{} from connection {} refused: hex {}, {} is not on the board", getName(), connId,
+                  args.get("x").getValue(), args.get("y").getValue());
             server.sendServerChat(connId, Messages.getString("Gamemaster.cmd.error.outOfBounds"));
             return true;
         }

@@ -341,17 +341,35 @@ class MobileAndFragileObjectiveTest {
     }
 
     @Test
-    void testACarrierPushedOffAnEdgeItMayLeaveByTakesTheObjectiveWithIt() {
+    void testACarrierPushedOffAnEdgeItMayLeaveByStillLeavesTheObjectiveInItsLastHex() {
+        // the north edge is alice's own edge to leave by: a push over it is still not leaving with the objective
         Coords northEdgeHex = new Coords(5, 0);
         alice.setFleeZone(new BorderHexArea(true, false, false, false));
         ObjectiveMarker flag = mobileFlag();
         BipedMek carrier = mekAt(alice, northEdgeHex);
         carrier.pickupCarryableObject(flag, Mek.LOC_RIGHT_ARM);
 
-        gameManager.doEntityDisplacement(carrier, northEdgeHex, northEdgeHex.translated(0), null);
+        Vector<Report> reports = gameManager.doEntityDisplacement(carrier, northEdgeHex, northEdgeHex.translated(0),
+              null);
 
-        assertEquals(List.of(flag), carrier.getDistinctCarriedObjects(), "RAW: it counts as leaving with it");
+        assertTrue(game.getGroundObjects(northEdgeHex).contains(flag), "RAW: placed in the last in-play hex");
+        assertTrue(carrier.getDistinctCarriedObjects().isEmpty(), "the pushed carrier does not take it along");
+        assertFalse(flag.isDestroyed());
+        assertTrue(reports.stream().anyMatch(report ->
+              report.messageId == ObjectiveCarryHandler.REPORT_OBJECTIVE_LEFT_BEHIND));
+    }
+
+    @Test
+    void testACarrierPushedOffTheBattlefieldCarryingNothingLeavesNothingBehind() {
+        Coords northEdgeHex = new Coords(5, 0);
+        BipedMek pushed = mekAt(alice, northEdgeHex);
+
+        Vector<Report> reports = gameManager.doEntityDisplacement(pushed, northEdgeHex, northEdgeHex.translated(0),
+              null);
+
         assertTrue(game.getGroundObjects(northEdgeHex).isEmpty());
+        assertFalse(reports.stream().anyMatch(report ->
+              report.messageId == ObjectiveCarryHandler.REPORT_OBJECTIVE_LEFT_BEHIND));
     }
 
     // --- firing while carrying ---

@@ -69,6 +69,17 @@ map:
     - file: AGoAC Maps/16x17 Grassland 4.board
   modify: rotate
 
+# a random board from one or more directories inside the boards directory (only board files directly in them)
+# an empty text ("") means the boards directory itself
+map:
+  random: [ AGoAC Maps ]
+
+# bridgecf: sets the construction factor of every bridge on the board; works with file:, surprise:, random:
+# and combined boards
+map:
+  file: AGoAC Maps/16x17 Grassland 2.board
+  bridgecf: 60
+
 # add modifiers to a single board
 map:
   file: AGoAC Maps/16x17 Grassland 2.board
@@ -269,11 +280,11 @@ factions:
               - [2,2]
               - [5,5]
 
-    # NOT YET SUPPORTED: minefields are not read from V2 scenarios yet; this block is ignored
+    # Minefields the player may place during deployment; give only the kinds that are needed
+    # kinds: conventional, command, vibra, active, inferno, emp
     minefields:                               # optional, availability depending on game type
-    - conventional: 2
-    - command: 0
-    - vibra: 2
+      conventional: 2
+      vibra: 2
     camo: clans/wolf/Alpha Galaxy.jpg         # image file, relative to the scenario file, or in data/camos otherwise
                                               # use slashes
 
@@ -358,13 +369,22 @@ factions:
           # motive: 1
           # firecontrol: 1
 
+        # damagepoints: deals this many points of damage when the game starts, in hits of 5 on random front
+        # locations (as the V1 key Damage did). The hits follow the normal damage rules: they can cause critical
+        # hits and can destroy the unit. For a rolled damage level that never destroys the unit, use damage:
+        damagepoints: 20
+
         # ammo types and reduced amount
         # this usually requires looking up the unit file and possibly AmmoType.java for the type designations
         ammo:
           LA:                                   # a list (use dashes), even for a single slot
             - slot: 5
               shots: 2
-            # type: xyz (TODO)
+            # type: swaps the ammo in the slot for another munition, by its internal name; the bin is refilled and
+            # any shots: value is applied afterwards. The new type must fit the bin and the weapon it feeds
+            # (same ammo family, rack size and weight); otherwise the scenario does not load
+            - slot: 6
+              type: IS Ammo LRM-20 Artemis-capable
 
         # Bombs for any IBomber types (LAM and aero units);
         bombs:

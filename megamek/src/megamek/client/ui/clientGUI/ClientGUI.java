@@ -844,8 +844,12 @@ public class ClientGUI extends AbstractClientGUI
     @Override
     protected void initializeFrame() {
         super.initializeFrame();
-        menuBar = CommonMenuBar.getMenuBarForGame();
-        menuBar.setClientSupplier(() -> client);
+        // This runs several times while the window is set up. Each menu bar registers with application-wide listener
+        // lists and only the one held here is released in die(), so build it once and reuse it (issue #9789).
+        if (menuBar == null) {
+            menuBar = CommonMenuBar.getMenuBarForGame();
+            menuBar.setClientSupplier(() -> client);
+        }
         frame.setJMenuBar(menuBar);
     }
 
@@ -1014,9 +1018,6 @@ public class ClientGUI extends AbstractClientGUI
 
     @Override
     public void initialize() {
-        menuBar = CommonMenuBar.getMenuBarForGame();
-        menuBar.setClientSupplier(() -> client);
-        frame.setJMenuBar(menuBar);
         initializeFrame();
         super.initialize();
         boardViewsContainer.setName(CG_BOARD_VIEW);
@@ -1837,6 +1838,9 @@ public class ClientGUI extends AbstractClientGUI
 
         for (String s : phaseComponents.keySet()) {
             JComponent component = phaseComponents.get(s);
+            if (component instanceof StatusBarPhaseDisplay statusBarPhaseDisplay) {
+                statusBarPhaseDisplay.removePreferenceListeners();
+            }
             if (component instanceof ReportDisplay) {
                 if (reportHandled) {
                     continue;
@@ -1848,6 +1852,14 @@ public class ClientGUI extends AbstractClientGUI
             }
         }
         phaseComponents.clear();
+
+        // These register with application-wide preference stores. Left registered, they keep this window and its
+        // game in memory after the game ends, one more for every battle in a MekHQ session (issue #9789).
+        unitDisplayPanel.dispose();
+        if (forceDisplayPanel != null) {
+            forceDisplayPanel.dispose();
+        }
+        tilesetManager.dispose();
 
         client.die();
 
@@ -3359,16 +3371,21 @@ public class ClientGUI extends AbstractClientGUI
         if (soundPrompt != currentSetting) {
             GUIPreferences.getInstance().setSoundMuteMyTurn(soundPrompt);
         }
+        // The tick box decides whether to ask again, whichever answer was given
         if (chkSoundNagSuppress.isSelected()) {
-            GUIPreferences.getInstance()
-                          .setSoundPromptSuppress(soundPrompt);
+            GUIPreferences.getInstance().setSoundPromptSuppress(true);
         }
+        logger.debug("[TurnSoundPrompt] Answered: mute my turn = {}, don't ask again = {}",
+              soundPrompt, chkSoundNagSuppress.isSelected());
     }
 
     public void bingMyTurn() {
-        if (!GUIP.getSoundPromptSuppress() && firstBing) {
-            promptForSound();
+        if (firstBing && !GUIP.getSoundPromptSuppress()) {
+            // Clear the flag before the modal dialog opens: it keeps handling events while open, and a fast
+            // opponent such as a bot can call this again before it closes, which opened a second prompt
             firstBing = false;
+            logger.debug("[TurnSoundPrompt] Showing the game-start prompt");
+            promptForSound();
         }
         audioService.playSound(SoundType.BING_MY_TURN);
     }

@@ -3102,21 +3102,64 @@ public class Princess extends BotClient {
 
     /**
      * Gets an entity eligible to fire from a list contained in the fire control state.
+     * <p>
+     * The list is built once and used for several turns, but a later turn can accept fewer units than the one it was
+     * built on: once one ProtoMek of a Point fires, the next turns belong to the rest of that Point only. So this takes
+     * the first unit in the list that the current turn accepts, and leaves the others for later turns. Sending a unit
+     * the turn does not accept gets the attack refused (issue #9811).
+     *
+     * @return the entity to fire next, or {@code null} if neither the list nor the game has one for this turn
      */
-    Entity getEntityToFire(FireControlState fireControlState) {
+    @Nullable Entity getEntityToFire(FireControlState fireControlState) {
         if (fireControlState.getOrderedFiringEntities().isEmpty()) {
             initFiringEntities(fireControlState);
         }
 
-        // if, even after initializing entities, we have no valid entities
-        // we'll let the game determine
-        if (fireControlState.getOrderedFiringEntities().isEmpty()) {
-            return game.getFirstEntity(getMyTurn());
+        final GameTurn turn = getMyTurn();
+        final List<Entity> orderedEntities = fireControlState.getOrderedFiringEntities();
+        Entity entityToReturn = null;
+        int skippedEntities = 0;
+        for (Entity entity : orderedEntities) {
+            if (canFireOnTurn(entity, turn)) {
+                entityToReturn = entity;
+                break;
+            }
+            skippedEntities++;
         }
 
-        Entity entityToReturn = fireControlState.getOrderedFiringEntities().getFirst();
-        fireControlState.getOrderedFiringEntities().removeFirst();
-        return entityToReturn;
+        if (entityToReturn != null) {
+            orderedEntities.remove(entityToReturn);
+            if (skippedEntities > 0) {
+                LOGGER.info("[FiringOrder] Turn {} does not accept the next {} queued unit(s); firing {} instead",
+                      game.getTurnIndex(), skippedEntities, entityToReturn.getDisplayName());
+            }
+            return entityToReturn;
+        }
+
+        // if, even after initializing entities, we have no valid entities
+        // we'll let the game determine
+        Entity fallbackEntity = game.getFirstEntity(turn);
+        if (!orderedEntities.isEmpty()) {
+            LOGGER.info("[FiringOrder] Turn {} accepts none of the {} queued unit(s); the game picks {}",
+                  game.getTurnIndex(), orderedEntities.size(),
+                  (fallbackEntity == null) ? "nothing" : fallbackEntity.getDisplayName());
+        }
+        return fallbackEntity;
+    }
+
+    /**
+     * @param entity a unit queued to fire
+     * @param turn   the current turn, or {@code null} if the game has none for this bot
+     *
+     * @return {@code true} if the turn accepts this unit and the server has not refused it earlier this phase
+     */
+    private boolean canFireOnTurn(Entity entity, @Nullable GameTurn turn) {
+        if (turn == null) {
+            return false;
+        }
+        boolean isAcceptedByTurn = turn.isValidEntity(entity, game);
+        boolean wasRefusedThisPhase = isRefusedThisPhase(entity);
+        return isAcceptedByTurn && !wasRefusedThisPhase;
     }
 
     /**
@@ -4039,6 +4082,10 @@ public class Princess extends BotClient {
     @Override
     protected void initFiring() {
         try {
+            // Weapon attacks are declared now, so this is how enemy units stand when they fire. Damage taken in this
+            // phase must not count against the shots they fire in it (issue #9867).
+            checkForBrokenEnemies();
+            rememberBrokenEnemiesAtDeclaration();
             initialize();
 
             // ----Debugging: print out any errors made in guessing to hit
@@ -4287,8 +4334,18 @@ public class Princess extends BotClient {
                         continue;
                     }
 
-                    boolean isAttackerBroken = getHonorUtil().isEnemyBroken(entity.getId(), entity.getOwnerId(),
+                    // Judged by how the attacker stood when it fired, not now: a unit crippled by the fire it
+                    // exchanged this turn fired as a healthy unit (issue #9867).
+                    boolean isAttackerBroken = getHonorUtil().wasEnemyBrokenWhenAttacking(entity.getId(),
+                          entity.getOwnerId());
+                    boolean isAttackerBrokenNow = getHonorUtil().isEnemyBroken(entity.getId(), entity.getOwnerId(),
                           getForcedWithdrawal());
+                    boolean wasCrippledByThisTurnsFire = isAttackerBrokenNow && !isAttackerBroken;
+                    if (judgesAttackers && wasCrippledByThisTurnsFire) {
+                        msg.append("\n\t")
+                              .append(entity.getDisplayName())
+                              .append(" attacked me and is crippled now, but was not when it fired; no dishonor.");
+                    }
                     boolean isAttackerCivilian = !entity.isMilitary();
                     boolean hasAttackerFault = isAttackerBroken || isAttackerCivilian;
                     if (judgesAttackers && hasAttackerFault) {
@@ -4321,6 +4378,25 @@ public class Princess extends BotClient {
         } finally {
             LOGGER.info(msg.toString());
         }
+    }
+
+    /**
+     * Saves which enemy units are broken now, so this turn's attacks are judged by how the attackers stood when they
+     * fired. Logs the saved units so a dishonor decision can be traced from the log.
+     */
+    private void rememberBrokenEnemiesAtDeclaration() {
+        getHonorUtil().rememberBrokenEnemiesAtDeclaration();
+        if (!getForcedWithdrawal()) {
+            return;
+        }
+        final List<String> brokenNames = new ArrayList<>();
+        for (final Entity entity : getEnemyEntities()) {
+            if (getHonorUtil().wasEnemyBrokenWhenAttacking(entity.getId(), entity.getOwnerId())) {
+                brokenNames.add(entity.getDisplayName());
+            }
+        }
+        LOGGER.info("[Honor] {} round {} {}: enemy units that dishonor their side by attacking: {}", getName(),
+              getGame().getCurrentRound(), getGame().getPhase(), brokenNames.isEmpty() ? "none" : brokenNames);
     }
 
     private void checkForBrokenEnemies() {
@@ -4940,6 +5016,9 @@ public class Princess extends BotClient {
         final Set<Integer> unitsWithdrawingAtStartOfTurn = getMemory().crippledUnitIds();
         checkForDishonoredEnemies();
         checkForBrokenEnemies();
+        // The next turn's attacks are judged against this view if it has no firing phase to take a fresher one. Not
+        // logged: the firing phase logs the view that normally applies, once per round.
+        getHonorUtil().rememberBrokenEnemiesAtDeclaration();
         // After checkForDishonoredEnemies: attacks are declared at the same time, so an enemy shooting a unit in the
         // same turn it first fires while withdrawing still shot a protected unit. Before sendDishonoredData, so
         // clients stop tagging and warning about a unit that has given up its protection.

@@ -34,12 +34,16 @@
 package megamek.client;
 
 import java.io.File;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.Vector;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.swing.SwingUtilities;
 
 import jakarta.annotation.Nullable;
@@ -64,6 +68,7 @@ import megamek.common.game.GameLog;
 import megamek.common.game.InGameObject;
 import megamek.common.loaders.MekFileParser;
 import megamek.common.loaders.MekSummaryCache;
+import megamek.common.net.AdminLoginProof;
 import megamek.common.net.connections.AbstractConnection;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.events.DisconnectedEvent;
@@ -82,6 +87,20 @@ import megamek.logging.MMLogger;
  */
 public abstract class AbstractClient implements IClient {
     private static final MMLogger logger = MMLogger.create(AbstractClient.class);
+
+    /** {@code /admin} followed by the master password; it is handled here and never sent as chat. */
+    private static final Pattern ADMIN_COMMAND = Pattern.compile("^\\s*/admin(?:\\s+(.*))?$",
+          Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
+    /** The master password typed for a login under way, kept only until the server's challenge arrives. */
+    private char[] pendingAdminPassword;
+    private volatile boolean admin;
+    private volatile boolean serverHasMasterPassword;
+    private volatile boolean serverAllowsAdminSetup;
+    /** The setup code and new master password typed for a setup under way, kept only until the challenge arrives. */
+    private char[] pendingSetupCode;
+    private char[] pendingSetupPassword;
+    private final List<Runnable> adminStatusListeners = new CopyOnWriteArrayList<>();
 
     // Server connection information
     protected AbstractConnection connection;
@@ -250,6 +269,9 @@ public abstract class AbstractClient implements IClient {
 
     @Override
     public void sendChat(String message) {
+        if (startsAdminLogin(message)) {
+            return;
+        }
         send(new Packet(PacketCommand.CHAT, message));
         flushConn();
     }
@@ -261,8 +283,188 @@ public abstract class AbstractClient implements IClient {
      * @param message Message to send
      */
     public void sendServerChat(int connId, String message) {
+        if (startsAdminLogin(message)) {
+            return;
+        }
         send(new Packet(PacketCommand.CHAT, message, connId));
         flushConn();
+    }
+
+    /**
+     * @return {@code true} if the chat line is an admin login ({@code /admin ...}), which holds the master password; chat
+     *       boxes leave such lines out of their history
+     */
+    public static boolean isAdminLogin(@Nullable String message) {
+        return (message != null) && ADMIN_COMMAND.matcher(message).matches();
+    }
+
+    /**
+     * Catches {@code /admin <master password>} before it is sent: the password must never cross the network, so it is
+     * kept here and used to answer the server's login challenge instead (see {@link AdminLoginProof}).
+     *
+     * @return {@code true} if the message was an admin login and must not be sent as chat
+     */
+    private boolean startsAdminLogin(String message) {
+        Matcher matcher = ADMIN_COMMAND.matcher(message);
+        if (!matcher.matches()) {
+            return false;
+        }
+        String password = (matcher.group(1) == null) ? "" : matcher.group(1).trim();
+        if (password.isEmpty()) {
+            showLocalMessage(Messages.getString("AdminLogin.usage"));
+        } else {
+            requestAdminLogin(password.toCharArray());
+        }
+        return true;
+    }
+
+    /**
+     * Starts logging in as the server admin. The password is kept only until the server's challenge arrives and is
+     * never sent; the result arrives as an {@link PacketCommand#ADMIN_STATUS} packet and a chat line.
+     *
+     * @param masterPassword the master password; this client keeps its own copy and clears it after use
+     */
+    public synchronized void requestAdminLogin(char[] masterPassword) {
+        clearPendingAdminPassword();
+        pendingAdminPassword = masterPassword.clone();
+        send(new Packet(PacketCommand.ADMIN_CHALLENGE_REQUEST));
+        flushConn();
+    }
+
+    /**
+     * Sets the master password of a server that has none, with the one-time setup code from the server's log. Neither
+     * the code nor the password is sent: the new password's key travels sealed with a key made from the code. The
+     * result arrives as an {@link PacketCommand#ADMIN_STATUS} packet and a chat line.
+     *
+     * @param setupCode      the setup code from the server's log; this client keeps its own copy and clears it
+     * @param masterPassword the new master password; this client keeps its own copy and clears it
+     */
+    public synchronized void requestAdminSetup(char[] setupCode, char[] masterPassword) {
+        clearPendingAdminSetup();
+        pendingSetupCode = setupCode.clone();
+        pendingSetupPassword = masterPassword.clone();
+        send(new Packet(PacketCommand.ADMIN_SETUP_REQUEST));
+        flushConn();
+    }
+
+    /**
+     * @return {@code true} if the server has no master password yet and lets one be set with its setup code
+     */
+    public boolean serverAllowsAdminSetup() {
+        return serverAllowsAdminSetup;
+    }
+
+    /**
+     * @return {@code true} if this client logged in as the server admin
+     */
+    public boolean isAdmin() {
+        return admin;
+    }
+
+    /**
+     * @return {@code true} if the server said it has a master password, so an admin can log in
+     */
+    public boolean serverHasMasterPassword() {
+        return serverHasMasterPassword;
+    }
+
+    /**
+     * @param listener called (on the network thread) whenever the server reports this client's admin status
+     */
+    public void addAdminStatusListener(Runnable listener) {
+        adminStatusListeners.add(listener);
+    }
+
+    public void removeAdminStatusListener(Runnable listener) {
+        adminStatusListeners.remove(listener);
+    }
+
+    private synchronized void answerAdminChallenge(Packet packet) throws InvalidPacketDataException {
+        char[] password = pendingAdminPassword;
+        pendingAdminPassword = null;
+        if (password == null) {
+            return;
+        }
+        try {
+            byte[] salt = AdminLoginProof.decode(packet.getStringValue(0));
+            int iterations = packet.getIntValue(1);
+            byte[] challenge = AdminLoginProof.decode(packet.getStringValue(2));
+            send(new Packet(PacketCommand.ADMIN_LOGIN,
+                  AdminLoginProof.answerFromPassword(password, salt, iterations, challenge)));
+            flushConn();
+        } catch (IllegalArgumentException exception) {
+            logger.warn("Refused an invalid admin login challenge from the server: {}", exception.getMessage());
+        } finally {
+            Arrays.fill(password, ' ');
+        }
+    }
+
+    private synchronized void answerAdminSetupChallenge(Packet packet) throws InvalidPacketDataException {
+        char[] setupCode = pendingSetupCode;
+        char[] password = pendingSetupPassword;
+        pendingSetupCode = null;
+        pendingSetupPassword = null;
+        if ((setupCode == null) || (password == null)) {
+            return;
+        }
+        byte[] sealKey = null;
+        byte[] newKey = null;
+        try {
+            byte[] newKeySalt = AdminLoginProof.decode(packet.getStringValue(0));
+            int iterations = packet.getIntValue(1);
+            byte[] challenge = AdminLoginProof.decode(packet.getStringValue(2));
+            sealKey = AdminLoginProof.deriveSetupKey(setupCode, challenge);
+            newKey = AdminLoginProof.deriveKey(password, newKeySalt, iterations);
+            send(new Packet(PacketCommand.ADMIN_SETUP, AdminLoginProof.seal(sealKey, challenge, newKey)));
+            flushConn();
+        } catch (IllegalArgumentException exception) {
+            logger.warn("Refused an invalid admin setup challenge from the server: {}", exception.getMessage());
+        } finally {
+            Arrays.fill(setupCode, ' ');
+            Arrays.fill(password, ' ');
+            if (sealKey != null) {
+                Arrays.fill(sealKey, (byte) 0);
+            }
+            if (newKey != null) {
+                Arrays.fill(newKey, (byte) 0);
+            }
+        }
+    }
+
+    private void receiveAdminStatus(Packet packet) throws InvalidPacketDataException {
+        admin = packet.getBooleanValue(0);
+        serverHasMasterPassword = packet.getBooleanValue(1);
+        serverAllowsAdminSetup = packet.getBooleanValue(2);
+        synchronized (this) {
+            clearPendingAdminPassword();
+            clearPendingAdminSetup();
+        }
+        for (Runnable listener : adminStatusListeners) {
+            listener.run();
+        }
+    }
+
+    private synchronized void clearPendingAdminSetup() {
+        if (pendingSetupCode != null) {
+            Arrays.fill(pendingSetupCode, ' ');
+            pendingSetupCode = null;
+        }
+        if (pendingSetupPassword != null) {
+            Arrays.fill(pendingSetupPassword, ' ');
+            pendingSetupPassword = null;
+        }
+    }
+
+    private synchronized void clearPendingAdminPassword() {
+        if (pendingAdminPassword != null) {
+            Arrays.fill(pendingAdminPassword, ' ');
+            pendingAdminPassword = null;
+        }
+    }
+
+    /** Shows a line in this player's own chat only. */
+    private void showLocalMessage(String message) {
+        getGame().fireGameEvent(new GamePlayerChatEvent(this, null, message));
     }
 
     @Override
@@ -518,6 +720,15 @@ public abstract class AbstractClient implements IClient {
                     break;
                 case LOCAL_PN:
                     localPlayerNumber = packet.getIntValue(0);
+                    break;
+                case ADMIN_CHALLENGE:
+                    answerAdminChallenge(packet);
+                    break;
+                case ADMIN_STATUS:
+                    receiveAdminStatus(packet);
+                    break;
+                case ADMIN_SETUP_CHALLENGE:
+                    answerAdminSetupChallenge(packet);
                     break;
                 case PLAYER_UPDATE:
                 case PLAYER_ADD:

@@ -73,8 +73,8 @@ public record GameManagerSaveHelper(AbstractGameManager gameManager) {
      */
     void saveGame(String fileName, boolean sendChat) {
         // We need to strip the .gz if it exists, otherwise we'll double up on it.
-        if (fileName.endsWith(".gz")) {
-            fileName = fileName.replace(".gz", "");
+        if (fileName.endsWith(MMConstants.GZ_FILE_EXT)) {
+            fileName = fileName.substring(0, fileName.length() - MMConstants.GZ_FILE_EXT.length());
         }
 
         String finalFileName = fileName;
@@ -82,28 +82,28 @@ public record GameManagerSaveHelper(AbstractGameManager gameManager) {
             finalFileName = fileName + MMConstants.SAVE_FILE_EXT;
         }
 
-        File saveGameDir = new File(MMConstants.SAVEGAME_DIR);
-        if (!saveGameDir.exists()) {
-            saveGameDir.mkdir();
+        // the name may include folders below the savegames directory (e.g. campaign/turn3); create them as needed
+        File saveFile = new File(MMConstants.SAVEGAME_DIR, finalFileName + MMConstants.GZ_FILE_EXT);
+        File folder = saveFile.getParentFile();
+        if ((folder != null) && !folder.isDirectory() && !folder.mkdirs()) {
+            LOGGER.error("Unable to create the folder {} for saving the game", folder.getAbsolutePath());
         }
 
-        finalFileName = saveGameDir + File.separator + finalFileName;
-
         try {
-            writeSaveFileSafely(Path.of(finalFileName + ".gz"),
+            writeSaveFileSafely(saveFile.toPath(),
                   writer -> SerializationHelper.getSaveGameXStream().toXML(gameManager.getGame(), writer));
         } catch (Exception exception) {
-            String message = String.format("Unable to save file: %s", finalFileName);
+            String message = String.format("Unable to save file: %s", saveFile);
             LOGGER.error(exception, message);
 
             if (sendChat) {
-                gameManager.sendChat("MegaMek", "Could not save the game to " + finalFileName);
+                gameManager.sendChat("MegaMek", "Could not save the game to " + saveFile.getPath());
             }
             return;
         }
 
         if (sendChat) {
-            gameManager.sendChat("MegaMek", "Game saved to " + finalFileName);
+            gameManager.sendChat("MegaMek", "Game saved to " + saveFile.getPath());
         }
     }
 

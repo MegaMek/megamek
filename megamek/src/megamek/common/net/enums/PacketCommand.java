@@ -328,7 +328,43 @@ public enum PacketCommand {
      * <p>Packet commands travel as their position in this list, so new commands must always be added at the end;
      * inserting one earlier would shift the handshake commands and break the version check against older builds.</p>
      */
-    PLAYER_REFUSED_DIFFERENT_VERSION;
+    PLAYER_REFUSED_DIFFERENT_VERSION,
+    /**
+     * A Client to Server packet asking to log in as the server admin. It carries nothing; the server answers with
+     * {@link #ADMIN_CHALLENGE}, or with {@link #ADMIN_STATUS} when it has no master password or the address is locked
+     * out.
+     */
+    ADMIN_CHALLENGE_REQUEST,
+    /**
+     * A Server to Client packet with a one-time admin login challenge: the master password key's salt (Base64), its
+     * round count, and the challenge (Base64). See {@link megamek.common.net.AdminLoginProof}.
+     */
+    ADMIN_CHALLENGE,
+    /**
+     * A Client to Server packet answering {@link #ADMIN_CHALLENGE}: the answer (Base64). The master password itself
+     * is never sent.
+     */
+    ADMIN_LOGIN,
+    /**
+     * A Server to Client packet telling one client whether it is the server admin now, whether the server has a
+     * master password at all, and whether the master password can be set up from the game with a setup code.
+     */
+    ADMIN_STATUS,
+    /**
+     * A Client to Server packet asking to set the master password with the setup code. It carries nothing; the server
+     * answers with {@link #ADMIN_SETUP_CHALLENGE}, or with {@link #ADMIN_STATUS} when setup is not open.
+     */
+    ADMIN_SETUP_REQUEST,
+    /**
+     * A Server to Client packet with a one-time setup challenge: the salt for the new master password key (Base64),
+     * its round count, and the challenge (Base64).
+     */
+    ADMIN_SETUP_CHALLENGE,
+    /**
+     * A Client to Server packet answering {@link #ADMIN_SETUP_CHALLENGE}: the new master password key sealed with a
+     * key made from the setup code (Base64). Neither the password nor the setup code is sent.
+     */
+    ADMIN_SETUP;
     //endregion Enum Declarations
 
     //region Boolean Comparison Methods

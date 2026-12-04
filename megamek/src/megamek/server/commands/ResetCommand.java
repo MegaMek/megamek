@@ -61,7 +61,7 @@ public class ResetCommand extends ServerCommand {
             return;
         }
 
-        if (!server.isPassworded()
+        if (!server.isPassworded() || server.isAdmin(connId)
               || (args.length > 1 && server.isPassword(args[1]))) {
             reset(connId);
         } else {

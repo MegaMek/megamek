@@ -38,9 +38,12 @@ import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.nio.file.Path;
+import java.util.Optional;
 import java.util.Properties;
 
 import jakarta.annotation.Nullable;
+import megamek.MMConstants;
 import megamek.common.commandLine.AbstractCommandLineParser;
 import megamek.common.commandLine.ClientServerCommandLineParser;
 import megamek.common.commandLine.MegaMekCommandLineFlag;
@@ -48,6 +51,8 @@ import megamek.common.compute.Compute;
 import megamek.common.preference.PreferenceManager;
 import megamek.common.util.EmailService;
 import megamek.logging.MMLogger;
+import megamek.server.admin.MasterPasswordFile;
+import megamek.server.admin.MasterPasswordKey;
 import megamek.server.totalWarfare.TWGameManager;
 
 public class DedicatedServer {
@@ -60,6 +65,33 @@ public class DedicatedServer {
             parser.parse();
         } catch (AbstractCommandLineParser.ParseException e) {
             logger.error("Incorrect arguments:{}\n{}", e.getMessage(), parser.help());
+            System.exit(1);
+            return;
+        }
+
+        Path keyFile = (parser.getMasterPasswordFile() == null)
+              ? MasterPasswordFile.DEFAULT_PATH
+              : Path.of(parser.getMasterPasswordFile());
+        try {
+            boolean hasMasterPassword = MasterPasswordFile.read(keyFile).isPresent();
+            if (hasMasterPassword) {
+                logger.info("[Admin] Admin login is on (master password key file {})",
+                      keyFile.toAbsolutePath());
+            } else {
+                logger.info("[Admin] Admin login is off: there is no master password key file at {}. Set one with "
+                      + "-set_master_password.", keyFile.toAbsolutePath());
+            }
+        } catch (IllegalArgumentException | IOException e) {
+            logger.error("Could not read the master password key file {}: {}. Set the master password again with "
+                  + "-set_master_password.", keyFile.toAbsolutePath(), e.getMessage());
+            System.exit(1);
+            return;
+        }
+
+        if ((parser.getSaveGameFileName() != null) && (parser.getScenarioFileName() != null)) {
+            logger.error("Give either a saved game or -scenario, not both.\n{}", parser.help());
+            System.exit(1);
+            return;
         }
 
         ClientServerCommandLineParser.Resolver resolver = parser.getResolver(
@@ -86,17 +118,22 @@ public class DedicatedServer {
         // start server
         Server server;
 
+        TWGameManager gameManager = new TWGameManager();
         try {
-            server = new Server(resolver.password, resolver.port, new TWGameManager(), resolver.registerServer,
+            server = new Server(resolver.password, resolver.port, gameManager, resolver.registerServer,
                   resolver.announceUrl, mailer, true);
         } catch (Exception ex) {
             logger.error("Error: could not start server at localhost:{}", resolver.port, ex);
             return;
         }
+        server.setMasterPasswordKeySource(() -> readMasterPasswordKey(keyFile));
+        server.startAdminSetup(key -> MasterPasswordFile.write(keyFile, key))
+              .ifPresent(DedicatedServer::announceSetupCode);
 
-        File gameFile = resolver.getSaveGameFile();
-        if (gameFile != null) {
-            server.loadGame(gameFile);
+        if (parser.getSaveGameFileName() != null) {
+            loadStartupGame(server, resolver.getSaveGameFile(), parser.getSaveGameFileName());
+        } else if (parser.getScenarioFileName() != null) {
+            startStartupScenario(server, gameManager, parser.getScenarioFileName());
         }
 
         startStatusService(server, resolver.statusAddress);
@@ -118,5 +155,88 @@ public class DedicatedServer {
                   "[ServerStatus] Could not listen on {}; the game server runs without /status. Is the port in use?",
                   statusAddress);
         }
+    }
+
+    /**
+     * Starts the scenario named with -scenario. As with saved games, a dedicated server that cannot start the
+     * requested scenario stops with an error instead of opening an empty lobby.
+     */
+    private static void startStartupScenario(Server server, TWGameManager gameManager, String requestedName) {
+        ScenarioFiles.Lookup lookup = ScenarioFiles.findForCommandLine(requestedName);
+        if (lookup.status() == ScenarioFiles.Status.AMBIGUOUS) {
+            logger.error("Stopping the dedicated server: more than one scenario is named \"{}\". Give its folder "
+                  + "too, one of: {}", requestedName, String.join(", ", lookup.matches()));
+            stop(server);
+            return;
+        } else if (lookup.file() == null) {
+            logger.error("Stopping the dedicated server: no scenario named \"{}\" was found in the current "
+                  + "directory or in {}", requestedName, ScenarioFiles.scenarioDirectory().getAbsolutePath());
+            stop(server);
+            return;
+        }
+        try {
+            ScenarioFiles.start(server, gameManager, lookup.file());
+        } catch (Exception e) {
+            logger.error(e, "Stopping the dedicated server: the scenario {} could not be started",
+                  lookup.file().getAbsolutePath());
+            stop(server);
+            return;
+        }
+        logger.info("Started scenario {}. Players claim a faction by connecting with exactly its name: {}",
+              lookup.file().getAbsolutePath(), describeWaitingPlayers(server));
+    }
+
+    /**
+     * Shows the one-time admin setup code in the server log and on the server's console (so {@code docker logs}
+     * shows it too). Only someone who can read these can set the master password from the game.
+     */
+    private static void announceSetupCode(String code) {
+        String message = "[Admin] This server has no master password. To set one from the game, connect, open File > "
+              + "Server Admin and enter this one-time setup code: " + code + " (It stops working once a master "
+              + "password is set. You can also set it on this computer with -set_master_password.)";
+        logger.warn(message);
+        System.out.println(message);
+    }
+
+    /**
+     * Reads the master password key for a login. It is read at every login, so the owner can set or remove the master
+     * password with {@code -set_master_password} while the server runs.
+     *
+     * @return the key, or empty when there is none or the file cannot be read (logged)
+     */
+    private static Optional<MasterPasswordKey> readMasterPasswordKey(Path path) {
+        try {
+            return MasterPasswordFile.read(path);
+        } catch (IllegalArgumentException | IOException e) {
+            logger.error("[Admin] Could not read the master password key file {}: {}", path.toAbsolutePath(),
+                  e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    private static void stop(Server server) {
+        server.die();
+        System.exit(1);
+    }
+
+    private static String describeWaitingPlayers(Server server) {
+        String waitingFor = ScenarioFiles.unclaimedFactions(server);
+        return waitingFor.isEmpty() ? "(none)" : waitingFor;
+    }
+
+    /**
+     * Loads the saved game named on the command line. A dedicated server that was asked for a saved game but cannot
+     * load it stops instead of silently opening an empty lobby, so the admin notices before players join.
+     */
+    private static void loadStartupGame(Server server, File gameFile, String requestedName) {
+        if ((gameFile == null) || !server.loadGame(gameFile)) {
+            logger.error("Stopping the dedicated server: the saved game \"{}\" could not be loaded. Check the "
+                  + "name, and that the file is in the current directory or in ./{}/", requestedName,
+                  MMConstants.SAVEGAME_DIR);
+            stop(server);
+            return;
+        }
+        logger.info("Loaded saved game {}. Players must reconnect with exactly these names: {}",
+              gameFile.getAbsolutePath(), describeWaitingPlayers(server));
     }
 }

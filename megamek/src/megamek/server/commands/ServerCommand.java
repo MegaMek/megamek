@@ -34,6 +34,11 @@
 
 package megamek.server.commands;
 
+import java.util.Arrays;
+import java.util.List;
+
+import jakarta.annotation.Nullable;
+import megamek.client.ui.Messages;
 import megamek.common.Player;
 import megamek.common.options.OptionsConstants;
 import megamek.server.Server;
@@ -86,6 +91,11 @@ public abstract class ServerCommand {
             return true;
         }
 
+        // the server admin looks after the server, so is never held back as an observer
+        if (server.isAdmin(connId)) {
+            return true;
+        }
+
         if (server.getPlayer(connId).isGhost()) {
             return false; // Just in case something funky happens
         }
@@ -103,4 +113,54 @@ public abstract class ServerCommand {
         return true;
     }
 
+    /**
+     * Password check for commands that replace the whole game (loading a saved game or a scenario). When the server
+     * has a password, the last argument must be that password; otherwise there is nothing to check. The sender is
+     * told when the password is missing or wrong.
+     *
+     * @param connId the sender
+     * @param args   the command's arguments as given to {@link #run(int, String[])}; args[0] is the command name
+     * @param usage  how to use the command, shown when the password is missing or wrong
+     *
+     * @return the arguments after the command name with the password removed, or {@code null} when the password check
+     *       failed
+     */
+    protected @Nullable List<String> argumentsAfterServerPassword(int connId, String[] args, String usage) {
+        List<String> arguments = Arrays.asList(args).subList(Math.min(1, args.length), args.length);
+        if (!server.isPassworded()) {
+            return arguments;
+        }
+        if (server.isAdmin(connId)) {
+            // the admin needs no password, but may still have typed it out of habit
+            boolean endsWithPassword = !arguments.isEmpty() && server.isPassword(arguments.get(arguments.size() - 1));
+            return endsWithPassword ? arguments.subList(0, arguments.size() - 1) : arguments;
+        }
+        if (arguments.isEmpty() || !server.isPassword(arguments.get(arguments.size() - 1))) {
+            server.sendServerChat(connId, Messages.getString("ServerCommand.passwordRequired", usage));
+            return null;
+        }
+        return arguments.subList(0, arguments.size() - 1);
+    }
+
+    /**
+     * @return the arguments after the command name (args[0])
+     */
+    protected static List<String> argumentsAfterCommand(String[] args) {
+        return Arrays.asList(args).subList(Math.min(1, args.length), args.length);
+    }
+
+    /**
+     * Joins the words of a file or folder name typed in chat. Names may contain spaces (which arrive as separate
+     * arguments) and may be put in quotes, which are removed; {@code \} is read as {@code /}.
+     *
+     * @return the name, or an empty String when none was given
+     */
+    protected static String nameFrom(List<String> words) {
+        String name = String.join(" ", words).trim();
+        if ((name.length() >= 2) && ((name.startsWith("\"") && name.endsWith("\""))
+              || (name.startsWith("'") && name.endsWith("'")))) {
+            name = name.substring(1, name.length() - 1).trim();
+        }
+        return name.replace('\\', '/');
+    }
 }

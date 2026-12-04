@@ -62,6 +62,7 @@ import megamek.common.Player;
 import megamek.common.units.Entity;
 import megamek.common.units.TrainLayout;
 import megamek.logging.MMLogger;
+import megamek.utilities.MulUnitLink;
 
 public final class UIUtil {
 
@@ -114,8 +115,21 @@ public final class UIUtil {
     public static final String BOT_MARKER = " \u259A ";
     public static final String VRT_SIGN = " \u25CE ";  // Bullseye for Variable Range Targeting
 
+    @Deprecated(since = "0.51.02", forRemoval = true)
     public static void showMUL(int mulId, Component parent) {
         browse(MMConstants.MUL_URL_PREFIX + mulId, parent);
+    }
+
+    /**
+     * Opens a new browser window with the Master Unit List for the given Unit.
+     * Replaces deprecated showMul(int mulId).
+     * @param fullChassis expects a String consisting of chassis and optional clanChassisName e.g. {@code Highlander}
+     * or {@code Mad Cat (Timber Wolf)}
+     * @param model expects a String for the model e.g. {@code Prime}, {@code HGN-733P} or {@code null} or blank
+     * @param parent
+     */
+    public static void showMUL(String fullChassis,  String model, Component parent) {
+        browse(MulUnitLink.unitUrl(fullChassis,  model), parent);
     }
 
     public static void browse(String url, @Nullable Component parent) {

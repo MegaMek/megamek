@@ -108,10 +108,11 @@ public record GameManagerSaveHelper(AbstractGameManager gameManager) {
     }
 
     /**
-     * Writes the content of a save file to a temporary file beside the target, then moves it over the target in one
-     * step. If the program dies or the write fails partway, the save that was already at the target is left untouched,
-     * so a crash while saving can no longer leave a cut-off save behind. Any leftover temporary file is removed when
-     * the write fails, and is overwritten by the next save if the program died.
+     * Writes the content of a save file to a temporary file beside the target, then moves it over the target. If the
+     * program dies or the write fails while the content is being written, the save that was already at the target is
+     * left untouched. The move is atomic where the file system supports it; elsewhere it falls back to a plain
+     * replace, which leaves only the brief move itself unprotected rather than the whole write. Any leftover temporary
+     * file is removed when the write fails, and is overwritten by the next save if the program died.
      *
      * @param target        the save file to write, ending in {@code .gz}
      * @param contentWriter writes the uncompressed save content
@@ -131,8 +132,20 @@ public record GameManagerSaveHelper(AbstractGameManager gameManager) {
             isMovedIntoPlace = true;
         } finally {
             if (!isMovedIntoPlace) {
-                Files.deleteIfExists(temporaryFile);
+                deleteTemporaryFile(temporaryFile);
             }
+        }
+    }
+
+    /**
+     * Removes the temporary file after a failed save. A failure here is only logged, so it never hides the error that
+     * stopped the save.
+     */
+    private static void deleteTemporaryFile(Path temporaryFile) {
+        try {
+            Files.deleteIfExists(temporaryFile);
+        } catch (IOException exception) {
+            LOGGER.warn(exception, "Unable to delete temporary save file {}", temporaryFile);
         }
     }
 

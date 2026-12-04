@@ -2310,7 +2310,9 @@ class MovePathHandler extends AbstractTWRuleHandler {
      */
     private void processSteps() {
         MoveStep previousStep = null;
-        for (final ListIterator<MoveStep> i = md.getSteps(); i.hasNext(); ) {
+        // md.clear() ends the move after the current step (a mine went off, a hidden hazard was found). The
+        // iterator walks a copy of the steps, so it must also check whether the path itself is now empty.
+        for (final ListIterator<MoveStep> i = md.getSteps(); i.hasNext() && (md.length() > 0); ) {
             if (i.hasPrevious()) {
                 previousStep = i.previous();
                 // move iterator back to original position; we know this is safe due to for loop terminator

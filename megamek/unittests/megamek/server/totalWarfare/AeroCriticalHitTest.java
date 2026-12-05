@@ -117,8 +117,8 @@ class AeroCriticalHitTest {
     }
 
     /**
-     * Loads a fighter and puts it in a squadron of one. Only a squadron and the fighters in it are capital fighters,
-     * so this is how a single fighter becomes one (SO:AAR p.26).
+     * Loads a fighter and puts it in a squadron of one. A fighter in a squadron is a capital fighter whatever the rule
+     * for a fighter on its own, so the capital fighter tests use this (SO:AAR p.26).
      */
     AeroSpaceFighter loadSquadronFighter(String filename) throws EntityLoadingException {
         AeroSpaceFighter asf = loadASF(filename);

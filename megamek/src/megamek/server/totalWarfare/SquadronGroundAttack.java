@@ -39,6 +39,7 @@ import megamek.client.ui.Messages;
 import megamek.common.ToHitData;
 import megamek.common.actions.WeaponAttackAction;
 import megamek.common.equipment.AmmoMounted;
+import megamek.common.equipment.AmmoType;
 import megamek.common.equipment.WeaponMounted;
 import megamek.common.equipment.WeaponType;
 import megamek.common.game.Game;
@@ -181,11 +182,19 @@ final class SquadronGroundAttack {
     }
 
     /**
-     * @return how many weapons of the group can fire with the ammunition left; no limit for a weapon without ammunition
+     * @return how many weapons of the group can fire with the ammunition left; no limit for a weapon that uses none
      */
     private static int weaponsTheAmmoAllows(Entity attacker, WeaponMounted group) {
-        if (!(group.getLinked() instanceof AmmoMounted ammo) || (group.getCurrentShots() <= 0)) {
+        boolean usesAmmo = group.getType().getAmmoType() != AmmoType.AmmoTypeEnum.NA;
+        if (!usesAmmo || (group.getCurrentShots() <= 0)) {
             return Integer.MAX_VALUE;
+        }
+        if (!(group.getLinked() instanceof AmmoMounted)) {
+            // Not loaded yet: load it, as the weapon's own handler would
+            attacker.loadWeapon(group);
+        }
+        if (!(group.getLinked() instanceof AmmoMounted ammo)) {
+            return 0;
         }
         return attacker.getTotalAmmoOfType(ammo.getType()) / group.getCurrentShots();
     }

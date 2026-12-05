@@ -215,6 +215,49 @@ class SquadronGroundAttackTest extends GameBoardTestCase {
         assertEquals(PPC_DAMAGE, before - remainingArmorAndStructure(target), "the full damage is still dealt");
     }
 
+    @Test
+    @DisplayName("A strafing run also fires every weapon of the group")
+    void strafingFiresEveryWeapon() throws Exception {
+        FighterSquadron squadron = createSquadron(LASER, 2, 4, 4, 4);
+        BipedMek target = addMekTarget();
+
+        List<AttackHandler> handlers = strafe(squadron, groupOf(squadron, LASER), target, true);
+
+        assertEquals(6, handlers.size(), "three fighters with two lasers each");
+    }
+
+    @Test
+    @DisplayName("A strafing run adds the group's heat once, on its first shot only")
+    void strafingAddsHeatOnceForTheWholeRun() throws Exception {
+        FighterSquadron squadron = createSquadron(LASER, 2, 4, 4, 4);
+        BipedMek target = addMekTarget();
+        WeaponMounted group = groupOf(squadron, LASER);
+        int groupHeat = group.getHeatByBay();
+
+        List<AttackHandler> wholeRun = new ArrayList<>(strafe(squadron, group, target, true));
+        wholeRun.addAll(strafe(squadron, group, target, false));
+        for (AttackHandler handler : wholeRun) {
+            handler.handle(GamePhase.FIRING, new Vector<>());
+        }
+
+        assertEquals(12, wholeRun.size(), "six lasers at each of two strafed targets");
+        assertEquals(groupHeat, squadron.heatBuildup);
+    }
+
+    /** One target of a strafing run, with the handlers marked the way the game manager marks them. */
+    private List<AttackHandler> strafe(Entity attacker, WeaponMounted group, Entity target, boolean isFirstShot) {
+        WeaponAttackAction attack = new WeaponAttackAction(attacker.getId(), target.getId(),
+              attacker.getEquipmentNum(group));
+        attack.setStrafing(true);
+        attack.setStrafingFirstShot(isFirstShot);
+        List<AttackHandler> handlers = SquadronGroundAttack.fire((Weapon) group.getType(), attack, game, gameManager);
+        for (AttackHandler handler : handlers) {
+            handler.setStrafing(attack.isStrafing());
+            handler.setStrafingFirstShot(attack.isStrafingFirstShot());
+        }
+        return handlers;
+    }
+
     private List<AttackHandler> fire(Entity attacker, WeaponMounted group, Entity target) {
         WeaponAttackAction attack = new WeaponAttackAction(attacker.getId(), target.getId(),
               attacker.getEquipmentNum(group));

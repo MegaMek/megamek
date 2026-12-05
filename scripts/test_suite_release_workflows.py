@@ -75,6 +75,12 @@ class EngineTests(unittest.TestCase):
         self.assertLess(self.position("Gate live operation"), self.position("Free runner disk space"))
         self.assertLess(self.position("Free runner disk space"), self.position("mkdir sources"))
 
+    def test_source_clones_are_repeated_from_scratch_then_fail(self):
+        clone = self.steps["Verify tooling and clone four official sources with full history"]
+        self.assertIn("for attempt in 1 2 3; do", clone)
+        self.assertIn('rm -rf "sources/$repo"', clone)
+        self.assertIn("exit 1", clone)
+
     def test_build_never_holds_a_write_token(self):
         prepare = self.steps["prepare"]
         self.assertIn("GH_TOKEN: ${{ github.token }}", prepare)

@@ -142,7 +142,22 @@ Run **Game suite release - Experimental** with `dry_run=false` and approve the
 
 The suite is published only when its record exists; the launcher and website
 use the record's `channel`, not GitHub's prerelease badge. Later merges to the
-branch do not affect a run in progress. No write is retried automatically.
+branch do not affect a run in progress.
+
+Network hiccups do not fail a run on their own. Cloning the sources, the
+GitHub API calls and asset downloads that inspect and publish the suite, and
+every Gradle run are attempted up to three times, waiting 15 and then 60
+seconds (30 for clones), and each repeat shows as a warning in the run. Only
+transient failures are repeated: a GitHub server error, rate limit, connection
+failure or empty response, and a Gradle dependency or network failure, which
+is repeated with `--refresh-dependencies`. Failing tests, other GitHub errors
+(including authentication and gh usage errors) and verification failures stop
+the run at once. The Docker image dispatch is not repeated; if it fails, the
+run still succeeds and the Docker repository's scheduled check builds the
+image.
+Repeating a write cannot duplicate it, because GitHub refuses a second tag,
+release or asset with the same name; if a lost response hid a success, the
+repeat fails instead. The run as a whole never restarts itself.
 
 Every run writes a job summary and uploads `inventory.json`,
 `build_result.json` and `seal.json` as the `suite-state-*` artifact for 30
@@ -213,8 +228,10 @@ not build, tag or publish anything, and works while releases are disabled.
 
 Pinned Gradle failures name the product and task. Diagnostics prefer Gradle's
 `What went wrong` section, are bounded, and omit credential-bearing lines.
-Start from the job summary and the `suite-state-*` artifact. Never disable
-verification or change the frozen commits to bypass a failure.
+URLs are kept, so you can see which repository or API endpoint failed, but
+without user info or query strings. Start from the job summary and the
+`suite-state-*` artifact. Never disable verification or change the frozen
+commits to bypass a failure.
 
 Offline checks (fake GitHub and Gradle, no remote writes):
 `python3 -m unittest discover -s scripts -p 'test_suite_*.py'`.

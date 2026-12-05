@@ -1,10 +1,12 @@
 """Offline coverage: fake Git and Gradle runners, plus local-only Git for staging."""
 
+import io
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
@@ -188,22 +190,29 @@ class PinnedBuildTests(unittest.TestCase):
                 self.build(identity=identity)
             self.assertFalse(self.output.exists())
 
-    def test_dependency_resolution_failure_stops_pinned_build(self):
+    def test_dependency_resolution_failure_is_repeated_then_stops_pinned_build(self):
         directory = self.root / "megamek"
         directory.mkdir()
         (directory / "gradlew").touch()
         (directory / "gradlew.bat").touch()
+        calls = []
 
         def unavailable(command, **kwargs):
+            calls.append(command)
             self.assertNotIn("--offline", command)
             raise subprocess.CalledProcessError(
                 1, command, stderr="Could not resolve dependency: repository unavailable")
 
-        with self.assertRaisesRegex(
-                UnsafeInventory,
-                "MegaMek :megamek:test failed: .*Could not resolve dependency"):
+        with patch.object(release.time, "sleep") as sleep, redirect_stderr(io.StringIO()), \
+                self.assertRaisesRegex(
+                    UnsafeInventory,
+                    "MegaMek :megamek:test failed: .*Could not resolve dependency"):
             pinned.gradle("MegaMek", pinned.TASKS["MegaMek"][0],
                           {"MegaMek": directory}, [], unavailable)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(sleep.call_count, 2)
+        self.assertNotIn("--refresh-dependencies", calls[0])
+        self.assertTrue(all("--refresh-dependencies" in c for c in calls[1:]))
 
     def test_gradle_failure_names_product_and_task_without_retry(self):
         directory = self.root / "megamek"

@@ -317,14 +317,12 @@ public class FighterSquadron extends AeroSpaceFighter {
           int cover) {
         List<Entity> activeFighters = getActiveSubEntities();
 
-        // If this squadron is doomed or is of size 1 then just return the first one
-        if (isDoomed() || (activeFighters.size() <= 1)) {
-            return new HitData(0);
-        }
-
-        // Pick a random number between 0 and the number of fighters in the squadron.
-        int hit = Compute.randomInt(activeFighters.size());
-        return new HitData(hit);
+        // If this squadron is doomed or is of size 1 then just return the first one; otherwise pick a fighter at random
+        int fighterIndex = (isDoomed() || (activeFighters.size() <= 1)) ? 0 : Compute.randomInt(activeFighters.size());
+        HitData hit = new HitData(fighterIndex);
+        // The attack side sets where on the fighter the hit and any critical land (SO:AAR p.30)
+        hit.setRolledTableAndSide(table, side);
+        return hit;
     }
 
     @Override

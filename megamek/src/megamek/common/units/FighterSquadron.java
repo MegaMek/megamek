@@ -291,6 +291,21 @@ public class FighterSquadron extends AeroSpaceFighter {
         return bv;
     }
 
+    /**
+     * Each engine hit on a fighter generates 2 points of heat for the squadron (SO:AAR p.31). The squadron itself has
+     * no engine hits of its own, so this is the total of its active fighters.
+     *
+     * @return the heat the squadron gains each turn from its fighters' engine hits
+     */
+    @Override
+    public int getEngineCritHeat() {
+        int engineCritHeat = 0;
+        for (Entity fighter : getActiveSubEntities()) {
+            engineCritHeat += fighter.getEngineCritHeat();
+        }
+        return engineCritHeat;
+    }
+
     @Override
     public int getHeatSinks() {
         return getActiveSubEntities().stream().mapToInt(ent -> ((IAero) ent).getHeatSinks()).sum();

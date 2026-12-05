@@ -77,7 +77,7 @@ public class PlasmaRifleHandler extends AmmoWeaponHandler {
 
     @Override
     protected @Nullable Report applyHeatOnStrike(Entity entityTarget, int damageThatStrikes) {
-        if (!entityTarget.tracksHeat()) {
+        if (!entityTarget.tracksHeat() || takesPlasmaDamageInsteadOfHeat(entityTarget)) {
             return null;
         }
         // Squadrons roll separately for each weapon that hit
@@ -86,6 +86,16 @@ public class PlasmaRifleHandler extends AmmoWeaponHandler {
             extraHeat += rollPlasmaHeat(weapon.getType());
         }
         return applyExternalHeat(entityTarget, extraHeat);
+    }
+
+    /** A capital fighter or squadron takes 1D6 damage for each weapon that hit in place of the heat (SO:AAR p.30). */
+    @Override
+    protected int damagePerHitAgainst(Entity entityTarget) {
+        int damage = super.damagePerHitAgainst(entityTarget);
+        if (takesPlasmaDamageInsteadOfHeat(entityTarget)) {
+            damage += rollPlasmaDamageInsteadOfHeat(numWeaponsHit);
+        }
+        return damage;
     }
 
     /** @return The heat a plasma weapon of the type deals to a target it strikes (Core p. 189) */

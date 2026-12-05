@@ -133,13 +133,35 @@ class UnitRerollerTest {
     }
 
     @Test
-    void aFormationThatFieldsOneDesignRefusesASingleReroll() {
+    void aUnitInAFormationOfOneModelIsSwappedAlone() {
         ForceDescriptor slot = archerInLance();
-        slot.getParent().getModels().add(ARCHER);
+        ForceDescriptor lance = slot.getParent();
+        ForceDescriptor lanceMate = addArcherTo(lance);
+        // Generation pins the shared design on the formation and copies it down to every slot.
+        lance.getModels().add(ARCHER);
+        slot.getModels().add(ARCHER);
+        lanceMate.getModels().add(ARCHER);
 
-        assertEquals(UnitReroller.Refusal.ONE_DESIGN_FORMATION, UnitReroller.whyNotRerollable(slot));
-        assertNull(UnitReroller.reroll(slot));
-        assertEquals(ARCHER, slot.getModelName());
+        assertNull(UnitReroller.whyNotRerollable(slot), "A formation of one model no longer blocks a reroll");
+        UnitReroller.Outcome outcome = UnitReroller.reroll(slot);
+
+        assertNotNull(outcome, "The slot is not held to the design it shares with its lance-mate");
+        assertNotEquals(ARCHER, outcome.after());
+        assertEquals(outcome.after(), slot.getModelName());
+        assertEquals(ARCHER, lanceMate.getModelName(), "Only the unit picked is swapped");
+    }
+
+    @Test
+    void aUnitInAFormationOfOneChassisCanBeRerolled() {
+        ForceDescriptor slot = archerInLance();
+        slot.getParent().getChassis().add("Archer");
+        slot.getChassis().add("Archer");
+
+        assertNull(UnitReroller.whyNotRerollable(slot));
+        UnitReroller.Outcome outcome = UnitReroller.reroll(slot);
+
+        assertNotNull(outcome);
+        assertNotEquals(ARCHER, slot.getModelName());
     }
 
     @Test
@@ -158,8 +180,12 @@ class UnitRerollerTest {
 
     /** A one-unit lance holding a loaded Archer with a pilot. */
     private static ForceDescriptor archerInLance() {
-        ForceDescriptor lance = lance();
-        ForceDescriptor slot = lance.createChild(0);
+        return addArcherTo(lance());
+    }
+
+    /** Adds a slot holding a loaded Archer with a pilot to the lance. */
+    private static ForceDescriptor addArcherTo(ForceDescriptor lance) {
+        ForceDescriptor slot = lance.createChild(lance.getSubForces().size());
         lance.addSubForce(slot);
         slot.setUnit(RATGenerator.getInstance().getModelRecord(ARCHER));
         CrewDescriptor pilot = mock(CrewDescriptor.class);

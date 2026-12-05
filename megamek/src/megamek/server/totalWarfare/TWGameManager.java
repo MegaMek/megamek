@@ -19264,8 +19264,8 @@ public class TWGameManager extends AbstractGameManager {
             }
             IAero ship = (IAero) en;
             if (en.isDestroyed() || en.isDoomed()) {
-                // Already destroyed, for example by losing its last armor (SO:AAR p.30): nothing left to roll for
-                LOGGER.debug("[SquadronDamage] {}: already destroyed, no Fatal Threshold roll", en.getShortName());
+                // Destroyed, or doomed to be, for example by losing its last armor (SO:AAR p.30): nothing to roll for
+                LOGGER.debug("[SquadronDamage] {}: destroyed or doomed, no Fatal Threshold roll", en.getShortName());
                 ship.setCurrentDamage(0);
                 continue;
             }

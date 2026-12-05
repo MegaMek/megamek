@@ -21540,17 +21540,16 @@ public class TWGameManager extends AbstractGameManager {
                     }
                 }
             case Aero.CRIT_WEAPON:
-                FighterSquadron cf = (FighterSquadron) game.getEntity(aero.getTransportId());
-                if (aero.isCapitalFighter() && cf != null) {
-                    // The Squadron should be set as the "transport" of the Squadron members, but
-                    // may be null
+                // A squadron member's transport is its squadron. A lone fighter's transport may be a carrier or none.
+                if (aero.isCapitalFighter()
+                      && (game.getEntity(aero.getTransportId()) instanceof FighterSquadron squadron)) {
                     boolean destroyAll = false;
                     // CRIT_WEAPON damages the capital fighter/squadron's weapon groups
                     // TODO: Go ahead and map damage for the fighters' weapon criticalSlots for MHQ
                     // resolution.
                     // (Currently this is not working as the Capital Fighter has no weapons of its
                     // own, only groups.
-                    cf.damageCapFighterWeapons(loc);
+                    squadron.damageCapFighterWeapons(loc);
                     if ((loc == Aero.LOC_NOSE) || (loc == Aero.LOC_AFT)) {
                         destroyAll = true;
                     }
@@ -21561,13 +21560,13 @@ public class TWGameManager extends AbstractGameManager {
                     }
 
                     if (loc == Aero.LOC_WINGS) {
-                        if (cf.areWingsHit()) {
+                        if (squadron.areWingsHit()) {
                             destroyAll = true;
                         } else {
-                            cf.setWingsHit(true);
+                            squadron.setWingsHit(true);
                         }
                     }
-                    for (WeaponMounted weapon : cf.getWeaponList()) {
+                    for (WeaponMounted weapon : squadron.getWeaponList()) {
                         if (weapon.getLocation() == loc) {
                             if (destroyAll) {
                                 weapon.setHit(true);
@@ -21577,7 +21576,7 @@ public class TWGameManager extends AbstractGameManager {
                         }
                     }
                     // also destroy any ECM or BAP in the location hit
-                    for (MiscMounted misc : cf.getMisc()) {
+                    for (MiscMounted misc : squadron.getMisc()) {
                         if ((misc.getType().hasFlag(MiscType.F_ECM) ||
                               misc.getType().hasFlag(MiscType.F_ANGEL_ECM) ||
                               misc.getType().hasFlag(MiscType.F_BAP)) && misc.getLocation() == loc) {
@@ -21585,22 +21584,22 @@ public class TWGameManager extends AbstractGameManager {
                             // Taharqa: We should also damage the critical slot, or
                             // MM and MHQ won't remember that this weapon is damaged on the MUL
                             // file
-                            for (int i = 0; i < cf.getNumberOfCriticalSlots(loc); i++) {
-                                CriticalSlot slot1 = cf.getCritical(loc, i);
+                            for (int i = 0; i < squadron.getNumberOfCriticalSlots(loc); i++) {
+                                CriticalSlot slot1 = squadron.getCritical(loc, i);
                                 if ((slot1 == null) || (slot1.getType() == CriticalSlot.TYPE_SYSTEM)) {
                                     continue;
                                 }
                                 Mounted<?> mounted = slot1.getMount();
                                 if (mounted.equals(misc)) {
-                                    cf.hitAllCriticalSlots(loc, i);
+                                    squadron.hitAllCriticalSlots(loc, i);
                                     break;
                                 }
                             }
                         }
                     }
                     r = new Report(9152);
-                    r.subject = cf.getId();
-                    r.add(cf.getLocationName(loc));
+                    r.subject = squadron.getId();
+                    r.add(squadron.getLocationName(loc));
                     reports.add(r);
                     break;
                 }

@@ -69,6 +69,7 @@ class SquadronDamageFollowUpsTest {
 
     private static final String FIGHTER_FILE = "testresources/data/mekfiles/Cheetah F-11.blk";
     private static final int ATTACKER_ID = 99;
+    private static final int FATAL_THRESHOLD_ROLL_REPORT = 9066;
 
     private Game game;
     private Player player;
@@ -170,6 +171,58 @@ class SquadronDamageFollowUpsTest {
 
         assertFalse(reports.isEmpty());
         assertTrue(fighter.isDoomed() || fighter.isDestroyed());
+    }
+
+    @Test
+    @DisplayName("The Fatal Threshold roll is reported when the fighter is destroyed")
+    void fatalThresholdRollIsReportedWhenDestroyed() {
+        Aero fighter = (Aero) createSquadron(1).getSubEntities().getFirst();
+        fighter.autoSetCapArmor();
+        fighter.autoSetFatalThresh();
+        fighter.setCurrentDamage(fighter.getFatalThresh());
+
+        Vector<Report> reports;
+        try (var dice = Mockito.mockStatic(Compute.class, Mockito.CALLS_REAL_METHODS)) {
+            dice.when(() -> Compute.d6(2)).thenReturn(10);
+            reports = gameManager.checkFatalThresholds(ATTACKER_ID, Entity.NONE);
+        }
+
+        assertEquals(FATAL_THRESHOLD_ROLL_REPORT, reports.getFirst().messageId);
+        assertTrue(fighter.isDoomed() || fighter.isDestroyed());
+    }
+
+    @Test
+    @DisplayName("The Fatal Threshold roll is reported when the fighter survives")
+    void fatalThresholdRollIsReportedWhenTheFighterSurvives() {
+        Aero fighter = (Aero) createSquadron(1).getSubEntities().getFirst();
+        fighter.autoSetCapArmor();
+        fighter.autoSetFatalThresh();
+        fighter.setCurrentDamage(fighter.getFatalThresh());
+
+        Vector<Report> reports;
+        try (var dice = Mockito.mockStatic(Compute.class, Mockito.CALLS_REAL_METHODS)) {
+            dice.when(() -> Compute.d6(2)).thenReturn(9);
+            reports = gameManager.checkFatalThresholds(ATTACKER_ID, Entity.NONE);
+        }
+
+        assertEquals(1, reports.size());
+        assertEquals(FATAL_THRESHOLD_ROLL_REPORT, reports.getFirst().messageId);
+        assertFalse(fighter.isDoomed() || fighter.isDestroyed());
+        assertEquals(0, fighter.getCurrentDamage());
+    }
+
+    @Test
+    @DisplayName("Damage under the Fatal Threshold makes no roll and no report")
+    void damageUnderTheThresholdMakesNoRoll() {
+        Aero fighter = (Aero) createSquadron(1).getSubEntities().getFirst();
+        fighter.autoSetCapArmor();
+        fighter.autoSetFatalThresh();
+        fighter.setCurrentDamage(fighter.getFatalThresh() - 1);
+
+        Vector<Report> reports = gameManager.checkFatalThresholds(ATTACKER_ID, Entity.NONE);
+
+        assertTrue(reports.isEmpty());
+        assertEquals(0, fighter.getCurrentDamage());
     }
 
     private FighterSquadron createSquadron(int fighterCount) {

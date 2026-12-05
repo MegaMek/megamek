@@ -68,6 +68,7 @@ import megamek.common.compute.Compute;
 import megamek.common.compute.ComputeArc;
 import megamek.common.compute.ComputeECM;
 import megamek.common.compute.ComputeSideTable;
+import megamek.common.compute.ExplosionHillCover;
 import megamek.common.containers.PlayerIDAndList;
 import megamek.common.enums.BasementType;
 import megamek.common.enums.BuildingType;
@@ -19965,6 +19966,16 @@ public class TWGameManager extends AbstractGameManager {
 
             int damage = damages[range];
 
+            // TO:AR p.76 / p.152: a hill between the blast and the unit blocks all damage
+            if (engineExplosion) {
+                Report hillReport = ExplosionHillCover.shieldedByHillReport(game.getBoard(boardId), position, entity,
+                      entityPos, entity.relHeight());
+                if (hillReport != null) {
+                    vDesc.addElement(hillReport);
+                    continue;
+                }
+            }
+
             if (allowShelter && canShelter(entityPos, boardId, position, entity.relHeight())) {
                 if (isSheltered()) {
                     r = new Report(6545);
@@ -20003,6 +20014,15 @@ public class TWGameManager extends AbstractGameManager {
                 }
 
                 int damage = damages[range];
+                if (engineExplosion) {
+                    int carrierHeight = (transporter == null ? e.relHeight() : transporter.relHeight());
+                    Report hillReport = ExplosionHillCover.shieldedByHillReport(game.getBoard(boardId), position, e,
+                          entityPos, carrierHeight);
+                    if (hillReport != null) {
+                        vDesc.addElement(hillReport);
+                        continue;
+                    }
+                }
                 if (allowShelter) {
                     final int absHeight = (transporter == null ? e.relHeight() : transporter.relHeight());
                     if (canShelter(entityPos, boardId, position, absHeight)) {

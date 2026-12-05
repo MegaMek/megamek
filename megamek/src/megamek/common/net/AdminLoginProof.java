@@ -152,18 +152,18 @@ public final class AdminLoginProof {
     private static final String SETUP_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
     /**
-     * Characters in a setup code: 8 from a 32-character alphabet is 40 random bits, about a trillion codes. The code
-     * can only be guessed live against the server, which locks an address out after a few wrong tries, and it stops
-     * working once a master password is set, so it is kept short enough to type.
+     * Characters in a setup code: 12 from a 32-character alphabet is 60 random bits. Guessing live is stopped by the
+     * lockout, but someone who records the setup traffic can try codes offline against the sealed key, where no
+     * lockout applies; 60 bits keeps that out of reach while the code stays short enough to type.
      */
-    public static final int SETUP_CODE_LENGTH = 8;
+    public static final int SETUP_CODE_LENGTH = 12;
 
     private static final String SEAL_ALGORITHM = "AES/GCM/NoPadding";
     private static final int SEAL_IV_BYTES = 12;
     private static final int SEAL_TAG_BITS = 128;
 
     /**
-     * @return a new one-time setup code, in groups of four such as {@code K7QM-2XRV}
+     * @return a new one-time setup code, in groups of four such as {@code K7QM-2XRV-9PLA}
      */
     public static String newSetupCode() {
         StringBuilder code = new StringBuilder();

@@ -175,7 +175,7 @@ class TWGameManagerTest {
     }
 
     @Test
-    @DisplayName("#9654: an avionics critical keeps its +1 with Advanced Atmospheric Control Rolls")
+    @DisplayName("#9654: a squadron fighter's avionics critical keeps its +1 (SO:AAR p.30)")
     void testAddControlWithAdvAtmosphericKeepsTheTriggerModifier() {
         AeroSpaceFighter aero = new AeroSpaceFighter();
         game.addEntity(aero);
@@ -190,7 +190,7 @@ class TWGameManagerTest {
     }
 
     @Test
-    @DisplayName("#9654: critical hits on two fighters are one roll at +2 (SO:AAR p.31)")
+    @DisplayName("#9654: critical hits on two squadron fighters are one roll at +2 (SO:AAR p.30)")
     void testAddControlWithAdvAtmosphericAddsUpMergedTriggers() {
         AeroSpaceFighter aero = new AeroSpaceFighter();
         game.addEntity(aero);

@@ -362,9 +362,12 @@ public class TWGameManager extends AbstractGameManager {
         commands.add(new LocalSaveGameCommand(server));
         commands.add(new LocalLoadGameCommand(server));
         commands.add(new ResetCommand(server));
+        commands.add(new ServerPasswordCommand(server));
         commands.add(new RollCommand(server));
         commands.add(new SaveGameCommand(server));
         commands.add(new LoadGameCommand(server));
+        commands.add(new ListScenariosCommand(server));
+        commands.add(new LoadScenarioCommand(server, this));
         commands.add(new SeeAllCommand(server, this));
         commands.add(new SingleBlindCommand(server, this));
         commands.add(new SkipCommand(server, this));
@@ -27810,7 +27813,7 @@ public class TWGameManager extends AbstractGameManager {
         }
 
         // check password
-        if (!Server.getServerInstance().passwordMatches(packet.getObject(0))) {
+        if (!Server.getServerInstance().passwordAccepted(connectionId, packet.getObject(0))) {
             sendServerChat(connectionId, "The password you specified to change game options is incorrect.");
             return false;
         }

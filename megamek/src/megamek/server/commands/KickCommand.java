@@ -121,7 +121,7 @@ public class KickCommand extends ClientServerCommand {
     private boolean serverPasswordCheckFailed(int connId, OptionalPasswordArgument passwordOptArg) {
         var passwordOpt = passwordOptArg.getValue();
 
-        if (server.isPassworded()) {
+        if (server.isPassworded() && !server.isAdmin(connId)) {
             if (passwordOpt.isEmpty()) {
                 server.sendServerChat(connId, "The password is missing. Usage: /kick <password> [id#]");
                 return true;

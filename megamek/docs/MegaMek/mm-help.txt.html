@@ -61,8 +61,57 @@ their turn.</p>
 console, without a &quot;host&quot; player in the game. People, including yourself, can join it like a game with a host. The
 dedicated server reads the password and port options from the <code>clientsettings.xml</code> file, or uses the default (no
 password and port 2346.) If you want the dedicated server to load a saved game, supply the filename at the end of
-<code>-dedicated</code> args, like this: <code>-dedicated savedgame.sav</code> or <code>-dedicated -port 2346 savedgame.sav</code>. To stop the server,
+<code>-dedicated</code> args, like this: <code>-dedicated savedgame.sav</code> or <code>-dedicated -port 2346 savedgame.sav</code>.
+The <code>.sav</code> or <code>.sav.gz</code> ending is optional. The file is looked for where you start the server and then in
+its <code>savegames</code> folder. If the saved game cannot be found or loaded, the server stops with an error instead of
+opening an empty lobby. Once it has loaded, the server log lists the player names from the save: players get their units
+back by connecting with exactly those names. To stop the server,
 you will need to tell the Java machine to halt execution, which is <code>CTRL + C</code> on most platforms.</p>
+<p>To start a scenario instead, use <code>-dedicated -scenario name</code>, for example
+<code>-dedicated -scenario LoweringTheBoom</code>. The scenario is looked for where you start the server and then in
+the <code>data/scenarios</code> folder and all folders below it; the <code>.mms</code> ending is optional, and if two
+scenarios have the same name, give its folder too (<code>-scenario "Kell Hounds/LoweringTheBoom/LoweringTheBoom"</code>).
+Every faction of the scenario waits for a player: connect with exactly the faction's name to play it. The server log
+lists the faction names. A saved game and a scenario cannot both be given.</p>
+<p>Players connected to a dedicated server can manage saved games and scenarios from the chat, or from the
+<b>File</b> menu in the lobby (<b>Save on Server...</b>, <b>Load Saved Game on Server...</b> and
+<b>Start Scenario on Server...</b>; the <b>List on Server</b> button shows the files in the chat):</p>
+<ul>
+<li><code>/save name</code> saves the game in the server's <code>savegames</code> folder. The name may include folders,
+such as <code>/save campaign/turn3</code>; missing folders are created.</li>
+<li><code>/listSaves</code> lists the saved games and folders; <code>/listSaves campaign</code> looks inside a folder.</li>
+<li><code>/load name</code> loads a saved game, such as <code>/load campaign/turn3</code> (the ending is optional).</li>
+<li><code>/localload name</code> uploads a saved game from your own <code>savegames</code> folder to the server and loads it.</li>
+<li><code>/listScenarios</code> lists the scenarios and folders in the server's scenarios folder;
+<code>/listScenarios Kell Hounds</code> looks inside a folder.</li>
+<li><code>/loadScenario name</code> starts a scenario in place of the current game. Players whose name matches a
+faction take it over, everyone else becomes an observer. <code>/replacePlayer name</code> hands a faction nobody
+plays to a bot.</li>
+</ul>
+<p>If the server has a password, loading a saved game or scenario needs it as the last word, for example
+<code>/load campaign/turn3 secret</code>. Names must stay inside the server's folders: names such as
+<code>../other</code> are refused. When you join, the server's welcome message says whether it has a password.</p>
+<p><b>Server admin.</b> A dedicated server can have a <b>master password</b>, which makes its owner the server
+admin. The easiest way to set it: start the server, and when it has no master password it writes a one-time
+<b>setup code</b> to its log and console (on Docker, <code>docker logs</code> shows it). Connect, open
+<b>File &rarr; Server Admin...</b>, enter the setup code and the new master password twice. The code then stops
+working. Neither the code nor the password is sent over the network.</p>
+<p>The master password can also be set on the server computer by running MegaMek with
+<code>-set_master_password</code> in a terminal; leaving both entries blank removes it. Either way, only a key made
+from the password is saved, in <code>mmconf/master_password.key</code> (or the file named with
+<code>-master_password_file</code>), which only that computer account can read.</p>
+<p>To become the admin, type <code>/admin masterpassword</code> in the chat, or use <b>File &rarr; Server Admin...</b>.
+The master password never leaves your computer: your client only proves to the server that it knows it. Everyone is
+told who the admin is, and admin rights end when you disconnect. Five wrong master passwords from one address lock it
+out for 15 minutes.</p>
+<p>The admin can set, change or remove the server password with <code>/serverPassword set newpassword</code> and
+<code>/serverPassword remove</code>, or in the Server Admin dialog (type the new password twice; leave both blank for
+no password). The admin also never needs the server password: <code>/reset</code>, <code>/load</code>,
+<code>/kick</code>, <code>/victory</code>, Game Options and the rest work without it, so a forgotten or unwanted
+server password can always be cleared.</p>
+<p>Security notes: passwords are never written to MegaMek's log files. Failed admin logins are logged with the
+player's address, so the owner can block it. MegaMek's network traffic is not encrypted, so the server password can be
+read by anyone who can watch that network traffic: use a server password you do not use anywhere else.</p>
 <h2 id="playing-the-game">PLAYING THE GAME</h2>
 <h3 id="pre-game-lobby">Pre-game Lobby</h3>
 <p>Here you can chat, specify what units you wish to use, select map settings, declare starting positions, and change your

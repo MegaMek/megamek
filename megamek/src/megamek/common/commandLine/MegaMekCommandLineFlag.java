@@ -45,6 +45,7 @@ public enum MegaMekCommandLineFlag {
     // standard game options
     HELP(Messages.getString("MegaMek.Help")),
     DEDICATED(Messages.getString("MegaMek.Help.Dedicated")),
+    SET_MASTER_PASSWORD(Messages.getString("MegaMek.Help.SetMasterPassword")),
     HOST(Messages.getString("MegaMek.Help.Host")),
     CLIENT(Messages.getString("MegaMek.Help.Client")),
     QUICK(Messages.getFormattedString("MegaMek.Help.Quick", MMConstants.QUICKSAVE_FILE)),

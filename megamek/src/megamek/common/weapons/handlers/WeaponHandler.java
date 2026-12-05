@@ -605,8 +605,47 @@ public class WeaponHandler implements AttackHandler, Serializable {
         return 1;
     }
 
+    /**
+     * Whether this attack is resolved with the capital fighter rules (weapon groups and the Cluster Hits Table). A
+     * squadron fighter's single weapon fired at a ground target is not: it attacks as a Standard Rules fighter
+     * (SO:AAR p.29).
+     *
+     * @return {@code true} if the attacker is a capital fighter or squadron firing a weapon group
+     */
+    protected boolean firesAsCapitalFighter() {
+        return attackingEntity.isCapitalFighter() && !weaponAttackAction.isSquadronFighterWeapon();
+    }
+
+    /**
+     * Whether a hit by this weapon may be split into 5-point Damage Value groupings when a squadron fighter fires it
+     * at a ground target (SO:AAR p.29). Handlers that add an effect per hit (armor-piercing criticals, heat, armor
+     * that reduces the hit) return {@code false}, because splitting would repeat that effect for each grouping.
+     *
+     * @return {@code true} if the hit is plain damage
+     */
+    protected boolean canSplitIntoFivePointGroupings() {
+        return true;
+    }
+
+    /** SO:AAR p.29: the size of a Damage Value grouping for a squadron's Strike or Strafe attack. */
+    private static final int FIVE_POINT_GROUPING = 5;
+
+    /**
+     * SO:AAR p.29: damage from a squadron's Strike or Strafe attack is divided into 5-point Damage Value groupings.
+     * Cluster weapons already land that way; this covers a single hit worth more than 5 points on a unit.
+     */
+    private boolean landsInFivePointGroupings(@Nullable Entity entityTarget, int hits, int nCluster) {
+        if (!weaponAttackAction.isSquadronFighterWeapon() || !canSplitIntoFivePointGroupings()) {
+            return false;
+        }
+        boolean isUnitThatTakesGroupings = (entityTarget != null) && !entityTarget.isConventionalInfantry();
+        boolean isSingleHit = (hits == 1) && (nCluster == 1);
+        boolean isLargerThanOneGrouping = nDamPerHit > FIVE_POINT_GROUPING;
+        return isUnitThatTakesGroupings && isSingleHit && isLargerThanOneGrouping;
+    }
+
     protected int calculateNumClusterAero(Entity entityTarget) {
-        if (usesClusterTable() && !attackingEntity.isCapitalFighter()
+        if (usesClusterTable() && !firesAsCapitalFighter()
               && (entityTarget != null) && !entityTarget.isCapitalScale()) {
             return 5;
         } else {
@@ -629,7 +668,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
             int hits = calcHits(vPhaseReport);
             int nCluster = calculateNumCluster();
             int AMSHits;
-            if (attackingEntity.isCapitalFighter()) {
+            if (firesAsCapitalFighter()) {
                 Vector<Report> throwAwayReport = new Vector<>();
                 // for capital scale fighters, each non-cluster weapon hits a
                 // different location
@@ -775,7 +814,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
         } else {
             int hits = 1;
             int nCluster = calculateNumClusterAero(entityTarget);
-            if (attackingEntity.isCapitalFighter()) {
+            if (firesAsCapitalFighter()) {
                 bSalvo = false;
                 if (numWeapons > 1) {
                     numWeaponsHit = Compute.missilesHit(numWeapons,
@@ -884,6 +923,11 @@ public class WeaponHandler implements AttackHandler, Serializable {
         // Which building takes the damage?
         IBuilding bldg = game.getBuildingAt(target.getBoardLocation()).orElse(null);
         String number = numWeapons > 1 ? " (" + numWeapons + ")" : "";
+        Entity squadronFighter = game.getEntity(weaponAttackAction.getSquadronFighterId());
+        if ((squadronFighter != null) && (squadronFighter != attackingEntity)) {
+            // One fighter of a squadron firing one weapon: say which fighter
+            number = " [" + squadronFighter.getShortName() + "]";
+        }
         for (int i = numAttacks; i > 0; i--) {
             // Skip weapon announcement for spawned attacks (e.g., rapid-fire AC special ammo)
             // The parent handler already announced the weapon
@@ -1167,6 +1211,17 @@ public class WeaponHandler implements AttackHandler, Serializable {
                     report.add(hits);
                     vPhaseReport.addElement(report);
                 }
+            }
+
+            if (!bMissed && landsInFivePointGroupings(entityTarget, hits, nCluster)) {
+                report = new Report(3391);
+                report.subject = subjectId;
+                report.add(nDamPerHit);
+                vPhaseReport.addElement(report);
+                hits = nDamPerHit;
+                nDamPerHit = 1;
+                nCluster = FIVE_POINT_GROUPING;
+                bSalvo = true;
             }
 
             // We have to adjust the reports on a miss, so they line up
@@ -2232,6 +2287,10 @@ public class WeaponHandler implements AttackHandler, Serializable {
         if (isStrafing && !isStrafingFirstShot()) {
             return;
         }
+        // A squadron group fired one weapon at a time adds its heat once, with the action that carries it
+        if (weaponAttackAction.isSquadronFighterWeapon() && !weaponAttackAction.carriesSquadronGroupHeat()) {
+            return;
+        }
         if (!(toHit.getValue() == TargetRoll.IMPOSSIBLE)) {
             if (attackingEntity.isLargeCraft() && !game.getOptions()
                   .booleanOption(OptionsConstants.ADVANCED_AERO_RULES_HEAT_BY_BAY)) {
@@ -2282,7 +2341,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
      */
     protected boolean appliesAttackValueInGroups(int nCluster) {
         return !game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AERO_SANITY)
-              && !attackingEntity.isCapitalFighter()
+              && !firesAsCapitalFighter()
               && (nCluster > 1);
     }
 
@@ -2443,7 +2502,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
      * @return the number of weapons of this type firing (for squadron weapon groups)
      */
     protected int getNumberWeapons() {
-        return weapon.getNWeapons();
+        return weaponAttackAction.isSquadronFighterWeapon() ? 1 : weapon.getNWeapons();
     }
 
     /**

@@ -6938,8 +6938,7 @@ public class TWGameManager extends AbstractGameManager {
                         // Track attacks original target, for things like swarm LRMs
                         waa.setOriginalTargetId(waa.getTargetId());
                         waa.setOriginalTargetType(waa.getTargetType());
-                        AttackHandler ah = w.fire(waa, game, this);
-                        if (ah != null) {
+                        for (AttackHandler ah : SquadronGroundAttack.fire(w, waa, game, this)) {
                             ah.setStrafing(waa.isStrafing());
                             ah.setStrafingFirstShot(waa.isStrafingFirstShot());
                             game.addAttack(ah);
@@ -11613,8 +11612,7 @@ public class TWGameManager extends AbstractGameManager {
                 // Track attacks original target, for things like swarm LRMs
                 waa.setOriginalTargetId(waa.getTargetId());
                 waa.setOriginalTargetType(waa.getTargetType());
-                AttackHandler ah = w.fire(waa, game, this);
-                if (ah != null) {
+                for (AttackHandler ah : SquadronGroundAttack.fire(w, waa, game, this)) {
                     ah.setStrafing(waa.isStrafing());
                     ah.setStrafingFirstShot(waa.isStrafingFirstShot());
                     game.addAttack(ah);

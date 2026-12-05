@@ -147,6 +147,19 @@ public class WeaponAttackAction extends AbstractAttackAction {
     protected boolean isHomingShot = false;
 
     /**
+     * Set by the server when a squadron's weapon group attacks a ground target. The action then stands for ONE weapon
+     * fired by one fighter of the squadron, which attacks as a Standard Rules fighter (SO:AAR p.29).
+     * {@link Entity#NONE} for every other attack.
+     */
+    private int squadronFighterId = Entity.NONE;
+
+    /**
+     * For a squadron fighter's single-weapon attack: whether this action carries the heat of the whole weapon group,
+     * so the group's heat is added once.
+     */
+    private boolean carriesSquadronGroupHeat = false;
+
+    /**
      * Memoize expectedDamage to make repeated calcs faster
      */
     private float expectedDamage = -1.0f;
@@ -189,6 +202,8 @@ public class WeaponAttackAction extends AbstractAttackAction {
         otherAttackInfo = other.otherAttackInfo;
         swarmingMissiles = other.swarmingMissiles;
         swarmMissiles = other.swarmMissiles;
+        squadronFighterId = other.squadronFighterId;
+        carriesSquadronGroupHeat = other.carriesSquadronGroupHeat;
         weaponId = other.weaponId;
         bombPayloads.put("internal", new BombLoadout(other.bombPayloads.get("internal")));
         bombPayloads.put("external", new BombLoadout(other.bombPayloads.get("external")));
@@ -759,6 +774,39 @@ public class WeaponAttackAction extends AbstractAttackAction {
 
     public void setStrafingFirstShot(boolean isStrafingFirstShot) {
         this.isStrafingFirstShot = isStrafingFirstShot;
+    }
+
+    /**
+     * @return {@code true} if this action is one weapon fired by one fighter of a squadron at a ground target
+     *       (SO:AAR p.29), instead of a whole weapon group
+     */
+    public boolean isSquadronFighterWeapon() {
+        return squadronFighterId != Entity.NONE;
+    }
+
+    /**
+     * @return the id of the squadron fighter firing this single weapon, or {@link Entity#NONE} for any other attack
+     */
+    public int getSquadronFighterId() {
+        return squadronFighterId;
+    }
+
+    /**
+     * @return {@code true} if this single-weapon attack carries the heat of its whole weapon group
+     */
+    public boolean carriesSquadronGroupHeat() {
+        return carriesSquadronGroupHeat;
+    }
+
+    /**
+     * Marks this action as one weapon fired by one fighter of a squadron at a ground target. Server side only.
+     *
+     * @param fighterId        the id of the fighter firing the weapon
+     * @param carriesGroupHeat {@code true} for the one action of the group that adds the group's heat
+     */
+    public void setSquadronFighterWeapon(int fighterId, boolean carriesGroupHeat) {
+        squadronFighterId = fighterId;
+        carriesSquadronGroupHeat = carriesGroupHeat;
     }
 
     public boolean isPointblankShot() {

@@ -122,7 +122,7 @@ public class ThunderBoltWeaponHandler extends MissileWeaponHandler {
         }
 
         // For squadrons, total the missile armor for the launched volley
-        if (attackingEntity.isCapitalFighter()) {
+        if (firesAsCapitalFighter()) {
             armor = armor * numWeapons;
         }
         CapMissileArmor = armor - (int) counterAV;

@@ -2402,7 +2402,8 @@ public abstract class Aero extends Entity implements IAero, IBomber, ActiveHeatS
               unit.isCapitalFighter() &&
               (getId() != unit.getId()) &&
               !getGame().getPhase().isDeployment()) {
-            return true;
+            int maxSize = FighterSquadronRules.maxSize(gameOptions());
+            return FighterSquadronRules.checkJoin(this, unit, maxSize) == FighterSquadronRules.Refusal.NONE;
         }
 
         return super.canLoad(unit, checkFalse);

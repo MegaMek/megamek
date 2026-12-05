@@ -81,7 +81,7 @@ public final class ExplosionHillCover {
         }
         Report report = new Report(REPORT_SHIELDED_BY_HILL);
         report.subject = unit.getId();
-        report.indent(2);
+        report.indent();
         report.addDesc(unit);
         report.add(hill.getBoardNum());
         return report;

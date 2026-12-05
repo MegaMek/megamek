@@ -2393,6 +2393,15 @@ public abstract class Aero extends Entity implements IAero, IBomber, ActiveHeatS
      * @return <code>true</code> if the unit can be loaded, <code>false</code>
      *       otherwise.
      */
+    @Override
+    public boolean canLoad(Entity unit, boolean checkFalse) {
+        if (canFormSquadronInPlayWith(unit)) {
+            return true;
+        }
+
+        return super.canLoad(unit, checkFalse);
+    }
+
     /**
      * A fighter can take on another fighter in play, the two becoming a squadron, but not in the lobby or the
      * deployment phase. Neither has to be a capital fighter yet: a fighter on its own only becomes one by joining.
@@ -2409,15 +2418,6 @@ public abstract class Aero extends Entity implements IAero, IBomber, ActiveHeatS
         boolean isOtherFriendlyUnit = !unit.isEnemyOf(this) && (getId() != unit.getId());
         boolean isInPlay = !getGame().getPhase().isLounge() && !getGame().getPhase().isDeployment();
         return isOtherFriendlyUnit && isInPlay;
-    }
-
-    @Override
-    public boolean canLoad(Entity unit, boolean checkFalse) {
-        if (canFormSquadronInPlayWith(unit)) {
-            return true;
-        }
-
-        return super.canLoad(unit, checkFalse);
     }
 
     @Override

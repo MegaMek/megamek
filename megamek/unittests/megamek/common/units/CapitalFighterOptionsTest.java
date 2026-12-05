@@ -163,6 +163,28 @@ class CapitalFighterOptionsTest {
     }
 
     @Test
+    @DisplayName("A squadron may itself join or be joined, although it is not a fighter")
+    void squadronMayFlyInASquadron() {
+        setCapitalFighterOption(true);
+        FighterSquadron squadron = addSquadronOf(addFighter());
+
+        assertFalse(squadron.isFighter(), "the check must not rely on isFighter() for a squadron");
+        assertTrue(FighterSquadron.canFlyInSquadron(squadron));
+    }
+
+    @Test
+    @DisplayName("A unit that is not a fighter or a squadron may not join one")
+    void otherUnitsMayNotFlyInASquadron() {
+        setCapitalFighterOption(true);
+        Dropship dropShip = new Dropship();
+        dropShip.setId(game.getNextEntityId());
+        dropShip.setOwner(player);
+        game.addEntity(dropShip);
+
+        assertFalse(FighterSquadron.canFlyInSquadron(dropShip));
+    }
+
+    @Test
     @DisplayName("A lone fighter cannot take on another in the lobby or during deployment")
     void loneFightersCannotJoinBeforePlay() {
         setCapitalFighterOption(true);

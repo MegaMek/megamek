@@ -125,10 +125,13 @@ public class FighterSquadron extends AeroSpaceFighter {
      * @return {@code true} if the unit may join or form a fighter squadron
      */
     public static boolean canFlyInSquadron(@Nullable Entity unit) {
-        if ((unit == null) || (unit.getGame() == null) || !unit.isFighter()) {
+        if ((unit == null) || (unit.getGame() == null)) {
             return false;
         }
-        return unit.gameOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER);
+        // A squadron is not itself a fighter (isFighter() is false for it), so it is named here
+        boolean isFighterOrSquadron = unit.isFighter() || (unit instanceof FighterSquadron);
+        return isFighterOrSquadron
+              && unit.gameOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER);
     }
 
     @Override

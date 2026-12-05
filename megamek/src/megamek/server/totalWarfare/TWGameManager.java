@@ -4623,6 +4623,15 @@ public class TWGameManager extends AbstractGameManager {
                 return;
             }
 
+            if (DeploymentServerHelper.staysOffBoard(entity, movePath)) {
+                LOGGER.info("[WalkOnDeploy] {} did not walk on, so it stays off the board this round",
+                      entity.getShortName());
+                entity.setDone(true);
+                entityUpdate(entity.getId());
+                endCurrentTurn(entity);
+                return;
+            }
+
             // looks like mostly everything's okay
             Coords positionBeforeMovement = entity.getPosition();
             MovePathHandler handler = new MovePathHandler(this, entity, movePath, losCache);

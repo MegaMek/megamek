@@ -2975,6 +2975,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
                     cmd = new MovePath(game, currentlySelectedEntity);
                     addDeploymentToMovePath();
                     deployTrain(currentlySelectedEntity);
+                    warnIfStuckAfterWalkOn(currentlySelectedEntity);
                 } else {
                     String msg = Messages.getString("DeploymentDisplay.cantDeployInto",
                                                     currentlySelectedEntity.getShortName(),
@@ -9660,6 +9661,26 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
     private boolean pathZeroOrDeploy() {
         return (cmd.length() == 0) || isDeploymentOnly(cmd);
+    }
+
+    /**
+     * Warns that a `Mek with a destroyed gyro will stay on the hex it walks on to. It may still walk on, but it cannot
+     * move any further once it is there (issue 9901). A Land-Air `Mek in fighter mode is skipped, as the gyro rule in
+     * {@link MoveStep} does not stop it moving.
+     *
+     * @param placedEntity the unit just placed on its walk-on hex
+     */
+    private void warnIfStuckAfterWalkOn(Entity placedEntity) {
+        boolean isLandAirMekFighter = (placedEntity instanceof LandAirMek landAirMek)
+              && (landAirMek.getConversionMode() == LandAirMek.CONV_MODE_FIGHTER);
+        boolean isHeldByDestroyedGyro = placedEntity.isGyroDestroyed() && !isLandAirMekFighter;
+        if (isHeldByDestroyedGyro && placedEntity.isPermanentlyImmobilized(false)) {
+            LOGGER.debug("[WalkOnDeploy] {}: destroyed gyro, so it stays on its walk-on hex",
+                  placedEntity.getDisplayName());
+            clientgui.addToast(ToastLevel.WARNING,
+                  Messages.getString("MovementDisplay.walkOnCannotMove", placedEntity.getShortName()),
+                  placedEntity);
+        }
     }
 
     /**

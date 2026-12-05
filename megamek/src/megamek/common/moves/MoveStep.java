@@ -2622,8 +2622,12 @@ public class MoveStep implements Serializable {
             movementType = EntityMovementType.MOVE_VTOL_SPRINT;
         }
 
-        if (entity.isGyroDestroyed() &&
-            !((entity instanceof LandAirMek) && (entity.getConversionMode() == LandAirMek.CONV_MODE_FIGHTER))) {
+        // Walking on places the unit on its entry hex. A `Mek with a destroyed gyro still arrives there, as if it had
+        // dragged itself that far, and then cannot move on (issue 9901). Refusing the step left the unit off the map.
+        boolean isWalkOnPlacement = (stepType == MoveStepType.DEPLOY);
+        boolean isLandAirMekFighter = (entity instanceof LandAirMek)
+              && (entity.getConversionMode() == LandAirMek.CONV_MODE_FIGHTER);
+        if (entity.isGyroDestroyed() && !isWalkOnPlacement && !isLandAirMekFighter) {
             // A prone `Mek with a destroyed gyro can only change a single hex side, or eject
             if (entity.isProne()) {
                 if (((stepType != MoveStepType.TURN_LEFT && stepType != MoveStepType.TURN_RIGHT) || getMpUsed() > 1) &&

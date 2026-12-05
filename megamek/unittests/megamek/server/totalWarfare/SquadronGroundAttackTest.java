@@ -35,6 +35,7 @@ package megamek.server.totalWarfare;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 
@@ -317,7 +318,11 @@ class SquadronGroundAttackTest extends GameBoardTestCase {
         assertNotNull(report, "the attack reports its target number");
         Matcher matcher = NEEDS.matcher(report.text());
         assertTrue(matcher.find(), "the line shows a target number: " + report.text());
-        return Integer.parseInt(matcher.group(1));
+        try {
+            return Integer.parseInt(matcher.group(1));
+        } catch (NumberFormatException exception) {
+            return fail("the target number is not a number: " + matcher.group(1));
+        }
     }
 
     private static int remainingArmorAndStructure(Mek mek) {

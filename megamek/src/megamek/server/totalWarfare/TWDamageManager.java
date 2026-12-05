@@ -1381,8 +1381,9 @@ public class TWDamageManager implements IDamageManager {
      * against the single weapon value. This prevents unrealistic threshold criticals from massed small weapons like 22
      * medium lasers (110 damage total, but threshold check uses only 5 damage from one laser).</p>
      *
-     * <p>A capital fighter target is the exception: it has no Damage Threshold, and its critical hit chance comes from
-     * the armor points the whole attack destroys (see {@code capitalFighterCritDamage}).</p>
+     * <p>A capital fighter target is the exception: its critical hit chance comes from the armor points the whole
+     * attack destroys, not from one weapon's damage (see {@code capitalFighterCritDamage}). Its threshold is a fixed
+     * 1, which is how "2 or more points" (SO:AAR p.30) is tested.</p>
      *
      * @param reportVec     the vector to add combat reports to
      * @param aero          the aerospace unit taking damage
@@ -1693,7 +1694,8 @@ public class TWDamageManager implements IDamageManager {
      * fighter is a squadron of one) has a chance of a critical hit from "any single attack that destroys 2 points of
      * a fighter's armor" (SO:AAR p.30). That is the armor this attack took off, so damage past the fighter's last
      * armor point does not count. The single-weapon limit on weapon groups (Maximum Damage Threshold, SO:AAR p.29)
-     * is written for exceeding a Damage Threshold (TW p.239), which these fighters do not use, so it is not applied.
+     * is written for exceeding a facing's Damage Threshold (TW p.239). A capital fighter is tested on the 2-point rule
+     * instead (its fixed threshold of 1 expresses it), so the limit is not applied.
      *
      * @param capitalDamage         the capital-scale damage of this attack
      * @param singleWeaponDamage    the capital-scale damage used for Damage Threshold tests; one weapon's damage for

@@ -18919,14 +18919,14 @@ public class TWGameManager extends AbstractGameManager {
      * The rule changes when a roll is made, not its modifiers (SO:AAR p.85), so every roll's modifiers are added to
      * the target.
      *
-     * @param e       The entity whose pending rolls are being processed
+     * @param entity  The entity whose pending rolls are being processed
      * @param rolls   List of rolls to be added to
      * @param reasons Text representing the reason for the rolls
      * @param target  The unit's control roll, which receives the modifiers of the pending rolls
      */
-    void addControlWithAdvAtmospheric(Entity e, Vector<PilotingRollData> rolls, StringBuilder reasons,
+    void addControlWithAdvAtmospheric(Entity entity, Vector<PilotingRollData> rolls, StringBuilder reasons,
           PilotingRollData target) {
-        AtmosphericControlRolls.collect(game, e, rolls, reasons, target);
+        AtmosphericControlRolls.collect(game, entity, rolls, reasons, target);
     }
 
     /**

@@ -2975,6 +2975,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
                     cmd = new MovePath(game, currentlySelectedEntity);
                     addDeploymentToMovePath();
                     deployTrain(currentlySelectedEntity);
+                    warnIfStuckAfterWalkOn(currentlySelectedEntity);
                 } else {
                     String msg = Messages.getString("DeploymentDisplay.cantDeployInto",
                                                     currentlySelectedEntity.getShortName(),
@@ -9668,6 +9669,22 @@ public class MovementDisplay extends ActionPhaseDisplay {
      * (1 MP) rather than as a walked hex paying its terrain cost. The unit must already be marked deployed, or
      * {@link #initializeJumpMovePath()} adds nothing.
      */
+    /**
+     * Warns that a `Mek with a destroyed gyro will stay on the hex it walks on to. It may still walk on, but it cannot
+     * move any further once it is there (issue 9901).
+     *
+     * @param placedEntity the unit just placed on its walk-on hex
+     */
+    private void warnIfStuckAfterWalkOn(Entity placedEntity) {
+        if (placedEntity.isGyroDestroyed() && placedEntity.isPermanentlyImmobilized(false)) {
+            LOGGER.debug("[WalkOnDeploy] {}: destroyed gyro, so it stays on its walk-on hex",
+                  placedEntity.getDisplayName());
+            clientgui.addToast(ToastLevel.WARNING,
+                  Messages.getString("MovementDisplay.walkOnCannotMove", placedEntity.getShortName()),
+                  placedEntity);
+        }
+    }
+
     private void addDeploymentToMovePath() {
         if ((gear == GEAR_JUMP) || (gear == GEAR_DFA)) {
             initializeJumpMovePath();

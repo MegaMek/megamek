@@ -279,6 +279,22 @@ public class DeploymentServerHelper {
     }
 
     /**
+     * Checks whether a movement path leaves a unit off the board. A unit that has not deployed has no hex to move from
+     * and can only enter by walking on, so a path without a {@code DEPLOY} step moves nothing. It used to spend the
+     * player's turn while the unit stayed ready to act, so each such move cost the player one of their other units'
+     * turns (issue #9901).
+     *
+     * @param entity   the moving unit, as the server knows it
+     * @param movePath the path the client sent
+     *
+     * @return {@code true} if the unit is not deployed, has no position and the path has no {@code DEPLOY} step
+     */
+    static boolean staysOffBoard(Entity entity, MovePath movePath) {
+        boolean isOffBoard = !entity.isDeployed() && (entity.getPosition() == null);
+        return isOffBoard && !movePath.contains(MoveStepType.DEPLOY);
+    }
+
+    /**
      * An airborne unit cannot be hidden; only one grounded at the start of the scenario can (TW errata v12.0, p.260,
      * Airborne Units). The lobby lets a VTOL or WiGE be set hidden because it may still deploy landed, so the check
      * can only be made here, once its deployment elevation is known. A hidden unit that deploys in the air deploys

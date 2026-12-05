@@ -97,8 +97,8 @@ final class FatalThresholdHandler extends AbstractTWRuleHandler {
         int damage = fighter.getCurrentDamage();
         fighter.setCurrentDamage(0);
         if (entity.isDestroyed() || entity.isDoomed()) {
-            // Already destroyed, for example by losing its last armor (SO:AAR p.30): nothing left to roll for
-            LOGGER.debug("[SquadronDamage] {}: already destroyed, no Fatal Threshold roll", entity.getShortName());
+            // Destroyed, or doomed to be, for example by losing its last armor (SO:AAR p.30): nothing to roll for
+            LOGGER.debug("[SquadronDamage] {}: destroyed or doomed, no Fatal Threshold roll", entity.getShortName());
             return;
         }
         int fatalThreshold = fighter.getFatalThresh();

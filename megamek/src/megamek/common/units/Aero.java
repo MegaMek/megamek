@@ -2393,15 +2393,27 @@ public abstract class Aero extends Entity implements IAero, IBomber, ActiveHeatS
      * @return <code>true</code> if the unit can be loaded, <code>false</code>
      *       otherwise.
      */
+    /**
+     * A fighter can take on another fighter in play, the two becoming a squadron, but not in the lobby or the
+     * deployment phase. Neither has to be a capital fighter yet: a fighter on its own only becomes one by joining.
+     *
+     * @param unit the unit that would join this one
+     *
+     * @return {@code true} if the two may form a squadron now
+     */
+    private boolean canFormSquadronInPlayWith(Entity unit) {
+        // Also false for a unit that is not in a game yet
+        if (!FighterSquadron.canFlyInSquadron(this) || !FighterSquadron.canFlyInSquadron(unit)) {
+            return false;
+        }
+        boolean isOtherFriendlyUnit = !unit.isEnemyOf(this) && (getId() != unit.getId());
+        boolean isInPlay = !getGame().getPhase().isLounge() && !getGame().getPhase().isDeployment();
+        return isOtherFriendlyUnit && isInPlay;
+    }
+
     @Override
     public boolean canLoad(Entity unit, boolean checkFalse) {
-        // capital fighters can load other capital fighters (becoming squadrons)
-        // but not in the deployment phase
-        if (isCapitalFighter() &&
-              !unit.isEnemyOf(this) &&
-              unit.isCapitalFighter() &&
-              (getId() != unit.getId()) &&
-              !getGame().getPhase().isDeployment()) {
+        if (canFormSquadronInPlayWith(unit)) {
             int maxSize = FighterSquadronRules.maxSize(gameOptions());
             return FighterSquadronRules.checkJoin(this, unit, maxSize) == FighterSquadronRules.Refusal.NONE;
         }

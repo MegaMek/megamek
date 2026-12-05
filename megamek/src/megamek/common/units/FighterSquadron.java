@@ -114,6 +114,22 @@ public class FighterSquadron extends AeroSpaceFighter {
         return true;
     }
 
+    /**
+     * A squadron is created in the lobby and carries no weapons of its own, so it is never marked military the way a
+     * unit loaded from a file is. It is military when any of its active fighters is.
+     *
+     * @return {@code true} if at least one active fighter in the squadron is a military unit
+     */
+    @Override
+    public boolean isMilitary() {
+        for (Entity fighter : getActiveSubEntities()) {
+            if (fighter.isMilitary()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Override
     public int getOSI() {
         return getActiveSubEntities().stream()

@@ -894,7 +894,11 @@ public class FighterSquadron extends AeroSpaceFighter {
      * fighter's weapons and critical slots and damages those for MHQ resolution
      *
      * @param loc - Int corresponding to the location struck
+     *
+     * @deprecated A weapon critical hit damages only the fighter that took it, not every fighter in the squadron
+     *       (SO:AAR p.31). The server now applies it to that one fighter; no replacement is needed.
      */
+    @Deprecated(since = "0.51.02", forRemoval = true)
     public void damageCapFighterWeapons(int loc) {
         for (int fid : fighters) {
             Entity fighter = game.getEntity(fid);

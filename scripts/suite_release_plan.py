@@ -57,6 +57,13 @@ GRADLE_FAILURE_LINES = 20
 # Waits before the second and third attempt after a transient network failure.
 RETRY_DELAYS = (15, 60)
 HTTP_STATUS = re.compile(r"\bHTTP (\d{3})\b")
+# gh failures that never got a complete HTTP answer: connection, DNS, TLS and timeout errors
+# and empty or cut-off bodies. Authentication, usage and other local errors never match.
+GH_TRANSPORT = re.compile(
+    r"unexpected end of JSON input|unexpected EOF|\": EOF\b|error connecting to"
+    r"|connection (?:reset|refused)|broken pipe|i/o timeout|TLS handshake timeout"
+    r"|deadline exceeded|Client\.Timeout|timeout awaiting|no such host|server misbehaving"
+    r"|name resolution|network is unreachable|dial tcp|http2: |stream error", re.I)
 # Dependency and network failures; a failing test or compile error never matches.
 GRADLE_NETWORK = re.compile(
     r"Could not resolve (?:all |[\w.-]+:)|Could not find [\w.-]+:[\w.-]+:"
@@ -133,14 +140,13 @@ def failure_detail(error):
 
 
 def transient_gh_failure(error):
-    """A gh failure worth repeating: no HTTP answer, a server error or rate limiting."""
+    """A gh failure worth repeating: a network failure, a server error or rate limiting."""
     if not isinstance(error, subprocess.CalledProcessError):
         return False
     text = "\n".join(output_texts(error))
     statuses = HTTP_STATUS.findall(text)
     if not statuses:
-        # Connection failures and empty bodies ("unexpected end of JSON input").
-        return True
+        return bool(GH_TRANSPORT.search(text))
     status = int(statuses[-1])
     return (status >= 500 or status in (408, 429)
             or (status == 403 and "rate limit" in text.lower()))

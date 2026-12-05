@@ -144,13 +144,17 @@ The suite is published only when its record exists; the launcher and website
 use the record's `channel`, not GitHub's prerelease badge. Later merges to the
 branch do not affect a run in progress.
 
-Network hiccups do not fail a run on their own. Cloning the sources, every
-GitHub API call and asset download, and every Gradle run is attempted up to
-three times, waiting 15 and then 60 seconds (30 for clones), and each repeat
-shows as a warning in the run. Only transient failures are repeated: a GitHub
-server error, rate limit or missing response, and a Gradle dependency or
-network failure, which is repeated with `--refresh-dependencies`. Failing
-tests, other GitHub errors and verification failures stop the run at once.
+Network hiccups do not fail a run on their own. Cloning the sources, the
+GitHub API calls and asset downloads that inspect and publish the suite, and
+every Gradle run are attempted up to three times, waiting 15 and then 60
+seconds (30 for clones), and each repeat shows as a warning in the run. Only
+transient failures are repeated: a GitHub server error, rate limit, connection
+failure or empty response, and a Gradle dependency or network failure, which
+is repeated with `--refresh-dependencies`. Failing tests, other GitHub errors
+(including authentication and gh usage errors) and verification failures stop
+the run at once. The Docker image dispatch is not repeated; if it fails, the
+run still succeeds and the Docker repository's scheduled check builds the
+image.
 Repeating a write cannot duplicate it, because GitHub refuses a second tag,
 release or asset with the same name; if a lost response hid a success, the
 repeat fails instead. The run as a whole never restarts itself.

@@ -123,14 +123,19 @@ class RetryTests(unittest.TestCase):
     def failed(stderr="", stdout=""):
         return subprocess.CalledProcessError(1, ["tool"], output=stdout, stderr=stderr)
 
-    def test_gh_failures_without_an_answer_server_errors_or_rate_limits_are_transient(self):
+    def test_gh_network_failures_server_errors_or_rate_limits_are_transient(self):
         for stderr in ("unexpected end of JSON input", "dial tcp: connection reset by peer",
+                       'Post "https://api.github.com/graphql": EOF',
+                       "error connecting to api.github.com\ncheck your internet connection",
+                       "net/http: TLS handshake timeout",
                        "HTTP 502: Bad Gateway (https://api.github.com/x)", "HTTP 429",
                        "HTTP 403: You have exceeded a secondary rate limit"):
             with self.subTest(stderr=stderr):
                 self.assertTrue(release.transient_gh_failure(self.failed(stderr.encode())))
         for stderr in ("HTTP 404: Not Found", "HTTP 422: Reference already exists",
-                       "HTTP 403: Resource not accessible by integration"):
+                       "HTTP 403: Resource not accessible by integration",
+                       "To get started with GitHub CLI, please run:  gh auth login",
+                       "unknown flag: --methd", "invalid key: \"ref\"", ""):
             with self.subTest(stderr=stderr):
                 self.assertFalse(release.transient_gh_failure(self.failed(stderr.encode())))
         self.assertFalse(release.transient_gh_failure(FileNotFoundError("gh")))

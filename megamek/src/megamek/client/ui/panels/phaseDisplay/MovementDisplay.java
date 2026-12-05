@@ -9664,12 +9664,6 @@ public class MovementDisplay extends ActionPhaseDisplay {
     }
 
     /**
-     * Adds the walk-on placement to the current path. In jump gear the jump is declared first, the way
-     * {@code START_JUMP} leads every other jump path, so the deploy hex compiles as the first hex of the jump
-     * (1 MP) rather than as a walked hex paying its terrain cost. The unit must already be marked deployed, or
-     * {@link #initializeJumpMovePath()} adds nothing.
-     */
-    /**
      * Warns that a `Mek with a destroyed gyro will stay on the hex it walks on to. It may still walk on, but it cannot
      * move any further once it is there (issue 9901).
      *
@@ -9685,6 +9679,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
     }
 
+    /**
+     * Adds the walk-on placement to the current path. In jump gear the jump is declared first, the way
+     * {@code START_JUMP} leads every other jump path, so the deploy hex compiles as the first hex of the jump
+     * (1 MP) rather than as a walked hex paying its terrain cost. The unit must already be marked deployed, or
+     * {@link #initializeJumpMovePath()} adds nothing.
+     */
     private void addDeploymentToMovePath() {
         if ((gear == GEAR_JUMP) || (gear == GEAR_DFA)) {
             initializeJumpMovePath();

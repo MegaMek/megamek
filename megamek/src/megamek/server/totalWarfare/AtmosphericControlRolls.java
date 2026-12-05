@@ -94,7 +94,7 @@ final class AtmosphericControlRolls {
             addReason(reasons, atmosphericControlRoll);
         }
         if (!rolls.isEmpty()) {
-            LOGGER.debug("[AtmosphericControl] {}: {} roll(s), {} trigger(s) merged into one, target {} ({})",
+            LOGGER.debug("[AtmosphericControl] {}: {} roll(s) to make, {} atmospheric trigger(s) found, target {} ({})",
                   entity.getShortName(), rolls.size(), mergedTriggers, target.getValueAsString(), target.getDesc());
         }
     }

@@ -138,7 +138,7 @@ class CapitalFighterOptionsTest {
         setCapitalFighterOption(true);
 
         // The lobby filter is: .filter(e -> !e.isCapitalFighter())
-        assertTrue(!fighter.isCapitalFighter());
+        assertFalse(fighter.isCapitalFighter());
     }
 
     @Test

@@ -44,6 +44,7 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.StringJoiner;
 import java.util.Vector;
 
 import jakarta.annotation.Nullable;
@@ -1844,7 +1845,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
 
     /**
      * Rolls the damage a capital fighter or squadron takes in place of plasma heat: 1D6 standard-scale points for each
-     * plasma weapon that hit (SO:AAR p.30).
+     * plasma weapon that hit (SO:AAR p.30). Each die is shown in the report, so the player can see the roll.
      *
      * @param weaponsThatHit how many plasma weapons hit
      *
@@ -1852,8 +1853,20 @@ public class WeaponHandler implements AttackHandler, Serializable {
      */
     protected int rollPlasmaDamageInsteadOfHeat(int weaponsThatHit) {
         int damage = 0;
+        StringJoiner dieRolls = new StringJoiner(" + ");
         for (int weaponNumber = 0; weaponNumber < weaponsThatHit; weaponNumber++) {
-            damage += Compute.d6();
+            int dieRoll = Compute.d6();
+            dieRolls.add(String.valueOf(dieRoll));
+            damage += dieRoll;
+        }
+        if (weaponsThatHit > 0) {
+            Report plasmaDamageReport = new Report(3408);
+            plasmaDamageReport.subject = subjectId;
+            plasmaDamageReport.indent(2);
+            plasmaDamageReport.add(weaponsThatHit);
+            plasmaDamageReport.add(dieRolls.toString());
+            plasmaDamageReport.add(damage);
+            calcDmgPerHitReport.addElement(plasmaDamageReport);
         }
         LOGGER.debug("[SquadronDamage] {}: {} plasma weapon(s) do {} damage in place of heat",
               target.getDisplayName(), weaponsThatHit, damage);

@@ -622,13 +622,40 @@ class AeroAttackValueDamageTest extends GameBoardTestCase {
         AeroSpaceFighter fighter = addFighter();
         Mounted<?> rifle = addFighterPlasmaWeapon(fighter, "ISPlasmaRifle");
 
+        Vector<Report> reports;
         try (var dice = Mockito.mockStatic(Compute.class, Mockito.CALLS_REAL_METHODS)) {
             dice.when(Compute::d6).thenReturn(5);
-            fire(fighter, rifle);
+            reports = fire(fighter, rifle);
         }
 
         assertEquals(0, target.heatFromExternal, "a capital fighter takes no plasma heat");
         assertEquals(2, target.getCap0Armor() - target.getCapArmor(), "10 + 5 points mark off 2 capital armor");
+        assertEquals(1, countPlasmaDamageRollReports(reports), "the 1D6 roll is shown in the report");
+    }
+
+    /** A lone fighter is not a capital fighter and takes plasma heat as before, so no 1D6 damage roll is reported. */
+    @Test
+    void plasmaRifleOnALoneFighterReportsNoDamageRoll() throws Exception {
+        AeroSpaceFighter fighter = addFighter();
+        Mounted<?> rifle = addFighterPlasmaWeapon(fighter, "ISPlasmaRifle");
+
+        Vector<Report> reports;
+        try (var dice = Mockito.mockStatic(Compute.class, Mockito.CALLS_REAL_METHODS)) {
+            dice.when(Compute::d6).thenReturn(5);
+            reports = fire(fighter, rifle);
+        }
+
+        assertEquals(0, countPlasmaDamageRollReports(reports));
+    }
+
+    private static int countPlasmaDamageRollReports(Vector<Report> reports) {
+        int count = 0;
+        for (Report report : reports) {
+            if (report.messageId == 3408) {
+                count++;
+            }
+        }
+        return count;
     }
 
     /**
@@ -642,13 +669,15 @@ class AeroAttackValueDamageTest extends GameBoardTestCase {
         AeroSpaceFighter fighter = addFighter();
         Mounted<?> cannon = addFighterPlasmaWeapon(fighter, "CLPlasmaCannon");
 
+        Vector<Report> reports;
         try (var dice = Mockito.mockStatic(Compute.class, Mockito.CALLS_REAL_METHODS)) {
             dice.when(Compute::d6).thenReturn(dieRoll);
-            fire(fighter, cannon);
+            reports = fire(fighter, cannon);
         }
 
         assertEquals(0, target.heatFromExternal, "a capital fighter takes no plasma heat");
         assertEquals(capitalArmorLost, target.getCap0Armor() - target.getCapArmor());
+        assertEquals(1, countPlasmaDamageRollReports(reports), "the 1D6 roll is shown in the report");
     }
 
     /** SO:AAR p.30 (#9670): each weapon of a plasma bay adds its own 1D6 damage, and the bay adds no heat. */

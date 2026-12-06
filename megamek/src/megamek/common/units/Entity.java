@@ -16576,70 +16576,131 @@ public abstract class Entity extends TurnOrdered
     }
 
     /**
-     * This function checks for masc failure.
+     * Rolls the MASC check for this movement. Only the pass/fail roll is made here; a failure's effects are rolled by
+     * {@link #resolveMASCFailure(Vector, HashMap)}, so an Edge reroll can come first.
      *
-     * @param md             the movement path.
-     * @param vDesc          the description off the masc failure. used as output.
-     * @param vCriticalSlots contains tuple of integer and critical slot. used as output.
-     * @return true if there was a masc failure.
+     * @param md    the movement path
+     * @param vDesc the reports describing the check, used as output
+     *
+     * @return {@code true} if the MASC check failed
      */
-    public boolean checkForMASCFailure(MovePath md,
-                                       Vector<Report> vDesc,
-                                       HashMap<Integer, List<CriticalSlot>> vCriticalSlots) {
+    public boolean checkForMASCFailure(MovePath md, Vector<Report> vDesc) {
         if (md.hasActiveMASC()) {
-            boolean bFailure;
-
             // If usedMASC is already set, then we've already checked MASC this turn. If we succeeded before, return
             // false. If we failed before, the MASC was destroyed, and we wouldn't have gotten here (hasActiveMASC
             // would return false)
             if (!usedMASC) {
                 MiscMounted masc = getMASC();
-                bFailure = doMASCOrSuperchargerFailureCheckFor(masc, vDesc, vCriticalSlots);
+                boolean failed = rollMASCOrSuperchargerCheckFor(masc, vDesc);
                 usedMASC = true;
-                return bFailure;
+                return failed;
             }
         }
         return false;
     }
 
     /**
-     * This function checks for Supercharger failure.
+     * This function checks for masc failure and rolls its effects at once.
      *
      * @param md             the movement path.
-     * @param vDesc          the description off the Supercharger failure. used as output.
+     * @param vDesc          the description off the masc failure. used as output.
      * @param vCriticalSlots contains tuple of integer and critical slot. used as output.
-     * @return true if there was a Supercharger failure.
+     *
+     * @return true if there was a masc failure.
+     *
+     * @deprecated rolls the failure's effects before any Edge reroll; use {@link #checkForMASCFailure(MovePath, Vector)}
+     *       and then {@link #resolveMASCFailure(Vector, HashMap)}
      */
-    public boolean checkForSuperchargerFailure(MovePath md,
-                                               Vector<Report> vDesc,
-                                               HashMap<Integer, List<CriticalSlot>> vCriticalSlots) {
-        if (md.hasActiveSupercharger()) {
-            boolean bFailure;
+    @Deprecated(since = "0.51.02", forRemoval = true)
+    public boolean checkForMASCFailure(MovePath md,
+                                       Vector<Report> vDesc,
+                                       HashMap<Integer, List<CriticalSlot>> vCriticalSlots) {
+        boolean failed = checkForMASCFailure(md, vDesc);
+        if (failed) {
+            resolveMASCFailure(vDesc, vCriticalSlots);
+        }
+        return failed;
+    }
 
+    /**
+     * Rolls the effects of a failed MASC check: the failure table, the critical slots hit and, for an ICE Mek, the
+     * stall roll. Call it once, after any Edge reroll has also failed.
+     *
+     * @param vDesc          the reports describing the failure, used as output
+     * @param vCriticalSlots the critical slots to damage, by location, used as output
+     */
+    public void resolveMASCFailure(Vector<Report> vDesc, HashMap<Integer, List<CriticalSlot>> vCriticalSlots) {
+        resolveMASCOrSuperchargerFailureFor(getMASC(), vDesc, vCriticalSlots);
+    }
+
+    /**
+     * Rolls the Supercharger check for this movement. Only the pass/fail roll is made here; a failure's effects are
+     * rolled by {@link #resolveSuperchargerFailure(Vector, HashMap)}, so an Edge reroll can come first.
+     *
+     * @param md    the movement path
+     * @param vDesc the reports describing the check, used as output
+     *
+     * @return {@code true} if the Supercharger check failed
+     */
+    public boolean checkForSuperchargerFailure(MovePath md, Vector<Report> vDesc) {
+        if (md.hasActiveSupercharger()) {
             // If usedSupercharger is already set, then we've already checked Supercharger this turn. If we succeeded
             // before, return false. If we failed before, the Supercharger was destroyed, and we wouldn't have gotten
             // here (hasActiveSupercharger would return false)
             if (!usedSupercharger) {
                 MiscMounted superCharger = getSuperCharger();
-                bFailure = doMASCOrSuperchargerFailureCheckFor(superCharger, vDesc, vCriticalSlots);
+                boolean failed = rollMASCOrSuperchargerCheckFor(superCharger, vDesc);
                 usedSupercharger = true;
-                return bFailure;
+                return failed;
             }
         }
         return false;
     }
 
     /**
-     * check one masc system for failure
+     * This function checks for Supercharger failure and rolls its effects at once.
      *
-     * @param masc           The Mounted for MASC
-     * @param vDesc          A reports vector to add reports to
-     * @param vCriticalSlots A map to write critical slot results to
-     * @return True if there is a MASC failure, false otherwise
+     * @param md             the movement path.
+     * @param vDesc          the description off the Supercharger failure. used as output.
+     * @param vCriticalSlots contains tuple of integer and critical slot. used as output.
+     *
+     * @return true if there was a Supercharger failure.
+     *
+     * @deprecated rolls the failure's effects before any Edge reroll; use
+     *       {@link #checkForSuperchargerFailure(MovePath, Vector)} and then
+     *       {@link #resolveSuperchargerFailure(Vector, HashMap)}
      */
-    private boolean doMASCOrSuperchargerFailureCheckFor(MiscMounted masc,
-                                                        Vector<Report> vDesc,
-                                                        HashMap<Integer, List<CriticalSlot>> vCriticalSlots) {
+    @Deprecated(since = "0.51.02", forRemoval = true)
+    public boolean checkForSuperchargerFailure(MovePath md,
+                                               Vector<Report> vDesc,
+                                               HashMap<Integer, List<CriticalSlot>> vCriticalSlots) {
+        boolean failed = checkForSuperchargerFailure(md, vDesc);
+        if (failed) {
+            resolveSuperchargerFailure(vDesc, vCriticalSlots);
+        }
+        return failed;
+    }
+
+    /**
+     * Rolls the effects of a failed Supercharger check: the failure table, the critical slots hit and, for an ICE Mek,
+     * the stall roll. Call it once, after any Edge reroll has also failed.
+     *
+     * @param vDesc          the reports describing the failure, used as output
+     * @param vCriticalSlots the critical slots to damage, by location, used as output
+     */
+    public void resolveSuperchargerFailure(Vector<Report> vDesc, HashMap<Integer, List<CriticalSlot>> vCriticalSlots) {
+        resolveMASCOrSuperchargerFailureFor(getSuperCharger(), vDesc, vCriticalSlots);
+    }
+
+    /**
+     * Rolls the pass/fail check for one MASC or Supercharger system. The effects of a failure are not rolled here.
+     *
+     * @param masc  The Mounted for MASC or the Supercharger, or {@code null} if there is none
+     * @param vDesc A reports vector to add reports to
+     *
+     * @return True if the check failed, false otherwise
+     */
+    private boolean rollMASCOrSuperchargerCheckFor(@Nullable MiscMounted masc, Vector<Report> vDesc) {
         if ((masc != null) && masc.curMode().equals("Armed")) {
             boolean bFailure = false;
             Roll diceRoll = Compute.rollD6(2);
@@ -16675,75 +16736,6 @@ public abstract class Entity extends TurnOrdered
                 bFailure = true;
                 r.choose(false);
                 vDesc.addElement(r);
-
-                int hits = Game.rulesManager.getRulesEquipment().getMascSuperChargerFailureHits(getId(), vDesc,
-                                                                                                isSupercharger);
-
-                if (isSupercharger && hits > 0) {
-                    // do the damage - engine critical slots
-                    if (this instanceof Mek) {
-                        vCriticalSlots.put(Mek.LOC_CENTER_TORSO, new LinkedList<>());
-                        for (int i = 0; (i < 12) && (hits > 0); i++) {
-                            CriticalSlot cs = getCritical(Mek.LOC_CENTER_TORSO, i);
-                            if ((cs.getType() == CriticalSlot.TYPE_SYSTEM) &&
-                                (cs.getIndex() == Mek.SYSTEM_ENGINE) &&
-                                cs.isHittable()) {
-                                vCriticalSlots.get(Mek.LOC_CENTER_TORSO).add(cs);
-                                hits--;
-                            }
-                        }
-                    } else {
-                        // this must be a Tank
-                        Tank tank = (Tank) this;
-                        boolean vtolStabilizerHit = (this instanceof VTOL) && tank.isStabiliserHit(VTOL.LOC_ROTOR);
-                        boolean minorMovementDamage = tank.hasMinorMovementDamage();
-                        boolean moderateMovementDamage = tank.hasModerateMovementDamage();
-                        boolean heavyMovementDamage = tank.hasHeavyMovementDamage();
-                        vCriticalSlots.put(Tank.LOC_BODY, new LinkedList<>());
-                        vCriticalSlots.put(-1, new LinkedList<>());
-                        if (tank instanceof VTOL) {
-                            vCriticalSlots.put(VTOL.LOC_ROTOR, new LinkedList<>());
-                        }
-                        for (int i = 0; i < hits; i++) {
-                            if (tank instanceof VTOL) {
-                                if (vtolStabilizerHit) {
-                                    vCriticalSlots.get(Tank.LOC_BODY)
-                                                  .add(new CriticalSlot(CriticalSlot.TYPE_SYSTEM, Tank.CRIT_ENGINE));
-                                } else {
-                                    vCriticalSlots.get(VTOL.LOC_ROTOR)
-                                                  .add(new CriticalSlot(CriticalSlot.TYPE_SYSTEM,
-                                                                        VTOL.CRIT_FLIGHT_STABILIZER));
-                                    vtolStabilizerHit = true;
-                                }
-                            } else {
-                                if (heavyMovementDamage) {
-                                    vCriticalSlots.get(Tank.LOC_BODY)
-                                                  .add(new CriticalSlot(CriticalSlot.TYPE_SYSTEM, Tank.CRIT_ENGINE));
-                                } else if (moderateMovementDamage) {
-                                    // HACK: we abuse the critical slot item to signify the calling function to deal
-                                    // movement damage
-                                    vCriticalSlots.get(-1).add(new CriticalSlot(CriticalSlot.TYPE_SYSTEM, 3));
-                                    heavyMovementDamage = true;
-                                } else if (minorMovementDamage) {
-                                    // HACK: we abuse the critical slot item to signify the calling function to deal
-                                    // movement damage
-                                    vCriticalSlots.get(-1).add(new CriticalSlot(CriticalSlot.TYPE_SYSTEM, 2));
-                                    moderateMovementDamage = true;
-                                } else {
-                                    // HACK: we abuse the critical slot item to signify the calling function to deal
-                                    // movement damage
-                                    vCriticalSlots.get(-1).add(new CriticalSlot(CriticalSlot.TYPE_SYSTEM, 1));
-                                    minorMovementDamage = true;
-                                }
-                            }
-                        }
-                    }
-
-                } else if (!isSupercharger) {
-                    Game.rulesManager.getRulesEquipment().doMascFailureCrits(this, vCriticalSlots, hits);
-                }
-                // failed a PSR, check for stalling
-                doCheckEngineStallRoll(vDesc);
             } else {
                 r.choose(true);
                 vDesc.addElement(r);
@@ -16751,6 +16743,92 @@ public abstract class Entity extends TurnOrdered
             return bFailure;
         }
         return false;
+    }
+
+    /**
+     * Rolls the effects of a failed check for one MASC or Supercharger system: the failure table, the critical slots
+     * hit and the stall roll.
+     *
+     * @param masc           The Mounted for MASC or the Supercharger, or {@code null} if there is none
+     * @param vDesc          A reports vector to add reports to
+     * @param vCriticalSlots A map to write critical slot results to
+     */
+    private void resolveMASCOrSuperchargerFailureFor(@Nullable MiscMounted masc, Vector<Report> vDesc,
+          HashMap<Integer, List<CriticalSlot>> vCriticalSlots) {
+        if (masc == null) {
+            LOGGER.warn("[MASCFailure] {}: no working MASC or Supercharger to resolve a failure for",
+                  getShortName());
+            return;
+        }
+        boolean isSupercharger = masc.getType().hasFlag(MiscTypeFlag.S_SUPERCHARGER);
+        int hits = Game.rulesManager.getRulesEquipment().getMascSuperChargerFailureHits(getId(), vDesc,
+                                                                                        isSupercharger);
+
+        if (isSupercharger && hits > 0) {
+            // do the damage - engine critical slots
+            if (this instanceof Mek) {
+                vCriticalSlots.put(Mek.LOC_CENTER_TORSO, new LinkedList<>());
+                for (int i = 0; (i < 12) && (hits > 0); i++) {
+                    CriticalSlot cs = getCritical(Mek.LOC_CENTER_TORSO, i);
+                    if ((cs.getType() == CriticalSlot.TYPE_SYSTEM) &&
+                        (cs.getIndex() == Mek.SYSTEM_ENGINE) &&
+                        cs.isHittable()) {
+                        vCriticalSlots.get(Mek.LOC_CENTER_TORSO).add(cs);
+                        hits--;
+                    }
+                }
+            } else {
+                // this must be a Tank
+                Tank tank = (Tank) this;
+                boolean vtolStabilizerHit = (this instanceof VTOL) && tank.isStabiliserHit(VTOL.LOC_ROTOR);
+                boolean minorMovementDamage = tank.hasMinorMovementDamage();
+                boolean moderateMovementDamage = tank.hasModerateMovementDamage();
+                boolean heavyMovementDamage = tank.hasHeavyMovementDamage();
+                vCriticalSlots.put(Tank.LOC_BODY, new LinkedList<>());
+                vCriticalSlots.put(-1, new LinkedList<>());
+                if (tank instanceof VTOL) {
+                    vCriticalSlots.put(VTOL.LOC_ROTOR, new LinkedList<>());
+                }
+                for (int i = 0; i < hits; i++) {
+                    if (tank instanceof VTOL) {
+                        if (vtolStabilizerHit) {
+                            vCriticalSlots.get(Tank.LOC_BODY)
+                                          .add(new CriticalSlot(CriticalSlot.TYPE_SYSTEM, Tank.CRIT_ENGINE));
+                        } else {
+                            vCriticalSlots.get(VTOL.LOC_ROTOR)
+                                          .add(new CriticalSlot(CriticalSlot.TYPE_SYSTEM,
+                                                                VTOL.CRIT_FLIGHT_STABILIZER));
+                            vtolStabilizerHit = true;
+                        }
+                    } else {
+                        if (heavyMovementDamage) {
+                            vCriticalSlots.get(Tank.LOC_BODY)
+                                          .add(new CriticalSlot(CriticalSlot.TYPE_SYSTEM, Tank.CRIT_ENGINE));
+                        } else if (moderateMovementDamage) {
+                            // HACK: we abuse the critical slot item to signify the calling function to deal
+                            // movement damage
+                            vCriticalSlots.get(-1).add(new CriticalSlot(CriticalSlot.TYPE_SYSTEM, 3));
+                            heavyMovementDamage = true;
+                        } else if (minorMovementDamage) {
+                            // HACK: we abuse the critical slot item to signify the calling function to deal
+                            // movement damage
+                            vCriticalSlots.get(-1).add(new CriticalSlot(CriticalSlot.TYPE_SYSTEM, 2));
+                            moderateMovementDamage = true;
+                        } else {
+                            // HACK: we abuse the critical slot item to signify the calling function to deal
+                            // movement damage
+                            vCriticalSlots.get(-1).add(new CriticalSlot(CriticalSlot.TYPE_SYSTEM, 1));
+                            minorMovementDamage = true;
+                        }
+                    }
+                }
+            }
+
+        } else if (!isSupercharger) {
+            Game.rulesManager.getRulesEquipment().doMascFailureCrits(this, vCriticalSlots, hits);
+        }
+        // failed a PSR, check for stalling
+        doCheckEngineStallRoll(vDesc);
     }
 
     /**

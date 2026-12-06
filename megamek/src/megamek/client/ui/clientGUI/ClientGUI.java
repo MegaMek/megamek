@@ -93,6 +93,7 @@ import megamek.client.ui.clientGUI.boardview.toolTip.TWBoardViewTooltip;
 import megamek.client.ui.dialogs.*;
 import megamek.client.ui.dialogs.BotCommands.BotCommandsDialog;
 import megamek.client.ui.dialogs.BotCommands.BotCommandsPanel;
+import megamek.client.ui.dialogs.PlayerLeftPrompts;
 import megamek.client.ui.dialogs.ServerAdminDialog;
 import megamek.client.ui.dialogs.buttonDialogs.CommonSettingsDialog;
 import megamek.client.ui.dialogs.buttonDialogs.EditBotsDialog;
@@ -421,6 +422,8 @@ public class ClientGUI extends AbstractClientGUI
     private JFileChooser dlgSaveList;
     private JFileChooser dlgSaveGifList;
     private final Client client;
+    /** Shows the Game Master's or admin's prompts about players who left; set up in {@link #initialize()}. */
+    private PlayerLeftPrompts playerLeftPrompts;
     /** Shared by the deployment and movement displays, which are rebuilt every phase. */
     private final AutomaticEjectionWarning automaticEjectionWarning = new AutomaticEjectionWarning(this);
 
@@ -1023,6 +1026,8 @@ public class ClientGUI extends AbstractClientGUI
         boardViewsContainer.setName(CG_BOARD_VIEW);
         try {
             client.getGame().addGameListener(gameListener);
+            playerLeftPrompts = new PlayerLeftPrompts(frame, client);
+            client.addPlayerLeftListener(playerLeftPrompts);
 
             panTop = new JPanel(new BorderLayout());
             panA1 = new JPanel();
@@ -1831,6 +1836,11 @@ public class ClientGUI extends AbstractClientGUI
 
         // Capture window positions before anything is torn down.
         saveSettings();
+
+        if (playerLeftPrompts != null) {
+            client.removePlayerLeftListener(playerLeftPrompts);
+            playerLeftPrompts.closeAll();
+        }
 
         // Tell all the displays to remove themselves as listeners.
         boolean reportHandled = false;

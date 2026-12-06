@@ -139,6 +139,21 @@ public interface IGameManager {
 
     void requestGameMaster(Player player);
 
+    /**
+     * Called when a connection has just logged in as the server admin, or set the master password from the game.
+     *
+     * @param connId the admin's connection
+     */
+    default void serverAdminLoggedIn(int connId) {}
+
+    /**
+     * Called when a player who had left the game connects again under the same name (a bot taking their place
+     * connects that way too).
+     *
+     * @param player the returning player
+     */
+    default void playerReturned(Player player) {}
+
     List<ServerCommand> getCommandList(Server server);
 
     void addReport(ReportEntry r);

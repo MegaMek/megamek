@@ -41,6 +41,7 @@ import megamek.common.net.AdminLoginProof;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.Packet;
 import megamek.logging.MMLogger;
+import megamek.server.IGameManager;
 import megamek.server.Server;
 
 /**
@@ -109,6 +110,7 @@ public final class AdminLoginHandler {
             case ACCEPTED -> {
                 LOGGER.info("[Admin] {} (connection {}, {}) logged in as server admin", name, connId, address);
                 server.sendServerChat(Messages.getString("AdminLogin.announce", name));
+                tellGameManager(connId);
             }
             case WRONG -> {
                 LOGGER.warn("[Admin] Wrong master password from {} (connection {}, {})", name, connId, address);
@@ -170,6 +172,7 @@ public final class AdminLoginHandler {
                 LOGGER.info("[Admin] {} (connection {}, {}) set the master password with the setup code and is now "
                       + "the server admin", name, connId, address);
                 server.sendServerChat(Messages.getString("AdminLogin.setupDone", name));
+                tellGameManager(connId);
             }
             case WRONG -> {
                 LOGGER.warn("[Admin] Wrong setup code from {} (connection {}, {})", name, connId, address);
@@ -214,6 +217,14 @@ public final class AdminLoginHandler {
 
     private static long minutes(long seconds) {
         return Math.max(1, (seconds + 59) / 60);
+    }
+
+    /** Lets the game ask the new admin about anything waiting for one, such as the force of a player who left. */
+    private void tellGameManager(int connId) {
+        IGameManager gameManager = server.getGameManager();
+        if (gameManager != null) {
+            gameManager.serverAdminLoggedIn(connId);
+        }
     }
 
     private String playerName(int connId) {

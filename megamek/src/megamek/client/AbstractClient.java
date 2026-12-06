@@ -71,6 +71,7 @@ import megamek.common.loaders.MekSummaryCache;
 import megamek.common.net.AdminLoginProof;
 import megamek.common.net.connections.AbstractConnection;
 import megamek.common.net.enums.PacketCommand;
+import megamek.common.net.enums.PlayerLeftChoice;
 import megamek.common.net.events.DisconnectedEvent;
 import megamek.common.net.events.PacketReceivedEvent;
 import megamek.common.net.factories.ConnectionFactory;
@@ -101,6 +102,25 @@ public abstract class AbstractClient implements IClient {
     private char[] pendingSetupCode;
     private char[] pendingSetupPassword;
     private final List<Runnable> adminStatusListeners = new CopyOnWriteArrayList<>();
+    private final List<PlayerLeftListener> playerLeftListeners = new CopyOnWriteArrayList<>();
+
+    /**
+     * Hears the server ask this client (as Game Master or server admin) what happens to the force of a player who left
+     * mid-game, and hears that question being settled.
+     */
+    public interface PlayerLeftListener {
+        /**
+         * @param playerId      the player who left
+         * @param teammateIds   the connected human teammates who could take the force
+         * @param behaviorNames the bot behaviors the server knows
+         */
+        void askedAboutPlayerLeft(int playerId, int[] teammateIds, String[] behaviorNames);
+
+        /**
+         * @param playerId the player whose question is settled: a choice was made or they came back
+         */
+        void playerLeftQuestionClosed(int playerId);
+    }
 
     // Server connection information
     protected AbstractConnection connection;
@@ -377,6 +397,58 @@ public abstract class AbstractClient implements IClient {
 
     public void removeAdminStatusListener(Runnable listener) {
         adminStatusListeners.remove(listener);
+    }
+
+    /**
+     * @param listener called (on the network thread) when the server asks about a player who left, or settles it
+     */
+    public void addPlayerLeftListener(PlayerLeftListener listener) {
+        playerLeftListeners.add(listener);
+    }
+
+    public void removePlayerLeftListener(PlayerLeftListener listener) {
+        playerLeftListeners.remove(listener);
+    }
+
+    /**
+     * Asks the server to ask this client again what happens to the force of a player who left. Only the Game Master
+     * or the server admin gets an answer.
+     *
+     * @param playerId the player who left
+     */
+    public void requestPlayerLeftPrompt(int playerId) {
+        send(new Packet(PacketCommand.PLAYER_LEFT_PROMPT_REQUEST, playerId));
+    }
+
+    /**
+     * Answers the server's question about the force of a player who left.
+     *
+     * @param playerId     the player who left
+     * @param choice       what happens to the force
+     * @param teammateId   the teammate who takes the force, or {@link Player#PLAYER_NONE}
+     * @param botType      the bot type's name, or empty when no bot was chosen
+     * @param behaviorName the bot behavior's name, or empty when no bot was chosen
+     */
+    public void sendPlayerLeftDecision(int playerId, PlayerLeftChoice choice, int teammateId, String botType,
+          String behaviorName) {
+        send(new Packet(PacketCommand.PLAYER_LEFT_DECISION, playerId, choice.name(), teammateId, botType,
+              behaviorName));
+    }
+
+    private void receivePlayerLeftPrompt(Packet packet) throws InvalidPacketDataException {
+        int playerId = packet.getIntValue(0);
+        int[] teammateIds = (packet.getObject(1) instanceof int[] ids) ? ids : new int[0];
+        String[] behaviorNames = (packet.getObject(2) instanceof String[] names) ? names : new String[0];
+        for (PlayerLeftListener listener : playerLeftListeners) {
+            listener.askedAboutPlayerLeft(playerId, teammateIds, behaviorNames);
+        }
+    }
+
+    private void receivePlayerLeftClosed(Packet packet) throws InvalidPacketDataException {
+        int playerId = packet.getIntValue(0);
+        for (PlayerLeftListener listener : playerLeftListeners) {
+            listener.playerLeftQuestionClosed(playerId);
+        }
     }
 
     private synchronized void answerAdminChallenge(Packet packet) throws InvalidPacketDataException {
@@ -729,6 +801,12 @@ public abstract class AbstractClient implements IClient {
                     break;
                 case ADMIN_SETUP_CHALLENGE:
                     answerAdminSetupChallenge(packet);
+                    break;
+                case PLAYER_LEFT_PROMPT:
+                    receivePlayerLeftPrompt(packet);
+                    break;
+                case PLAYER_LEFT_CLOSED:
+                    receivePlayerLeftClosed(packet);
                     break;
                 case PLAYER_UPDATE:
                 case PLAYER_ADD:

@@ -1256,10 +1256,9 @@ public class FiringDisplay extends AttackPhaseDisplay implements ListSelectionLi
               "Activate Special Pilot Ability",
               JOptionPane.QUESTION_MESSAGE, null, skillNames.keySet().toArray(), null);
 
-        // unsafe, but since we're generating it right here, it should be fine.
-        if (skillNames.get(input)
-              .equals(OptionsConstants.GUNNERY_BLOOD_STALKER)) {// figure out when to clear Blood Stalker (when unit destroyed or flees or fly
-            // off no return)
+        // input is null when the player closes or cancels the dialog, so compare from the constant side
+        if (OptionsConstants.GUNNERY_BLOOD_STALKER.equals(skillNames.get(input))) {
+            // figure out when to clear Blood Stalker (when unit destroyed or flees or fly off no return)
             ActivateBloodStalkerAction bloodStalkerAction = new ActivateBloodStalkerAction(currentEntity().getId(),
                   target.getId());
             addAttack(0, bloodStalkerAction);

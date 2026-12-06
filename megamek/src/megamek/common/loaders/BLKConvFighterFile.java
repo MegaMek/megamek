@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2000-2002 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2008-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2008-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -154,6 +154,9 @@ public class BLKConvFighterFile extends BLKFile implements IMekLoader {
         // This is not working right for arrays for some reason
         a.autoSetThresh();
 
+        // add Transporters prior to equipment to simplify F_CARGO bay assignment
+        addTransports(a);
+
         for (int loc = 0; loc < a.locations(); loc++) {
             loadEquipment(a, a.getLocationName(loc), loc);
         }
@@ -165,8 +168,6 @@ public class BLKConvFighterFile extends BLKFile implements IMekLoader {
         if (dataFile.exists("vstol")) {
             a.setVSTOL(true);
         }
-
-        addTransports(a);
 
         // how many bombs can it carry; depends on transport space as well.
         a.autoSetMaxBombPoints();
@@ -263,6 +264,8 @@ public class BLKConvFighterFile extends BLKFile implements IMekLoader {
                             }
                             mount.setSize(size);
                         }
+                        // Treat cargo equipment as a cargo bay with 1 door, so the Internal Bomb Bay quirk can use it.
+                        addCargoBayForCargoEquipment(t, mount);
                     } catch (LocationFullException ex) {
                         throw new EntityLoadingException(ex.getMessage());
                     }

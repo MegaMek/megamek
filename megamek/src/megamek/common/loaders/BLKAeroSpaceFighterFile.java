@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2000-2002 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2008-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2008-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -35,7 +35,6 @@
 package megamek.common.loaders;
 
 import megamek.common.TechConstants;
-import megamek.common.bays.CargoBay;
 import megamek.common.equipment.Engine;
 import megamek.common.equipment.EquipmentType;
 import megamek.common.equipment.IArmorState;
@@ -205,6 +204,10 @@ public class BLKAeroSpaceFighterFile extends BLKFile implements IMekLoader {
         // now organize the weapons into groups for capital fighters
         a.updateWeaponGroups();
 
+        // Count bomb space again now that any cargo equipment has become a cargo bay; setWeight() counted it before
+        // the bays existed.
+        a.autoSetMaxBombPoints();
+
         if (dataFile.exists("omni")) {
             a.setOmni(true);
         }
@@ -307,14 +310,8 @@ public class BLKAeroSpaceFighterFile extends BLKFile implements IMekLoader {
                             }
                             mount.setSize(size);
                         }
-                        if ((etype instanceof MiscType) && etype.hasFlag(MiscType.F_CARGO)) {
-                            // Treat F_CARGO equipment as cargo bays with 1 door, e.g. for ASF with IBB.
-                            int idx = t.getTransportBays().size();
-                            double baySize = (mount.getName().contains("Container")) ?
-                                  mount.getTonnage() :
-                                  mount.getSize();
-                            t.addTransporter(new CargoBay(baySize, 1, idx), omniMounted);
-                        }
+                        // Treat cargo equipment as a cargo bay with 1 door, e.g. for ASF with IBB.
+                        addCargoBayForCargoEquipment(t, mount);
                     } catch (LocationFullException ex) {
                         throw new EntityLoadingException(ex.getMessage());
                     }

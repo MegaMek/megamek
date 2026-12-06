@@ -47,6 +47,12 @@ public final class CargoBay extends Bay implements InfantryTransporter {
     private static final long serialVersionUID = 4161027191694822726L;
 
     /**
+     * {@code true} when this bay was built on load from a piece of cargo equipment (a fighter's "Cargo" line), rather
+     * than read from the unit file's transporters block. The equipment is saved, so the bay must not be.
+     */
+    private boolean builtFromCargoEquipment = false;
+
+    /**
      * The default constructor is only for serialization.
      */
     @Deprecated(since = "0.51.0", forRemoval = true)
@@ -122,5 +128,23 @@ public final class CargoBay extends Bay implements InfantryTransporter {
     @Override
     public boolean isCargo() {
         return true;
+    }
+
+    /**
+     * @return {@code true} when this bay was built on load from a piece of cargo equipment, so it is left out of the
+     *       saved transporters block
+     */
+    public boolean isBuiltFromCargoEquipment() {
+        return builtFromCargoEquipment;
+    }
+
+    /**
+     * Marks this bay as built from a piece of cargo equipment, so saving the unit does not write it out as a second,
+     * real bay.
+     *
+     * @param builtFromCargoEquipment {@code true} if the bay stands in for cargo equipment
+     */
+    public void setBuiltFromCargoEquipment(boolean builtFromCargoEquipment) {
+        this.builtFromCargoEquipment = builtFromCargoEquipment;
     }
 }

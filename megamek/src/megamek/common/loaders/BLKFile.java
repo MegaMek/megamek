@@ -860,9 +860,11 @@ public class BLKFile {
             // We should only write the transporters block for units that can and do
             // have transporter bays. Empty Transporters blocks cause issues.
             // ExternalCargo (LiftHoist, for example) transporters are reconstructed from
-            // equipment on load and must not be written to the transporters block.
+            // equipment on load and must not be written to the transporters block. The same goes for cargo bays
+            // built from a fighter's cargo equipment.
             List<Transporter> serializableTransports = t.getTransports().stream()
                   .filter(tr -> !(tr instanceof ExternalCargo))
+                  .filter(tr -> !((tr instanceof CargoBay cargoBay) && cargoBay.isBuiltFromCargoEquipment()))
                   .toList();
             if (!serializableTransports.isEmpty()) {
                 String[] transporter_array = new String[serializableTransports.size()];
@@ -1598,6 +1600,25 @@ public class BLKFile {
     public static void encode(File file, Entity t) throws EntitySavingException {
         BuildingBlock blk = BLKFile.getBlock(t);
         blk.writeBlockFile(file);
+    }
+
+    /**
+     * Adds a one-door cargo bay standing in for a piece of fighter cargo equipment, so the Internal Bomb Bay quirk can
+     * use that cargo as bomb slots (CamOps p.228). The bay is marked so that saving the unit does not write it out as
+     * a second, real bay. Does nothing for any other equipment.
+     *
+     * @param entity the fighter being loaded
+     * @param mount  the equipment just added to it
+     */
+    protected void addCargoBayForCargoEquipment(Entity entity, Mounted<?> mount) {
+        if (!((mount.getType() instanceof MiscType) && mount.getType().hasFlag(MiscType.F_CARGO))) {
+            return;
+        }
+        int bayNumber = entity.getTransportBays().size();
+        double baySize = mount.getName().contains("Container") ? mount.getTonnage() : mount.getSize();
+        CargoBay cargoBay = new CargoBay(baySize, 1, bayNumber);
+        cargoBay.setBuiltFromCargoEquipment(true);
+        entity.addTransporter(cargoBay, mount.isOmniPodMounted());
     }
 
     protected void addTransports(Entity e) throws EntityLoadingException {

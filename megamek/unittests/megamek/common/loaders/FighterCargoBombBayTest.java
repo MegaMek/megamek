@@ -44,7 +44,6 @@ import megamek.common.equipment.EquipmentType;
 import megamek.common.options.OptionsConstants;
 import megamek.common.units.Aero;
 import megamek.common.units.AeroSpaceFighter;
-import megamek.common.units.ConvFighter;
 import megamek.common.units.Entity;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.io.TempDir;
@@ -91,7 +90,7 @@ class FighterCargoBombBayTest {
     void cargoEquipmentGivesInternalBombSlots(String fileName) throws EntityLoadingException {
         Entity entity = load(new File(UNIT_FOLDER + fileName));
 
-        assertTrue((entity instanceof AeroSpaceFighter) || (entity instanceof ConvFighter), "unexpected unit type");
+        assertTrue(entity instanceof AeroSpaceFighter, "unexpected unit type (a conventional fighter is an AeroSpaceFighter too)");
         assertTrue(entity.hasQuirk(OptionsConstants.QUIRK_POS_INTERNAL_BOMB), "test unit lost its quirk");
         assertEquals(CARGO_TONS, ((Aero) entity).getMaxIntBombPoints());
     }

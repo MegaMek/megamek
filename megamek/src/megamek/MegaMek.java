@@ -62,6 +62,7 @@ import megamek.client.ui.clientGUI.MegaMekGUI;
 import megamek.client.ui.dialogs.MMAboutDialog;
 import megamek.client.ui.preferences.SuitePreferences;
 import megamek.client.ui.util.FontHandler;
+import megamek.client.ui.util.FontRenderingDefaults;
 import megamek.client.ui.util.LauncherReadySignal;
 import megamek.common.commandLine.AbstractCommandLineParser;
 import megamek.common.commandLine.ClientServerCommandLineParser;
@@ -93,6 +94,8 @@ public class MegaMek {
     private static String originProject = "Unknown";
 
     public static void main(String... args) {
+        // Must run before anything touches fonts or Swing; see FontRenderingDefaults (MekHQ #11387).
+        FontRenderingDefaults.apply();
         Locale.setDefault(Locale.Category.FORMAT, SuiteOptions.getNumberFormatLocale());
         originProject = MMConstants.PROJECT_NAME;
         ObjectInputFilter.Config.setSerialFilter(sanityInputFilter);

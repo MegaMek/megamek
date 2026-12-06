@@ -2266,18 +2266,25 @@ public class MovementDisplay extends ActionPhaseDisplay {
         if (!EnvironmentalSealingRules.wouldBeDestroyedByWaterBreach(movingEntity)) {
             return false;
         }
+        if (movePath.isJumping()) {
+            MoveStep landingStep = movePath.getLastStep();
+            return (landingStep != null) && stepGoesUnderWater(landingStep);
+        }
         for (MoveStep step : movePath.getStepVector()) {
-            Hex hex = game.getHex(step.getPosition(), step.getBoardId());
-            boolean goesUnderTheSurface = (hex != null)
-                                          && (hex.terrainLevel(Terrains.WATER) > 0)
-                                          && (step.getElevation() < hex.getLevel());
-            if (goesUnderTheSurface) {
+            if (stepGoesUnderWater(step)) {
                 LOGGER.debug("[EnvironmentalSealing] {}: warning about a doomed move - a location has no armour "
                              + "left and hex {} puts it under water", movingEntity.getShortName(), step.getPosition());
                 return true;
             }
         }
         return false;
+    }
+
+    private boolean stepGoesUnderWater(MoveStep step) {
+        Hex hex = game.getHex(step.getPosition(), step.getBoardId());
+        return (hex != null)
+               && (hex.terrainLevel(Terrains.WATER) > 0)
+               && (step.getElevation() < hex.getLevel());
     }
 
     private boolean checkNags() {

@@ -11557,7 +11557,27 @@ public abstract class Entity extends TurnOrdered
                 !isStuck() &&
                 !isShutDown() &&
                 !getCrew().isUnconscious() &&
+                !isHeldInPlaceByDestroyedGyro() &&
                 (getSwarmTargetId() == NONE));
+    }
+
+    /**
+     * Returns {@code true} when a destroyed gyro keeps this unit from moving on its legs. A `Mek with a destroyed
+     * gyro may not spend MP on its legs, so it can neither walk nor flee, even while standing and with walk MP left
+     * (issue #9940). The exceptions are the ones the gyro rule in {@link MoveStep} makes: a Land-Air `Mek in fighter
+     * mode, and a unit moving on tracks or wheels (a tracked `Mek, or a QuadVee in vehicle mode).
+     *
+     * @return {@code true} if a destroyed gyro holds this unit in place
+     */
+    public boolean isHeldInPlaceByDestroyedGyro() {
+        if (!isGyroDestroyed()) {
+            return false;
+        }
+        boolean isLandAirMekFighter = (this instanceof LandAirMek landAirMek)
+              && (landAirMek.getConversionMode() == LandAirMek.CONV_MODE_FIGHTER);
+        boolean isOnTracksOrWheels = (getMovementMode() == EntityMovementMode.TRACKED)
+              || (getMovementMode() == EntityMovementMode.WHEELED);
+        return !isLandAirMekFighter && !isOnTracksOrWheels;
     }
 
     /**

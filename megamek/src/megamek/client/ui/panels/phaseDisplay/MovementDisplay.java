@@ -1681,10 +1681,13 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // flee once placed on the edge.
         boolean isPlaced = movingEntity.getPosition() != null;
         boolean fleeStart = !hasLastStep && isPlaced && movingEntity.canFlee();
-        boolean fleeEnd = hasLastStep
-                          && (cmd.getMpUsed() < cmd.getMaxMP())
-                          && (cmd.getLastStepMovementType() != EntityMovementType.MOVE_ILLEGAL)
-                          && game.canFleeFrom(movingEntity, cmd.getLastStep().getPosition());
+        boolean canPathGoFurther = hasLastStep
+                                   && (cmd.getMpUsed() < cmd.getMaxMP())
+                                   && (cmd.getLastStepMovementType() != EntityMovementType.MOVE_ILLEGAL);
+        boolean doesPathEndOnFleeHex = hasLastStep && game.canFleeFrom(movingEntity, cmd.getLastStep().getPosition());
+        // The path itself may be legal, as walking on is, while a destroyed gyro still stops the unit fleeing (#9940)
+        boolean isHeldByDestroyedGyro = movingEntity.isHeldInPlaceByDestroyedGyro();
+        boolean fleeEnd = canPathGoFurther && doesPathEndOnFleeHex && !isHeldByDestroyedGyro;
 
         setFleeEnabled(fleeStart || fleeEnd);
     }

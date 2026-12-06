@@ -75,12 +75,7 @@ public class PlasmaBayWeaponHandler extends AmmoBayWeaponHandler {
     @Override
     protected double firedWeaponAttackValue(WeaponMounted member, double ammoAV) {
         firedWeapons.put(member, ammoAV);
-        double attackValue = isHeatOnlyHit(member, target) ? 0 : ammoAV;
-        if ((target instanceof Entity entityTarget) && takesPlasmaDamageInsteadOfHeat(entityTarget)) {
-            // A capital fighter or squadron takes 1D6 damage for each weapon in place of the heat (SO:AAR p.30)
-            attackValue += rollPlasmaDamageInsteadOfHeat(1);
-        }
-        return attackValue;
+        return isHeatOnlyHit(member, target) ? 0 : ammoAV;
     }
 
     @Override
@@ -96,7 +91,14 @@ public class PlasmaBayWeaponHandler extends AmmoBayWeaponHandler {
 
     @Override
     protected int damagePerHitAgainst(Entity entityTarget) {
-        return groundWeapon != null && isHeatOnlyHit(groundWeapon, entityTarget) ? 0 : nDamPerHit;
+        int damage = ((groundWeapon != null) && isHeatOnlyHit(groundWeapon, entityTarget)) ? 0 : nDamPerHit;
+        if (takesPlasmaDamageInsteadOfHeat(entityTarget) && !firedWeapons.isEmpty()) {
+            // A capital fighter or squadron takes 1D6 damage for each weapon in place of the heat (SO:AAR p.30). It
+            // is rolled here, as the hit is applied, so a miss rolls nothing; the weapon count matches the heat roll.
+            int weaponsThatHit = (groundWeapon != null) ? 1 : firedWeapons.size();
+            damage += rollPlasmaDamageInsteadOfHeat(weaponsThatHit);
+        }
+        return damage;
     }
 
     private boolean isHeatOnlyHit(WeaponMounted member, Targetable struck) {

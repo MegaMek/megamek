@@ -1667,6 +1667,11 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
 
         updateFleeButton();
+        // Joining a squadron and recovery depend on where the plotted move ends, so check them after every step
+        if (cmd != null) {
+            updateJoinButton();
+            updateRecoveryButton();
+        }
         updateDonePanel();
     }
 
@@ -6114,6 +6119,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
         if (!isGood) {
             setJoinEnabled(false);
         }
+        LOGGER.debug("[JoinButton] {}: Join {} for a move ending at {}, facing {}, velocity {}",
+              currentEntity.getShortName(), isGood ? "offered" : "not offered", loadedPos, cmd.getFinalFacing(),
+              cmd.getFinalVelocity());
     }
 
     /**

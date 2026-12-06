@@ -75,6 +75,9 @@ public class TWDamageManager implements IDamageManager {
 
     /** Dedicated Bridge-Layer (AVLB) diagnostics logger; see {@link BridgeLayerState#DIAGNOSTIC_LOGGER_NAME}. */
     private static final MMLogger AVLB_LOGGER = MMLogger.create(BridgeLayerState.DIAGNOSTIC_LOGGER_NAME);
+
+    /** SO:AAR p.30: one point of capital-scale armor stands for 10 standard-scale points. */
+    private static final int STANDARD_POINTS_PER_CAPITAL_POINT = 10;
     protected TWGameManager manager = null;
     protected Game game = null;
     protected boolean initialized = false;
@@ -1456,7 +1459,7 @@ public class TWDamageManager implements IDamageManager {
             reportVec.addElement(report);
         }
 
-        damage = applyModularArmor(aero, hit, damage, ammoExplosion, damageIS, reportVec);
+        damage = applyModularArmorToAero(aero, hit, damage, ammoExplosion, damageIS, reportVec);
 
         // Allocate the damage
         // first check for ammo explosions on aeros separately, because it must be done before standard to
@@ -3010,6 +3013,43 @@ public class TWDamageManager implements IDamageManager {
             }
         }
         return critBonus;
+    }
+
+    /**
+     * Applies Modular Armor to a hit on an aerospace unit. A slot of Modular Armor absorbs 10 standard-scale points
+     * (TO:AUE p.93). A capital fighter's damage is already in capital scale by this point, so it is turned back into
+     * standard-scale points for the slot, and what the slot does not absorb goes back to capital scale. Without this a
+     * slot absorbed 10 capital points, which is 100 standard-scale points.
+     *
+     * @param aero          the unit being damaged
+     * @param hit           the hit, with its location
+     * @param damage        the damage, in the scale the unit takes it in
+     * @param ammoExplosion {@code true} if the damage is from an ammunition explosion
+     * @param damageIS      {@code true} if the damage goes straight to the structure
+     * @param reportVec     the reports, added to in place
+     *
+     * @return the damage left after Modular Armor, in the same scale as {@code damage}
+     */
+    private int applyModularArmorToAero(Aero aero, HitData hit, int damage, boolean ammoExplosion, boolean damageIS,
+          Vector<Report> reportVec) {
+        boolean takesDamageInCapitalScale = aero.isCapitalScale()
+              && !game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AERO_SANITY);
+        if (!takesDamageInCapitalScale || !aero.hasModularArmor(hit.getLocation())) {
+            return applyModularArmor(aero, hit, damage, ammoExplosion, damageIS, reportVec);
+        }
+
+        int damageThisPhaseBefore = aero.damageThisPhase;
+        int standardScaleDamage = damage * STANDARD_POINTS_PER_CAPITAL_POINT;
+        int standardScaleDamageLeft = applyModularArmor(aero, hit, standardScaleDamage, ammoExplosion, damageIS,
+              reportVec);
+        int damageLeft = (int) Math.round(standardScaleDamageLeft / (double) STANDARD_POINTS_PER_CAPITAL_POINT);
+        // applyModularArmor counted the absorbed points in standard scale; the unit counts capital points
+        aero.damageThisPhase = damageThisPhaseBefore + (damage - damageLeft);
+        if (standardScaleDamageLeft < standardScaleDamage) {
+            logger.debug("[ModularArmor] {}: capital hit of {} is {} standard points, {} left after Modular Armor = {}",
+                  aero.getShortName(), damage, standardScaleDamage, standardScaleDamageLeft, damageLeft);
+        }
+        return damageLeft;
     }
 
     /**

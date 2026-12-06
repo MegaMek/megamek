@@ -142,4 +142,69 @@ class HonorUtilTest {
 
         assertTrue(honorUtil.isEnemyBroken(ENTITY_ID, OWNER_ID, true));
     }
+
+    @Test
+    void unarmedEnemyIsAProtectedCivilianUnderForcedWithdrawal() {
+        when(enemy.isMilitary()).thenReturn(false);
+
+        assertTrue(honorUtil.isProtectedCivilian(enemy, true));
+    }
+
+    @Test
+    void unarmedEnemyIsNotProtectedWithoutForcedWithdrawal() {
+        when(enemy.isMilitary()).thenReturn(false);
+
+        assertFalse(honorUtil.isProtectedCivilian(enemy, false));
+    }
+
+    @Test
+    void armedEnemyIsNotAProtectedCivilian() {
+        when(enemy.isMilitary()).thenReturn(true);
+
+        assertFalse(honorUtil.isProtectedCivilian(enemy, true));
+    }
+
+    @Test
+    void unarmedEnemyOfDishonoredPlayerIsNotProtected() {
+        when(enemy.isMilitary()).thenReturn(false);
+        honorUtil.setEnemyDishonored(OWNER_ID);
+
+        assertFalse(honorUtil.isProtectedCivilian(enemy, true));
+    }
+
+    @Test
+    void pirateProtectsNoCivilians() {
+        when(enemy.isMilitary()).thenReturn(false);
+        honorUtil.setIAmAPirate(true);
+
+        assertFalse(honorUtil.isProtectedCivilian(enemy, true));
+    }
+
+    @Test
+    void unarmedEnemyThatIsSpottingIsNotProtected() {
+        when(enemy.isMilitary()).thenReturn(false);
+        when(enemy.isSpotting()).thenReturn(true);
+
+        assertFalse(honorUtil.isProtectedCivilian(enemy, true));
+    }
+
+    @Test
+    void unarmedEnemyStaysUnprotectedAfterItsSpottingEnds() {
+        when(enemy.isMilitary()).thenReturn(false);
+        when(enemy.isSpotting()).thenReturn(true);
+        honorUtil.checkEnemySpotting(enemy);
+
+        // the spot order clears when the next round starts
+        when(enemy.isSpotting()).thenReturn(false);
+
+        assertFalse(honorUtil.isProtectedCivilian(enemy, true), "A unit that has spotted once can be shot at");
+    }
+
+    @Test
+    void unarmedEnemyThatNeverSpottedStaysProtected() {
+        when(enemy.isMilitary()).thenReturn(false);
+        honorUtil.checkEnemySpotting(enemy);
+
+        assertTrue(honorUtil.isProtectedCivilian(enemy, true));
+    }
 }

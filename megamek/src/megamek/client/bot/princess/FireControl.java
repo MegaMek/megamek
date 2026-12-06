@@ -3362,6 +3362,11 @@ public class FireControl {
                 LOGGER.info("{} is broken and not priority - ignoring", enemy.getDisplayName());
                 continue;
             }
+            // A civilian is off limits until its owner breaks the honor rules, even if nothing else is in reach
+            if (!priorityTarget && honorUtil.isProtectedCivilian(enemy, owner.getForcedWithdrawal())) {
+                LOGGER.info("[Honor] {} is a civilian unit and not priority - ignoring", enemy.getDisplayName());
+                continue;
+            }
 
             final FiringPlanCalculationParameters parameters = new Builder().buildExact(
                   shooter,

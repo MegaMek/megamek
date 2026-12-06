@@ -33,6 +33,7 @@
 package megamek.server.totalWarfare;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -74,6 +75,10 @@ import org.junit.jupiter.api.Test;
  *
  * <p>The PSR used to be queued while the attack was set up, before the dice were compared, so a miss still forced it.
  * These tests run the physical phase through the real server path with fixed dice.</p>
+ *
+ * <p>Also megamek #9958: a physical attack must record its attacker on the target, since that is how a bot learns who
+ * struck its units. It used to record the target as its own attacker, so no punch, kick or club ever counted toward
+ * the honor rules.</p>
  */
 class TWGameManagerClubPsrTest {
 
@@ -239,5 +244,17 @@ class TWGameManagerClubPsrTest {
         gameManager.resolvePhysicalAttacks();
 
         assertEquals(1, countClubbedPsrs(), "A club attack that hits must make the target roll once");
+    }
+
+    @Test
+    void physicalAttackRecordsTheAttackerOnTheTarget() {
+        assertAttackNeedsARoll();
+        Compute.setRNG(new FixedDice(6));
+
+        gameManager.resolvePhysicalAttacks();
+
+        assertTrue(target.getAttackedByThisTurn().contains(ATTACKER_ID),
+              "The target must know which unit struck it");
+        assertFalse(target.getAttackedByThisTurn().contains(TARGET_ID), "The target did not strike itself");
     }
 }

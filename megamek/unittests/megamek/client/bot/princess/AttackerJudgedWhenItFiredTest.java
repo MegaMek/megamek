@@ -148,4 +148,16 @@ class AttackerJudgedWhenItFiredTest {
 
         assertTrue(princess.getHonorUtil().wasEnemyBrokenWhenAttacking(NIGHTSTAR_ID, PLAYER_ID));
     }
+
+    @Test
+    void anUnarmedUnitThatAttacksDishonorsItsSide() {
+        // Issue #9958: an unarmed unit is a non-combatant only until it strikes. The server now records the striker
+        // of a kick or punch too, so this is how a civilian's melee attack reaches the bot.
+        when(nightstar.isMilitary()).thenReturn(false);
+        princess.getHonorUtil().rememberBrokenEnemiesAtDeclaration();
+
+        princess.checkForDishonoredEnemies();
+
+        assertEquals(List.of(PLAYER_ID), princess.resolveDishonoredPlayerIds());
+    }
 }

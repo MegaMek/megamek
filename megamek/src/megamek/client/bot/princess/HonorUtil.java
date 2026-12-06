@@ -60,6 +60,11 @@ public class HonorUtil implements IHonorUtil {
      * sets above change as damage arrives during the turn, so they cannot say how a unit stood when it fired.
      */
     private final Set<Integer> brokenWhenAttacksDeclared = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    /**
+     * Enemy units seen spotting at any point this game. A civilian unit that spots is taking part in the fight and is
+     * no longer protected (issue #9958). Kept for the game because a unit's spotting flag clears every round.
+     */
+    private final Set<Integer> spotters = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private boolean iAmAPirate = false;
 
     private void checkEnemyBroken(Entity entity, boolean forcedWithdrawal) {
@@ -103,6 +108,33 @@ public class HonorUtil implements IHonorUtil {
     @Override
     public boolean wasEnemyBrokenWhenAttacking(int entityId, int playerId) {
         return brokenWhenAttacksDeclared.contains(entityId) && !isEnemyDishonored(playerId);
+    }
+
+    @Override
+    public boolean isProtectedCivilian(Targetable target, boolean forcedWithdrawal) {
+        if (!forcedWithdrawal) {
+            return false;
+        }
+        if (!(target instanceof Entity entity)) {
+            return false;
+        }
+        if (entity.isMilitary() || isEnemyDishonored(entity.getOwnerId())) {
+            return false;
+        }
+        boolean hasSpotted = entity.isSpotting() || spotters.contains(entity.getId());
+        return !hasSpotted;
+    }
+
+    @Override
+    public void checkEnemySpotting(Targetable target) {
+        if (!(target instanceof Entity entity) || !entity.isSpotting()) {
+            return;
+        }
+        boolean isNewSpotter = spotters.add(entity.getId());
+        if (isNewSpotter && !entity.isMilitary()) {
+            LOGGER.info("[Honor] {} spotted for its side; it is no longer treated as a civilian unit.",
+                  entity.getDisplayName());
+        }
     }
 
     @Override

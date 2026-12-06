@@ -41,6 +41,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import megamek.client.bot.princess.BehaviorSettings;
 import megamek.client.bot.princess.HonorUtil;
@@ -57,11 +58,13 @@ import org.mockito.MockedStatic;
 /**
  * Princess must not make physical attacks on an enemy unit that is crippled under Forced Withdrawal, just as she
  * holds her weapons fire (issue #9761). The honor check used to ask about her own attacking unit instead of the
- * target, so it never stopped a punch, kick or club.
+ * target, so it never stopped a punch, kick or club. An unarmed (civilian) enemy is likewise off limits until its owner
+ * breaks the honor rules (issue #9958).
  */
 class PhysicalCalculatorTest {
     private static final int BOT_PLAYER_ID = 0;
     private static final int ENEMY_PLAYER_ID = 1;
+    private static final int ENEMY_UNIT_ID = 2;
 
     private MockedStatic<Compute> computeMock;
     private MockedStatic<PhysicalCalculator> calculatorMock;
@@ -96,11 +99,12 @@ class PhysicalCalculatorTest {
         when(attacker.getPosition()).thenReturn(new Coords(5, 5));
 
         enemy = mock(Mek.class);
-        when(enemy.getId()).thenReturn(2);
+        when(enemy.getId()).thenReturn(ENEMY_UNIT_ID);
         when(enemy.getOwnerId()).thenReturn(ENEMY_PLAYER_ID);
         when(enemy.isEnemyOf(attacker)).thenReturn(true);
         when(enemy.getPosition()).thenReturn(new Coords(5, 6));
         when(enemy.getDisplayName()).thenReturn("BattleMaster BLR-1G");
+        when(enemy.isMilitary()).thenReturn(true);
 
         game = mock(Game.class);
         when(game.getEntitiesVector()).thenReturn(List.of(attacker, enemy));
@@ -108,6 +112,7 @@ class PhysicalCalculatorTest {
         behaviorSettings = mock(BehaviorSettings.class);
         when(behaviorSettings.isForcedWithdrawal()).thenReturn(true);
         when(behaviorSettings.getIgnoredUnitTargets()).thenReturn(new HashSet<>());
+        when(behaviorSettings.getPriorityUnitTargets()).thenReturn(new HashSet<>());
 
         honorUtil = new HonorUtil();
     }
@@ -146,5 +151,34 @@ class PhysicalCalculatorTest {
         PhysicalOption option = PhysicalCalculator.getBestPhysical(attacker, game, behaviorSettings, honorUtil);
 
         assertSame(enemy, option.target, "A player who broke the honor rules loses the protection");
+    }
+
+    @Test
+    void civilianEnemyIsNotAttacked() {
+        when(enemy.isMilitary()).thenReturn(false);
+
+        PhysicalOption option = PhysicalCalculator.getBestPhysical(attacker, game, behaviorSettings, honorUtil);
+
+        assertNull(option.target, "An unarmed enemy must not be struck while its owner keeps their honor (#9958)");
+    }
+
+    @Test
+    void civilianEnemyOfDishonoredPlayerIsAttacked() {
+        when(enemy.isMilitary()).thenReturn(false);
+        honorUtil.setEnemyDishonored(ENEMY_PLAYER_ID);
+
+        PhysicalOption option = PhysicalCalculator.getBestPhysical(attacker, game, behaviorSettings, honorUtil);
+
+        assertSame(enemy, option.target, "A player who broke the honor rules loses the protection");
+    }
+
+    @Test
+    void civilianPriorityTargetIsAttacked() {
+        when(enemy.isMilitary()).thenReturn(false);
+        when(behaviorSettings.getPriorityUnitTargets()).thenReturn(new HashSet<>(Set.of(ENEMY_UNIT_ID)));
+
+        PhysicalOption option = PhysicalCalculator.getBestPhysical(attacker, game, behaviorSettings, honorUtil);
+
+        assertSame(enemy, option.target, "A unit on the priority list is fair game");
     }
 }

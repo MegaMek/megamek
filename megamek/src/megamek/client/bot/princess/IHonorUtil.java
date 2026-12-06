@@ -75,6 +75,29 @@ public interface IHonorUtil {
     boolean wasEnemyBrokenWhenAttacking(int entityId, int playerId);
 
     /**
+     * Indicates whether the target is a civilian unit the bot must not attack. Under Forced Withdrawal a unit with no
+     * weapons worth the name (see {@link megamek.common.units.Entity#isMilitary()}) is a non-combatant, safe until its
+     * owner breaks the honor rules (issue #9958). A unit that spots for its side is taking part in the fight, so it
+     * loses that protection for the rest of the game, though its owner's other units keep theirs. Priority targets
+     * are not this method's concern; callers that honor them check them separately.
+     *
+     * @param target           The unit to be checked.
+     * @param forcedWithdrawal {@code true} if the bot follows the Forced Withdrawal rules.
+     *
+     * @return {@code true} if the bot follows Forced Withdrawal, the target is a non-military unit that has never
+     *       spotted, and its owner is not on the dishonored enemies list.
+     */
+    boolean isProtectedCivilian(Targetable target, boolean forcedWithdrawal);
+
+    /**
+     * Remembers the given unit as a spotter if it is spotting now. Spotting lasts only until the next round starts,
+     * so call this whenever the bot sees fresh unit state. See {@link #isProtectedCivilian(Targetable, boolean)}.
+     *
+     * @param target The unit to be checked.
+     */
+    void checkEnemySpotting(Targetable target);
+
+    /**
      * Indicates whether the identified player is on the dishonored enemies list.
      *
      * @param playerId The ID of the player to be checked.

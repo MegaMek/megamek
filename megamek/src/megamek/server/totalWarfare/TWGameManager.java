@@ -29915,7 +29915,8 @@ public class TWGameManager extends AbstractGameManager {
 
         if ((target instanceof Entity targetEntity)) {
             targetEntity.setStruck(true);
-            targetEntity.addAttackedByThisTurn(target.getId());
+            // the attacker, not the target: the bot honor check reads who struck its units (issue #9958)
+            targetEntity.addAttackedByThisTurn(aaa.getEntityId());
             creditKill(targetEntity, game.getEntity(cen));
         }
     }

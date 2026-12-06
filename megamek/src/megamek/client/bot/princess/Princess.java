@@ -4408,6 +4408,7 @@ public class Princess extends BotClient {
 
         for (final Entity entity : getEnemyEntities()) {
             getHonorUtil().checkEnemyBroken(entity, getForcedWithdrawal());
+            getHonorUtil().checkEnemySpotting(entity);
         }
     }
 
@@ -4418,6 +4419,8 @@ public class Princess extends BotClient {
         if ((entity != null) && entity.getOwner().isEnemyOf(getLocalPlayer())) {
             // currently just the honor util, and only update it for hostile units
             getHonorUtil().checkEnemyBroken(entity, getForcedWithdrawal());
+            // a spot order shows only in the update sent after the firing phase, and clears when the next round starts
+            getHonorUtil().checkEnemySpotting(entity);
         }
     }
 

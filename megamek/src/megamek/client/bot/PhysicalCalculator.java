@@ -61,8 +61,11 @@ import megamek.common.units.ProtoMek;
 import megamek.common.units.Tank;
 import megamek.common.units.Targetable;
 import megamek.common.units.Terrains;
+import megamek.logging.MMLogger;
 
 public final class PhysicalCalculator {
+    private static final MMLogger LOGGER = MMLogger.create(PhysicalCalculator.class);
+
     private PhysicalCalculator() {
         super();
         // should never call this
@@ -298,6 +301,14 @@ public final class PhysicalCalculator {
 
             // Don't strike a crippled or surrendered enemy, unless its owner has already dishonored themselves
             if (honorUtil.isEnemyBroken(target.getId(), target.getOwnerId(), behaviorSettings.isForcedWithdrawal())) {
+                continue;
+            }
+
+            // Nor a civilian unit, unless it is a priority target or its owner has already dishonored themselves
+            boolean isPriorityTarget = behaviorSettings.getPriorityUnitTargets().contains(target.getId());
+            if (!isPriorityTarget && honorUtil.isProtectedCivilian(target, behaviorSettings.isForcedWithdrawal())) {
+                LOGGER.trace("[Honor] {} will not strike {}: a civilian unit and not priority",
+                      entity.getDisplayName(), target.getDisplayName());
                 continue;
             }
 

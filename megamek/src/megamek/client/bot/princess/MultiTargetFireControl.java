@@ -148,6 +148,10 @@ public class MultiTargetFireControl extends FireControl {
                 logger.info("{} is broken - ignoring", target.getDisplayName());
                 continue;
             }
+            if (isProtectedCivilian(target)) {
+                logger.info("[Honor] {} is a civilian unit and not priority - ignoring", target.getDisplayName());
+                continue;
+            }
 
             if (effectivelyAmmoless(weapon.getType())) {
                 betterShot = buildWeaponFireInfo(shooter, target, weapon, null, owner.getGame(), false);
@@ -183,6 +187,17 @@ public class MultiTargetFireControl extends FireControl {
         }
 
         return bestShot;
+    }
+
+    /**
+     * @return {@code true} if the target is a civilian unit this bot must leave alone: not one of its priority targets,
+     *       and protected by the honor rules (issue #9958)
+     */
+    private boolean isProtectedCivilian(Targetable target) {
+        if (owner.getPriorityUnitTargets().contains(target.getId())) {
+            return false;
+        }
+        return owner.getHonorUtil().isProtectedCivilian(target, owner.getBehaviorSettings().isForcedWithdrawal());
     }
 
     /**

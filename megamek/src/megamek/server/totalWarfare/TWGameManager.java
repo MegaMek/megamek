@@ -19257,57 +19257,7 @@ public class TWGameManager extends AbstractGameManager {
      * Resolve any potential fatal damage to Capital Fighter after each individual attacker is finished
      */
     Vector<Report> checkFatalThresholds(int nextAE, int prevAE) {
-        Vector<Report> vDesc = new Vector<>();
-        for (Entity en : game.inGameTWEntities()) {
-            if (!en.isCapitalFighter() || (nextAE == Entity.NONE)) {
-                continue;
-            }
-            IAero ship = (IAero) en;
-            if (en.isDestroyed() || en.isDoomed()) {
-                // Destroyed, or doomed to be, for example by losing its last armor (SO:AAR p.30): nothing to roll for
-                LOGGER.debug("[SquadronDamage] {}: destroyed or doomed, no Fatal Threshold roll", en.getShortName());
-                ship.setCurrentDamage(0);
-                continue;
-            }
-            int damage = ship.getCurrentDamage();
-            // Per SO p.116: "+1 for every full 2 points over the Fatal Threshold"
-            double divisor = 2.0;
-            if (game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AERO_SANITY)) {
-                divisor = 20.0;
-            }
-            if (damage >= ship.getFatalThresh()) {
-                int roll = Compute.d6(2) + (int) Math.floor((damage - ship.getFatalThresh()) / divisor);
-                // Per SO p.116: "On a result of 10+, the fighter is considered destroyed"
-                if (roll > 9) {
-                    // Lets auto-eject if we can!
-                    if (ship instanceof LandAirMek lam) {
-                        // LAMs eject if the CT destroyed switch is on
-                        if (lam.isAutoEject() &&
-                              (!game.getOptions().booleanOption(OptionsConstants.RPG_CONDITIONAL_EJECTION) ||
-                                    (game.getOptions().booleanOption(OptionsConstants.RPG_CONDITIONAL_EJECTION) &&
-                                          lam.isCondEjectCTDest()))) {
-                            vDesc.addAll(ejectEntity(en, true, false));
-                        }
-                    } else {
-                        // Aerospace eject if the SI Destroyed switch is on
-                        Aero aero = (Aero) ship;
-                        if (aero.isAutoEject() &&
-                              (!game.getOptions().booleanOption(OptionsConstants.RPG_CONDITIONAL_EJECTION) ||
-                                    (game.getOptions().booleanOption(OptionsConstants.RPG_CONDITIONAL_EJECTION) &&
-                                          aero.isCondEjectSIDest()))) {
-                            vDesc.addAll(ejectEntity(en, true, false));
-                        }
-                    }
-                    vDesc.addAll(destroyEntity((Entity) ship, "fatal damage threshold"));
-                    ship.doDisbandDamage();
-                    if (prevAE != Entity.NONE) {
-                        creditKill(en, game.getEntity(prevAE));
-                    }
-                }
-            }
-            ship.setCurrentDamage(0);
-        }
-        return vDesc;
+        return new FatalThresholdHandler(this).checkFatalThresholds(nextAE, prevAE);
     }
 
     /**

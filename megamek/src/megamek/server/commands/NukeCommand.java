@@ -36,6 +36,8 @@ package megamek.server.commands;
 
 import java.util.List;
 
+import megamek.common.board.Coords;
+import megamek.common.equipment.enums.NuclearWeaponType;
 import megamek.common.options.OptionsConstants;
 import megamek.server.Server;
 import megamek.server.commands.arguments.Argument;
@@ -44,6 +46,8 @@ import megamek.server.commands.arguments.CoordXArgument;
 import megamek.server.commands.arguments.CoordYArgument;
 import megamek.server.commands.arguments.IntegerArgument;
 import megamek.server.commands.arguments.OptionalIntegerArgument;
+import megamek.server.nuclear.NuclearBlastProfile;
+import megamek.server.nuclear.ScheduledNuke;
 import megamek.server.totalWarfare.TWGameManager;
 
 /**
@@ -51,6 +55,13 @@ import megamek.server.totalWarfare.TWGameManager;
  * @author Luana Coppio
  */
 public class NukeCommand extends ClientServerCommand {
+
+    /** The weapons the "type" argument numbers 0 to 4 stand for, as listed in the argument help. */
+    private static final NuclearWeaponType[] TYPE_NUMBERS = { NuclearWeaponType.DAVY_CROCKETT_I,
+                                                             NuclearWeaponType.DAVY_CROCKETT_M,
+                                                             NuclearWeaponType.ALAMO,
+                                                             NuclearWeaponType.SANTA_ANA,
+                                                             NuclearWeaponType.PEACEMAKER };
 
     private final TWGameManager gameManager;
 
@@ -108,6 +119,8 @@ public class NukeCommand extends ClientServerCommand {
                   args.length == 4 ? defineArguments() : customArguments()));
             runCommand(connId, parsedArguments);
         } catch (IllegalArgumentException e) {
+            logger.info("[Nukes] /nuke from connection {} refused, invalid arguments {}: {}", connId,
+                  String.join(" ", args), e.getMessage());
             server.sendServerChat(connId, "Invalid arguments: " + e.getMessage() + "\nUsage: " + this.getHelp());
         } catch (Exception e) {
             server.sendServerChat(connId,
@@ -119,50 +132,53 @@ public class NukeCommand extends ClientServerCommand {
     @Override
     protected void runCommand(int connId, Arguments args) {
         // Check to make sure nuking is allowed by game options!
-        if (!(server.getGame().getOptions().booleanOption(OptionsConstants.ALLOWED_REALLY_ALLOW_NUKES)
-              && server.getGame().getOptions().booleanOption(OptionsConstants.ALLOWED_ALLOW_NUKES))) {
+        if (!server.getGame().getOptions().booleanOption(OptionsConstants.ALLOWED_NUCLEAR_WEAPONS)) {
+            logger.info("[Nukes] /nuke refused for connection {}: nuclear weapons are off", connId);
             server.sendServerChat(connId, "Command-line nukes are not enabled in this game.");
             return;
         }
+        logNuclearOptionCheckPassed(connId);
 
         if (args.hasArg("type")) {
             //
             try {
                 var typeOpt = ((OptionalIntegerArgument) args.get("type")).getValue();
-                int[] nuke = new int[] {
-                      (int) args.get("x").getValue() - 1,
-                      (int) args.get("y").getValue() - 1,
-                      typeOpt.orElseThrow()
-                };
+                Coords groundZero = new Coords((int) args.get("x").getValue() - 1,
+                      (int) args.get("y").getValue() - 1);
+                ScheduledNuke nuke = new ScheduledNuke(groundZero,
+                      NuclearBlastProfile.groundBurst(TYPE_NUMBERS[typeOpt.orElseThrow()]));
                 // is the hex on the board?
-                if (!gameManager.getGame().getBoard().contains(nuke[0], nuke[1])) {
+                if (!gameManager.getGame().getBoard().contains(groundZero)) {
+                    logger.info("[Nukes] /nuke refused: hex {} is not on the board", groundZero.getBoardNum());
                     server.sendServerChat(connId, "Specified hex is not on the board.");
                     return;
                 }
                 gameManager.addScheduledNuke(nuke);
                 server.sendServerChat(connId, "A nuke is incoming!  Take cover!");
             } catch (Exception e) {
+                logger.warn("[Nukes] /nuke with a nuke type failed", e);
                 server.sendServerChat(connId, "Nuke command failed (1). " + getHelp());
             }
         } else {
             try {
-                int[] nuke = new int[] {
-                      (int) args.get("x").getValue() - 1,
-                      (int) args.get("y").getValue() - 1,
-                      (int) args.get("dmg").getValue(),
-                      (int) args.get("deg").getValue(),
-                      (int) args.get("radius").getValue(),
-                      (int) args.get("depth").getValue()
-                };
+                Coords groundZero = new Coords((int) args.get("x").getValue() - 1,
+                      (int) args.get("y").getValue() - 1);
+                ScheduledNuke nuke = new ScheduledNuke(groundZero,
+                      NuclearBlastProfile.custom((int) args.get("dmg").getValue(),
+                            (int) args.get("deg").getValue(),
+                            (int) args.get("radius").getValue(),
+                            (int) args.get("depth").getValue()));
 
                 // is the hex on the board?
-                if (!gameManager.getGame().getBoard().contains(nuke[0], nuke[1])) {
+                if (!gameManager.getGame().getBoard().contains(groundZero)) {
+                    logger.info("[Nukes] /nuke refused: hex {} is not on the board", groundZero.getBoardNum());
                     server.sendServerChat(connId, "Specified hex is not on the board.");
                     return;
                 }
                 gameManager.addScheduledNuke(nuke);
                 server.sendServerChat(connId, "A nuke is incoming!  Take cover!");
             } catch (Exception e) {
+                logger.warn("[Nukes] /nuke with custom figures failed", e);
                 server.sendServerChat(connId, "Nuke command failed (2). " + getHelp());
             }
         }

@@ -606,6 +606,7 @@ public class EquipChoicePanel extends JPanel {
         Game game = clientgui == null ? client.getGame() : clientgui.getClient().getGame();
         IGameOptions gameOpts = game.getOptions();
         int gameYear = gameOpts.intOption(OptionsConstants.ALLOWED_YEAR);
+        boolean nuclearWeaponsAllowed = gameOpts.booleanOption(OptionsConstants.ALLOWED_NUCLEAR_WEAPONS);
 
         String ammoSelectionTitle = Messages.getString("CustomMekDialog.MunitionsPanelTitle");
         JComponent title = new SectionTitleLabel(ammoSelectionTitle);
@@ -737,6 +738,10 @@ public class EquipChoicePanel extends JPanel {
                     continue;
                 }
 
+                if (atCheck.isNuclear() && !nuclearWeaponsAllowed) {
+                    continue;
+                }
+
                 // Only ProtoMeks can use Proto-specific ammo
                 if (atCheck.hasFlag(AmmoType.F_PROTOMEK) && !(entity instanceof ProtoMek)) {
                     continue;
@@ -817,7 +822,7 @@ public class EquipChoicePanel extends JPanel {
               client.getGame().getOptions().stringOption(OptionsConstants.ALLOWED_TECH_LEVEL));
         boolean allowNukes = client.getGame()
               .getOptions()
-              .booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AT2_NUKES);
+              .booleanOption(OptionsConstants.ALLOWED_NUCLEAR_WEAPONS);
         m_bombs = new BombChoicePanel((IBomber) entity, allowNukes,
               techLevel >= TechConstants.T_SIMPLE_ADVANCED, this, gbc);
     }

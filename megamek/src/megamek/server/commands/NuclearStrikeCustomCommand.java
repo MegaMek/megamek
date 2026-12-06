@@ -39,6 +39,7 @@ import java.util.Optional;
 import megamek.client.ui.Messages;
 import megamek.common.Player;
 import megamek.common.actions.NukeDetonatedAction;
+import megamek.common.board.Coords;
 import megamek.common.equipment.AmmoType;
 import megamek.common.event.player.GamePlayerStrategicActionEvent;
 import megamek.common.options.OptionsConstants;
@@ -50,6 +51,8 @@ import megamek.server.commands.arguments.CoordXArgument;
 import megamek.server.commands.arguments.CoordYArgument;
 import megamek.server.commands.arguments.IntegerArgument;
 import megamek.server.commands.arguments.OptionalIntegerArgument;
+import megamek.server.nuclear.NuclearBlastProfile;
+import megamek.server.nuclear.ScheduledNuke;
 import megamek.server.totalWarfare.TWGameManager;
 
 /**
@@ -83,26 +86,26 @@ public class NuclearStrikeCustomCommand extends ClientServerCommand {
         // The GM can ignore the rules and nuke at will
         if (!isGM(connId)) {
             // Check to make sure nuking is allowed by game options!
-            if (!(server.getGame().getOptions().booleanOption(OptionsConstants.ALLOWED_REALLY_ALLOW_NUKES)
-                  && server.getGame().getOptions().booleanOption(OptionsConstants.ALLOWED_ALLOW_NUKES))) {
+            if (!server.getGame().getOptions().booleanOption(OptionsConstants.ALLOWED_NUCLEAR_WEAPONS)) {
+                logger.info("[Nukes] /nsc refused for connection {}: nuclear weapons are off and the sender "
+                      + "is not the GM", connId);
                 server.sendServerChat(connId, Messages.getString("Gamemaster.cmd.nuke.error.disabled"));
                 return;
             }
         }
+        logNuclearOptionCheckPassed(connId);
 
         // is the hex on the board?
         if (isOutsideOfBoard(connId, args)) {
             return;
         }
 
-        int[] nuke = {
-              (int) args.get("x").getValue() - 1,
-              (int) args.get("y").getValue() - 1,
-              (int) args.get("dmg").getValue(),
-              (int) args.get("deg").getValue(),
-              (int) args.get("radius").getValue(),
-              (int) args.get("depth").getValue()
-        };
+        Coords groundZero = new Coords((int) args.get("x").getValue() - 1, (int) args.get("y").getValue() - 1);
+        ScheduledNuke nuke = new ScheduledNuke(groundZero,
+              NuclearBlastProfile.custom((int) args.get("dmg").getValue(),
+                    (int) args.get("deg").getValue(),
+                    (int) args.get("radius").getValue(),
+                    (int) args.get("depth").getValue()));
 
         var playerID = (Optional<Integer>) args.get("playerID").getValue();
         var player = getGameManager().getGame().getPlayer(playerID.orElse(Player.PLAYER_NONE));

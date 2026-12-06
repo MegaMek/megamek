@@ -162,9 +162,9 @@ class AmmoRowPanel implements ChangeListener {
               bayMunitionsChoicePanel.getGame().getOptions().booleanOption(OptionsConstants.ALLOWED_SHOW_EXTINCT))) {
             return false;
         }
-        if (ammoType.hasFlag(AmmoType.F_NUCLEAR)
+        if (ammoType.isNuclear()
               && !bayMunitionsChoicePanel.getGame().getOptions().booleanOption(
-              OptionsConstants.ADVANCED_AERO_RULES_AT2_NUKES)) {
+              OptionsConstants.ALLOWED_NUCLEAR_WEAPONS)) {
             return false;
         }
         if (ammoType.getMunitionType().contains(AmmoType.Munitions.M_ARTEMIS_CAPABLE)) {

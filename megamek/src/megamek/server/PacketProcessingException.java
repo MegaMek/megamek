@@ -22,6 +22,8 @@ package megamek.server;
 
 import java.io.Serial;
 
+import megamek.common.net.enums.PacketFailureCode;
+
 /**
  * Indicates that a received packet was understood but its requested operation was rejected.
  */
@@ -30,11 +32,26 @@ public class PacketProcessingException extends RuntimeException {
     @Serial
     private static final long serialVersionUID = 1L;
 
+    private final PacketFailureCode failureCode;
+
     public PacketProcessingException(String message) {
-        super(message);
+        this(message, null, null);
     }
 
     public PacketProcessingException(String message, Throwable cause) {
+        this(message, cause, null);
+    }
+
+    private PacketProcessingException(String message, Throwable cause, PacketFailureCode failureCode) {
         super(message, cause);
+        this.failureCode = failureCode;
+    }
+
+    public static PacketProcessingException ruleBlocked(String message) {
+        return new PacketProcessingException(message, null, PacketFailureCode.RULE_BLOCKED);
+    }
+
+    public PacketFailureCode getFailureCode() {
+        return failureCode;
     }
 }

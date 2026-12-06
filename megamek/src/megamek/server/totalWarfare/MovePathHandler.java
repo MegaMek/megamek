@@ -2467,13 +2467,6 @@ class MovePathHandler extends AbstractTWRuleHandler {
 
             // stop for illegal movement
             if (stepMoveType == EntityMovementType.MOVE_ILLEGAL) {
-                if (!step.isStackingViolation()) {
-                    movementAccepted = false;
-                    Coords rejectedPosition = step.getPosition();
-                    String hex = (rejectedPosition != null) ? rejectedPosition.getBoardNum()
-                          : (entity.getPosition() != null) ? entity.getPosition().getBoardNum() : "unknown";
-                    movementRejectionReason = Messages.getString("MovementDisplay.serverRejectedIllegalStep", hex);
-                }
                 if (md.isEndStep(step)) {
                     new HiddenFriendlyStackingHandler(gameManager).reportMoveStoppedShort(entity, step);
                 }

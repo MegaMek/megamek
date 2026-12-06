@@ -1342,12 +1342,6 @@ public class TWGameManager extends AbstractGameManager {
                     }
                     break;
                 case SENDING_GAME_SETTINGS: {
-                    if ((player == null) || !Server.getServerInstance().passwordMatches(packet.getObject(0))) {
-                        throw new PacketProcessingException(Messages.getString("Server.packet.gameOptionsUnauthorized"));
-                    }
-                    if (game.getPhase().isDuringOrAfter(GamePhase.DEPLOYMENT)) {
-                        throw new PacketProcessingException(Messages.getString("Server.packet.gameOptionsLocked"));
-                    }
                     int previousBridgeCF = game.getOptions().getOption(OptionsConstants.BASE_BRIDGE_CF).intValue();
                     boolean previousRandomBasements = game.getOptions()
                           .booleanOption(OptionsConstants.BASE_RANDOM_BASEMENTS);
@@ -10411,6 +10405,7 @@ public class TWGameManager extends AbstractGameManager {
         Entity entity = game.getEntity(packet.getIntValue(0));
         List<EntityAction> actionList = packet.getEntityActionList(1);
         if (entity == null) {
+            resendAttackTurn(connectionId);
             throw new PacketProcessingException(Messages.getString("Server.packet.attackUnknownEntity"));
         }
 
@@ -10433,10 +10428,9 @@ public class TWGameManager extends AbstractGameManager {
         if ((turn == null) || !turn.isValid(connectionId, entity, game)) {
             LOGGER.error("Server got invalid attack packet from Connection {}, Entity {}, {} Turn",
                   connectionId,
-                  ((entity == null) ? "null" : entity.getShortName()),
+                  entity.getShortName(),
                   ((turn == null) ? "null" : "invalid"));
-            send(connectionId, packetHelper.createTurnListPacket());
-            send(connectionId, packetHelper.createTurnIndexPacket((turn == null) ? Player.PLAYER_NONE : turn.playerId()));
+            resendAttackTurn(connectionId);
             throw new PacketProcessingException(Messages.getString("Server.packet.attackNotEntityTurn"));
         }
 
@@ -10445,6 +10439,9 @@ public class TWGameManager extends AbstractGameManager {
                 Entity weaponEntity = game.getEntity(action.getEntityId());
                 Entity attacker = (weaponEntity == null) ? null : weaponEntity.getAttackingEntity();
                 if ((attacker == null) || (attacker.getId() != entity.getId())) {
+                    LOGGER.error("Attack packet from connection {} contains an invalid attacker entity {}",
+                          connectionId, action.getEntityId());
+                    resendAttackTurn(connectionId);
                     throw new PacketProcessingException(Messages.getString("Server.packet.attackInvalidAttacker"));
                 }
             }
@@ -10460,6 +10457,16 @@ public class TWGameManager extends AbstractGameManager {
         }
 
         endCurrentTurn(entity);
+    }
+
+    private void resendAttackTurn(int connectionId) {
+        GameTurn turn = game.getTurn();
+        if (game.getPhase().isSimultaneous(game)) {
+            turn = game.getTurnForPlayer(connectionId);
+        }
+        send(connectionId, packetHelper.createTurnListPacket());
+        send(connectionId, packetHelper.createTurnIndexPacket(
+              (turn == null) ? Player.PLAYER_NONE : turn.playerId()));
     }
 
     /**
@@ -27243,7 +27250,7 @@ public class TWGameManager extends AbstractGameManager {
             EQUIP_OFF_LOGGER.debug("[EquipOff] {}: rejected mode change - stealth armor is on or switching on",
                   entity.getShortName());
             sendServerChat(connectionId, message);
-            rejectEntityModeChange(entity, "Server.packet.modeChangeRejected");
+            rejectBlockedEntityModeChange(entity);
         }
 
         if (ServerHelper.isStealthActivationBlockedByEcmShutdown(entity, mounted, mode)) {
@@ -27252,7 +27259,7 @@ public class TWGameManager extends AbstractGameManager {
             EQUIP_OFF_LOGGER.debug("[EquipOff] {}: rejected mode change - no ECM suite will be operating next round",
                   entity.getShortName());
             sendServerChat(connectionId, message);
-            rejectEntityModeChange(entity, "Server.packet.modeChangeRejected");
+            rejectBlockedEntityModeChange(entity);
         }
 
         if (ServerHelper.isSecondEcmSuiteActivation(entity, mounted, mode)) {
@@ -27262,7 +27269,7 @@ public class TWGameManager extends AbstractGameManager {
             EQUIP_OFF_LOGGER.debug("[EquipOff] {}: rejected mode change - another ECM suite is already in use",
                   entity.getShortName());
             sendServerChat(connectionId, message);
-            rejectEntityModeChange(entity, "Server.packet.modeChangeRejected");
+            rejectBlockedEntityModeChange(entity);
         }
 
         try {
@@ -27288,15 +27295,12 @@ public class TWGameManager extends AbstractGameManager {
                 rejectEntityModeChange(entity, "Server.packet.modeChangeInvalidMode");
             }
 
-            if ((equipmentType instanceof MiscType miscType) && miscType.isBoobyTrap() && mode != 0
-                  && entity.hasBoobyTrap()) {
-                sendServerChat("There is no turning back now...");
-                entity.setBoobyTrapInitiated(true);
-                if (!mounted.setMode(mode)) {
+            boolean boobyTrapInitiation = (equipmentType instanceof MiscType miscType)
+                  && miscType.isBoobyTrap() && mode != 0 && entity.hasBoobyTrap();
+            if (boobyTrapInitiation) {
+                if (!setModeWithFallback(entity, mounted, mode)) {
                     rejectEntityModeChange(entity, "Server.packet.modeChangeRejected");
                 }
-                mounted.setModeSwitchable(false);
-                entityUpdate(entity.getId());
             }
 
             // Check for BA dumping body mounted missile launchers
@@ -27316,8 +27320,8 @@ public class TWGameManager extends AbstractGameManager {
                 mounted.setPendingDump(mode == -1);
             } else if ((equipmentType instanceof WeaponType) && mounted.isDWPMounted() && (mode <= 0)) {
                 mounted.setPendingDump(mode == -1);
-            } else {
-                if (!mounted.setMode(mode)) {
+            } else if (!boobyTrapInitiation) {
+                if (!setModeWithFallback(entity, mounted, mode)) {
                     rejectEntityModeChange(entity, "Server.packet.modeChangeRejected");
                 }
             }
@@ -27327,6 +27331,12 @@ public class TWGameManager extends AbstractGameManager {
                   : mounted.modeNextRound().equals(mounted.getMode(mode));
             if (!modeMatches) {
                 rejectEntityModeChange(entity, "Server.packet.modeChangeRejected");
+            }
+            if (boobyTrapInitiation) {
+                sendServerChat("There is no turning back now...");
+                entity.setBoobyTrapInitiated(true);
+                mounted.setModeSwitchable(false);
+                entityUpdate(entity.getId());
             }
             EQUIP_OFF_LOGGER.debug("[EquipOff] {}: {} mode change to index {} received - "
                         + "current mode now '{}', pending mode '{}'",
@@ -27344,6 +27354,28 @@ public class TWGameManager extends AbstractGameManager {
     private void rejectEntityModeChange(Entity entity, String messageKey) {
         entityUpdate(entity.getId());
         throw new PacketProcessingException(Messages.getString(messageKey));
+    }
+
+    private void rejectBlockedEntityModeChange(Entity entity) {
+        entityUpdate(entity.getId());
+        throw PacketProcessingException.ruleBlocked(Messages.getString("Server.packet.modeChangeBlocked"));
+    }
+
+    private boolean setModeWithFallback(Entity entity, Mounted<?> mounted, int mode) {
+        if (mounted.setMode(mode)) {
+            return true;
+        }
+
+        EQUIP_OFF_LOGGER.warn("[EquipOff] {}: {} mode change to index {} failed; retrying once",
+              entity.getShortName(), mounted.getName(), mode);
+
+        if (mounted.setMode(mode)) {
+            return true;
+        }
+
+        EQUIP_OFF_LOGGER.error("[EquipOff] {}: {} mode change to index {} failed after retry",
+              entity.getShortName(), mounted.getName(), mode);
+        return false;
     }
 
     /**

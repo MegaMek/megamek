@@ -100,7 +100,6 @@ import megamek.common.force.Forces;
 import megamek.common.game.BotHonorReport;
 import megamek.common.game.ForcedWithdrawalReports;
 import megamek.common.game.Game;
-import megamek.common.game.GameChecksum;
 import megamek.common.game.GameTurn;
 import megamek.common.game.IGame;
 import megamek.common.game.InitiativeRoll;
@@ -108,6 +107,7 @@ import megamek.common.interfaces.IEntityRemovalConditions;
 import megamek.common.loaders.MapSettings;
 import megamek.common.moves.MovePath;
 import megamek.common.net.enums.PacketCommand;
+import megamek.common.net.enums.PacketFailureCode;
 import megamek.common.net.packets.InvalidPacketDataException;
 import megamek.common.net.packets.Packet;
 import megamek.common.options.GameOptions;
@@ -1805,6 +1805,15 @@ public class Client extends AbstractClient {
             if (response.command() != PacketCommand.PACKET_FAILURE) {
                 return;
             }
+            if (response.getObject(2) == PacketFailureCode.RULE_BLOCKED) {
+                notifyModeChangeFailure(entityId, equipmentId, "Client.modeChangeBlocked");
+                LOGGER.info("Equipment mode change for entity {} equipment {} was blocked: {}",
+                      entityId, equipmentId, response.getObject(1));
+                return;
+            }
+            if (response.getObject(2) == PacketFailureCode.TIMEOUT) {
+                return;
+            }
             if (!retried) {
                 LOGGER.warn("Equipment mode change for entity {} equipment {} was rejected; retrying once",
                       entityId, equipmentId);
@@ -1995,9 +2004,8 @@ public class Client extends AbstractClient {
             }
 
             Game loadedGame = (Game) SerializationHelper.getLoadSaveGameXStream().fromXML(gzi);
-            String checksum = GameChecksum.sha256(loadedGame);
             game.reset();
-            send(new Packet(PacketCommand.LOAD_GAME, loadedGame, checksum));
+            send(new Packet(PacketCommand.LOAD_GAME, loadedGame));
         } catch (Exception ex) {
             String message = String.format("Can't find the local savegame %s", f);
             LOGGER.error(ex, message);

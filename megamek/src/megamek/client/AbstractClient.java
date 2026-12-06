@@ -69,6 +69,7 @@ import megamek.common.loaders.MekFileParser;
 import megamek.common.loaders.MekSummaryCache;
 import megamek.common.net.connections.AbstractConnection;
 import megamek.common.net.enums.PacketCommand;
+import megamek.common.net.enums.PacketFailureCode;
 import megamek.common.net.events.DisconnectedEvent;
 import megamek.common.net.events.PacketReceivedEvent;
 import megamek.common.net.factories.ConnectionFactory;
@@ -329,8 +330,10 @@ public abstract class AbstractClient implements IClient {
         if (response.command() != PacketCommand.PACKET_FAILURE) {
             return;
         }
-        String message = (response.getObject(1) instanceof String failureMessage)
-              ? failureMessage : Messages.getString("AbstractClient.packetRequestFailed");
+        String message = (response.getObject(2) == PacketFailureCode.TIMEOUT)
+              ? Messages.getString("AbstractClient.packetTimeoutMessage")
+              : (response.getObject(1) instanceof String failureMessage)
+                    ? failureMessage : Messages.getString("AbstractClient.packetRequestFailed");
         logger.error("Server rejected or did not confirm a packet: {}", message);
         if (!isBot()) {
             SwingUtilities.invokeLater(() -> getGame().fireGameEvent(new GameToastEvent(this,
@@ -340,7 +343,12 @@ public abstract class AbstractClient implements IClient {
 
     protected void send(Packet packet, Consumer<Packet> responseHandler) {
         if (connection != null) {
-            connection.send(packet, responseHandler);
+            connection.send(packet, response -> {
+                if (response.getObject(2) == PacketFailureCode.TIMEOUT) {
+                    handlePacketResponse(response);
+                }
+                responseHandler.accept(response);
+            });
         } else {
             responseHandler.accept(new Packet(PacketCommand.PACKET_FAILURE, 0,
                   Messages.getString("AbstractClient.notConnected")));

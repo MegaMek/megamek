@@ -41,7 +41,6 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -51,9 +50,9 @@ import java.io.IOException;
 import megamek.client.ui.Messages;
 import megamek.common.Player;
 import megamek.common.game.Game;
-import megamek.common.game.GameChecksum;
 import megamek.common.net.connections.AbstractConnection;
 import megamek.common.net.enums.PacketCommand;
+import megamek.common.net.enums.PacketFailureCode;
 import megamek.common.net.packets.Packet;
 import megamek.server.totalWarfare.TWGameManager;
 import org.junit.jupiter.api.AfterEach;
@@ -153,25 +152,44 @@ class ServerPacketHandlingTest {
     }
 
     @Test
-    void aGameLoadWithAMismatchedChecksumIsRejectedBeforeReplacingTheGame() {
+    void aRuleBlockedPacketIncludesItsFailureCode() {
+        server = spy(server);
+        AbstractConnection sendingConnection = mock(AbstractConnection.class);
+        doReturn(sendingConnection).when(server).getConnection(TEST_CONNECTION_ID);
+        doThrow(PacketProcessingException.ruleBlocked(Messages.getString("Server.packet.modeChangeBlocked")))
+              .when(gameManager).handlePacket(anyInt(), any());
+        long packetNumber = 46L;
+
+        server.handle(TEST_CONNECTION_ID,
+              new Packet(PacketCommand.ENTITY_MODE_CHANGE, 1, 2, 3).withPacketNumber(packetNumber));
+
+        verify(sendingConnection).send(argThat(response ->
+              response.command() == PacketCommand.PACKET_FAILURE
+                    && response.getObject(0).equals(packetNumber)
+                    && response.getObject(1).equals(Messages.getString("Server.packet.modeChangeBlocked"))
+                    && response.getObject(2) == PacketFailureCode.RULE_BLOCKED));
+    }
+
+    @Test
+    void aGameLoadWithoutAChecksumIsAccepted() {
         server = spy(server);
         AbstractConnection sendingConnection = mock(AbstractConnection.class);
         doReturn(sendingConnection).when(server).getConnection(TEST_CONNECTION_ID);
         clearInvocations(gameManager);
         long packetNumber = 44L;
+        Game receivedGame = new Game();
 
         server.handle(TEST_CONNECTION_ID,
-              new Packet(PacketCommand.LOAD_GAME, new Game(), "incorrect checksum").withPacketNumber(packetNumber));
+              new Packet(PacketCommand.LOAD_GAME, receivedGame).withPacketNumber(packetNumber));
 
         verify(sendingConnection).send(argThat(response ->
-              response.command() == PacketCommand.PACKET_FAILURE
-                    && response.getObject(0).equals(packetNumber)
-                    && response.getObject(1).equals(Messages.getString("Server.gameLoadChecksumMismatch"))));
-        verify(gameManager, never()).setGame(any(Game.class));
+              response.command() == PacketCommand.PACKET_CONFIRMATION
+                    && response.getObject(0).equals(packetNumber)));
+        verify(gameManager).setGame(receivedGame);
     }
 
     @Test
-    void aGameLoadWithAMatchingChecksumIsConfirmed() throws IOException {
+    void aGameLoadWithAnInvalidLegacyChecksumIsAccepted() {
         server = spy(server);
         AbstractConnection sendingConnection = mock(AbstractConnection.class);
         doReturn(sendingConnection).when(server).getConnection(TEST_CONNECTION_ID);
@@ -179,8 +197,7 @@ class ServerPacketHandlingTest {
         long packetNumber = 45L;
 
         server.handle(TEST_CONNECTION_ID,
-              new Packet(PacketCommand.LOAD_GAME, receivedGame, GameChecksum.sha256(receivedGame))
-                    .withPacketNumber(packetNumber));
+              new Packet(PacketCommand.LOAD_GAME, receivedGame, "incorrect checksum").withPacketNumber(packetNumber));
 
         verify(sendingConnection).send(argThat(response ->
               response.command() == PacketCommand.PACKET_CONFIRMATION

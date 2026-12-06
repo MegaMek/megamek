@@ -929,6 +929,11 @@ public class Server implements Runnable {
         // send current game info
         sendCurrentInfo(connId);
 
+        // a player who left and came back (or a bot taking their place) settles any open question about their force
+        if (returning && (player != null)) {
+            gameManager.playerReturned(player);
+        }
+
         final boolean showIPAddressesInChat = PreferenceManager.getClientPreferences().getShowIPAddressesInChat();
 
         try {

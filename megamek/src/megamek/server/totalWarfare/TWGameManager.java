@@ -281,6 +281,7 @@ public class TWGameManager extends AbstractGameManager {
     private LobbyBoardHandler lobbyBoardHandler;
     private HexEditHandler hexEditHandler;
     private BuildingEditHandler buildingEditHandler;
+    private PlayerLeftHandler playerLeftHandler;
     private final InfantryActionTracker infantryActionTracker = new InfantryActionTracker();
     private final BuildingCollapseHandler buildingCollapseHandler = new BuildingCollapseHandler(this);
     private final AirborneVehicleCrashHandler airborneVehicleCrashHandler = new AirborneVehicleCrashHandler(this);
@@ -482,6 +483,45 @@ public class TWGameManager extends AbstractGameManager {
         return buildingEditHandler;
     }
 
+    /**
+     * @return the handler that asks what happens to the force of a player who left mid-game, created on first use
+     */
+    PlayerLeftHandler playerLeftHandler() {
+        if (playerLeftHandler == null) {
+            playerLeftHandler = new PlayerLeftHandler(this, PlayerLeftHandler.ServerLink.live());
+        }
+        return playerLeftHandler;
+    }
+
+    /** Lets tests replace the server behind the player-left handler. */
+    void usePlayerLeftHandler(PlayerLeftHandler handler) {
+        playerLeftHandler = handler;
+    }
+
+    /**
+     * End phase: hands every force given to a teammate this round to that teammate.
+     */
+    Vector<Report> resolveForceHandovers() {
+        return playerLeftHandler().resolveHandovers();
+    }
+
+    @Override
+    public void serverAdminLoggedIn(int connId) {
+        askAboutPlayersWhoLeft(connId);
+    }
+
+    /**
+     * Someone just became Game Master or server admin: asks them about any force still waiting for a decision.
+     */
+    void askAboutPlayersWhoLeft(int connId) {
+        playerLeftHandler().newDecisionMaker(connId);
+    }
+
+    @Override
+    public void playerReturned(Player player) {
+        playerLeftHandler().playerReturned(player);
+    }
+
     @Override
     public void setGame(IGame game) {
         if (!(game instanceof Game)) {
@@ -545,6 +585,9 @@ public class TWGameManager extends AbstractGameManager {
         // return designated objective markers to their owners' lobby lists before the reset wipes the board;
         // the player updates sent below carry them back to every client
         returnObjectivesToLobby();
+
+        // a new game starts with nobody gone
+        playerLeftHandler = null;
 
         // remove all entities
         getGame().reset();
@@ -748,6 +791,9 @@ public class TWGameManager extends AbstractGameManager {
         // master receives the designations that were stripped before
         transmitAllPlayerUpdates();
         sendServerChat(player.getName() + " set GameMaster: " + player.getGameMaster());
+        if (gameMaster) {
+            askAboutPlayersWhoLeft(player.getId());
+        }
     }
 
     public void setSingleBlind(Player player, boolean singleBlind) {
@@ -869,6 +915,7 @@ public class TWGameManager extends AbstractGameManager {
             player.setGhost(true);
             player.setDone(true);
             transmitPlayerUpdate(player);
+            playerLeftHandler().playerLeft(player);
         }
 
         // make sure the game advances
@@ -915,7 +962,7 @@ public class TWGameManager extends AbstractGameManager {
         }
     }
 
-    private void transferAllEntitiesOwnedBy(Player pFrom, Player pTo) {
+    void transferAllEntitiesOwnedBy(Player pFrom, Player pTo) {
         for (Entity entity : game.getEntitiesVector().stream().filter(e -> e.getOwner().equals(pFrom)).toList()) {
             entity.setOwner(pTo);
         }
@@ -1295,6 +1342,13 @@ public class TWGameManager extends AbstractGameManager {
                     break;
                 case ENTITY_EJECTION_SETTING_CHANGE:
                     receiveEntityEjectionSettingChange(packet, connectionId);
+                    break;
+                case PLAYER_LEFT_PROMPT_REQUEST:
+                    playerLeftHandler().promptRequested(connectionId, packet.getIntValue(0));
+                    break;
+                case PLAYER_LEFT_DECISION:
+                    playerLeftHandler().decide(connectionId, packet.getIntValue(0), packet.getStringValue(1),
+                          packet.getIntValue(2), packet.getStringValue(3), packet.getStringValue(4));
                     break;
                 case ENTITY_ABANDON_ANNOUNCE:
                     receiveEntityAbandonAnnounce(packet, connectionId);

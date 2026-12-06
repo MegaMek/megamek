@@ -44,6 +44,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Vector;
+import java.util.stream.Stream;
 
 import megamek.common.MMRandom;
 import megamek.common.Report;
@@ -52,10 +53,14 @@ import megamek.common.equipment.Engine;
 import megamek.common.equipment.EquipmentType;
 import megamek.common.equipment.EquipmentTypeLookup;
 import megamek.common.equipment.Mounted;
+import megamek.common.game.Game;
 import megamek.common.loaders.MekFileParser;
 import megamek.common.moves.MovePath;
 import megamek.common.options.OptionsConstants;
 import megamek.common.options.PilotOptions;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.core.CoreRulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
 import megamek.common.units.BipedMek;
 import megamek.common.units.Crew;
 import megamek.common.units.Entity;
@@ -64,6 +69,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * A failed MASC or Supercharger check may be rerolled with Edge. What the failure does (the 2d6 failure table, the
@@ -75,6 +83,8 @@ class MASCFailureEdgeRerollTest {
     private static final int FAILURE_TABLE_REPORT = 6310;
 
     private final TWGameManager gameManager = new TWGameManager();
+
+    private final RulesManager originalRules = Game.rulesManager;
 
     /** Dice that always roll the same d6 result. */
     private static final class FixedDice extends MMRandom {
@@ -101,13 +111,21 @@ class MASCFailureEdgeRerollTest {
     }
 
     @AfterEach
-    void restoreDice() {
+    void restoreDiceAndRules() {
         Compute.setRNG(MMRandom.R_DEFAULT);
+        Game.rulesManager = originalRules;
     }
 
-    @Test
-    @DisplayName("A failed MASC check on its own rolls no failure table and cannot stall an ICE Mek")
-    void failedCheckRollsNoEffects() throws Exception {
+    /** Both rulesets roll MASC failures through their own equipment rules. */
+    static Stream<Arguments> rulesets() {
+        return Stream.of(Arguments.of("Core Rules", new CoreRulesManager()),
+              Arguments.of("Total Warfare", new TWRulesManager()));
+    }
+
+    @ParameterizedTest(name = "{0}: a failed MASC check on its own rolls no failure table and cannot stall an ICE Mek")
+    @MethodSource("rulesets")
+    void failedCheckRollsNoEffects(String rulesetName, RulesManager rules) throws Exception {
+        Game.rulesManager = rules;
         Mek mek = new BipedMek();
         mek.setWeight(50.0);
         mek.setEngine(new Engine(200, Engine.COMBUSTION_ENGINE, 0));

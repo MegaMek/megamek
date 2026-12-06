@@ -38,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -57,6 +58,7 @@ import megamek.common.net.packets.Packet;
 import megamek.common.units.Entity;
 import megamek.common.units.EntityMovementMode;
 import megamek.common.units.Mek;
+import megamek.server.PacketProcessingException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -142,7 +144,8 @@ class TWGameManagerEntityUpdateTest {
 
     @Test
     void enemyNonGamemasterUpdateIsRejected() {
-        sendUpdate(ENEMY_CONNECTION_ID, editedAtlas(game.getPlayer(OWNER_CONNECTION_ID)));
+        assertThrows(PacketProcessingException.class,
+              () -> sendUpdate(ENEMY_CONNECTION_ID, editedAtlas(game.getPlayer(OWNER_CONNECTION_ID))));
         assertEquals(ORIGINAL_ARMOR, armorOnServer());
     }
 

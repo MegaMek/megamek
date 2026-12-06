@@ -1111,6 +1111,10 @@ public class TWGameManager extends AbstractGameManager {
 
     @Override
     public void handleCfrPacket(Server.ReceivedPacket receivedPacket) {
+        PacketCommand cfrType = receivedPacket.getPacket().getPacketCommand(0);
+        if ((cfrType == null) || !cfrType.isCFR()) {
+            throw new PacketProcessingException(Messages.getString("Server.packet.invalidCfrType"));
+        }
         synchronized (cfrPacketQueue) {
             cfrPacketQueue.add(receivedPacket);
             cfrPacketQueue.notifyAll();
@@ -1123,6 +1127,10 @@ public class TWGameManager extends AbstractGameManager {
         final Player player = game.getPlayer(connectionId);
         try {
             switch (packet.command()) {
+                case REQUEST_GAME_SETTINGS:
+                    break;
+                case PLAYER_READY:
+                    break;
                 case PRINCESS_SETTINGS:
                     if (player != null) {
                         if (game.getBotSettings() == null) {
@@ -1140,6 +1148,8 @@ public class TWGameManager extends AbstractGameManager {
                             send(new Packet(PacketCommand.PRINCESS_SETTINGS, getGame().getBotSettings(),
                                   new HashMap<>(getGame().getBotTypes())));
                         }
+                    } else {
+                        throw new PacketProcessingException(Messages.getString("Server.packet.botSettingsUnknownPlayer"));
                     }
                     break;
                 case PRINCESS_DISHONORED:
@@ -1149,6 +1159,8 @@ public class TWGameManager extends AbstractGameManager {
                         // Relay this bot's honor report to all clients, tagged with the bot's player ID, so clients
                         // can tag its withdrawing units and warn a human before an action that would dishonor them.
                         send(new Packet(PacketCommand.PRINCESS_DISHONORED, player.getId(), packet.getObject(0)));
+                    } else {
+                        throw new PacketProcessingException(Messages.getString("Server.packet.invalidBotHonorReport"));
                     }
                     break;
                 case REROLL_INITIATIVE:
@@ -1344,36 +1356,42 @@ public class TWGameManager extends AbstractGameManager {
                 case SENDING_MAP_SETTINGS:
                     if (game.getPhase().isBefore(GamePhase.DEPLOYMENT)) {
                         MapSettings newSettings = packet.getMapSettings(0);
-                        if (newSettings != null) {
-                            if (!game.getMapSettings().equalMapGenParameters(newSettings)) {
-                                sendServerChat(player + " changed map settings");
-                            }
-                            newSettings.setBoardsAvailableVector(ServerBoardHelper.scanForBoards(newSettings));
-                            newSettings.removeUnavailable();
-                            newSettings.setNullBoards(DEFAULT_BOARD);
-                            game.setMapSettings(newSettings);
+                        if (newSettings == null) {
+                            throw new PacketProcessingException(Messages.getString("Server.packet.mapSettingsMissing"));
                         }
+                        if (!game.getMapSettings().equalMapGenParameters(newSettings)) {
+                            sendServerChat(player + " changed map settings");
+                        }
+                        newSettings.setBoardsAvailableVector(ServerBoardHelper.scanForBoards(newSettings));
+                        newSettings.removeUnavailable();
+                        newSettings.setNullBoards(DEFAULT_BOARD);
+                        game.setMapSettings(newSettings);
                         cleanupCustomDZs();
                         resetPlayersDone();
                         send(createMapSettingsPacket());
                         lobbyBoardHandler().invalidate("map settings changed");
+                    } else {
+                        throw new PacketProcessingException(Messages.getString("Server.packet.mapSettingsLocked"));
                     }
                     break;
                 case SENDING_MAP_DIMENSIONS:
                     if (game.getPhase().isBefore(GamePhase.DEPLOYMENT)) {
                         MapSettings newSettings = packet.getMapSettings(0);
-                        if (newSettings != null) {
-                            if (!game.getMapSettings().equalMapGenParameters(newSettings)) {
-                                sendServerChat(player + " changed map dimensions");
-                            }
-                            newSettings.setBoardsAvailableVector(ServerBoardHelper.scanForBoards(newSettings));
-                            newSettings.removeUnavailable();
-                            newSettings.setNullBoards(DEFAULT_BOARD);
-                            game.setMapSettings(newSettings);
+                        if (newSettings == null) {
+                            throw new PacketProcessingException(Messages.getString("Server.packet.mapDimensionsMissing"));
                         }
+                        if (!game.getMapSettings().equalMapGenParameters(newSettings)) {
+                            sendServerChat(player + " changed map dimensions");
+                        }
+                        newSettings.setBoardsAvailableVector(ServerBoardHelper.scanForBoards(newSettings));
+                        newSettings.removeUnavailable();
+                        newSettings.setNullBoards(DEFAULT_BOARD);
+                        game.setMapSettings(newSettings);
                         resetPlayersDone();
                         send(createMapSettingsPacket());
                         lobbyBoardHandler().invalidate("map dimensions changed");
+                    } else {
+                        throw new PacketProcessingException(Messages.getString("Server.packet.mapDimensionsLocked"));
                     }
                     break;
                 case SENDING_PLANETARY_CONDITIONS:
@@ -1384,6 +1402,9 @@ public class TWGameManager extends AbstractGameManager {
                         resetPlayersDone();
                         send(packetHelper.createPlanetaryConditionsPacket());
                         lobbyBoardHandler().invalidate("planetary conditions changed");
+                    } else {
+                        throw new PacketProcessingException(
+                              Messages.getString("Server.packet.planetaryConditionsLocked"));
                     }
                     break;
                 case LOBBY_GENERATE_BOARD:
@@ -1425,10 +1446,12 @@ public class TWGameManager extends AbstractGameManager {
                     receiveArtilleryRevealPreference(connectionId, packet);
                     break;
                 default:
-                    break;
+                    throw new PacketProcessingException(Messages.getString("Server.packet.unhandledCommand",
+                          packet.command()));
             }
         } catch (InvalidPacketDataException e) {
-            LOGGER.error("Invalid packet data:", e);
+            throw new PacketProcessingException(Messages.getString("Server.packet.invalidCommand", packet.command()),
+                  e);
         }
     }
 
@@ -2848,7 +2871,10 @@ public class TWGameManager extends AbstractGameManager {
             case MOVEMENT:
                 if (toSkip != null) {
                     MovePathHandler handler = new MovePathHandler(this, toSkip, new MovePath(game, toSkip), null);
-                    handler.processMovement();
+                    if (!handler.processMovement()) {
+                        LOGGER.warn("Movement was rejected while skipping the turn for {}: {}",
+                              toSkip.getShortName(), handler.getMovementRejectionReason());
+                    }
                 }
                 endCurrentTurn(toSkip);
                 break;
@@ -4579,8 +4605,7 @@ public class TWGameManager extends AbstractGameManager {
         Entity entity = game.getEntity(packet.getIntValue(0));
 
         if (entity == null) {
-            LOGGER.error("Received packet with invalid entity");
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.moveUnknownEntity"));
         }
 
         MovePath movePath = packet.getMovePath(1);
@@ -4591,8 +4616,7 @@ public class TWGameManager extends AbstractGameManager {
 
             // is this the right phase?
             if (!getGame().getPhase().isMovement()) {
-                LOGGER.error("Server got movement packet in wrong phase");
-                return;
+                throw new PacketProcessingException(Messages.getString("Server.packet.moveWrongPhase"));
             }
 
             // can this player/entity act right now?
@@ -4609,7 +4633,7 @@ public class TWGameManager extends AbstractGameManager {
                 // Without this the sender believes its turn is over while the server still waits on it
                 send(connectionId, packetHelper.createTurnListPacket());
                 send(connectionId, packetHelper.createTurnIndexPacket(connectionId));
-                return;
+                throw new PacketProcessingException(Messages.getString("Server.packet.moveNotEntityTurn"));
             }
 
             if (DeploymentServerHelper.deploysAlreadyDeployedUnit(entity, movePath)) {
@@ -4620,18 +4644,30 @@ public class TWGameManager extends AbstractGameManager {
                       entity.getPosition());
                 send(connectionId, packetHelper.createTurnListPacket());
                 send(connectionId, packetHelper.createTurnIndexPacket(connectionId));
-                return;
+                throw new PacketProcessingException(Messages.getString("Server.packet.alreadyDeployed"));
             }
 
             // looks like mostly everything's okay
             Coords positionBeforeMovement = entity.getPosition();
             MovePathHandler handler = new MovePathHandler(this, entity, movePath, losCache);
-            handler.processMovement();
-            if (handler.isDeploymentRefused() && !getGame().getPhase().isSimultaneous(getGame())) {
+            boolean movementAccepted = handler.processMovement();
+            if (!movementAccepted) {
+                if (!handler.isDeploymentRefused()) {
+                    if (handler.getMovementRejectionReason() != null) {
+                        sendServerChat(connectionId, handler.getMovementRejectionReason());
+                    }
+                    send(connectionId, packetHelper.createTurnListPacket());
+                    send(connectionId, packetHelper.createTurnIndexPacket(connectionId));
+                }
+            }
+            if (!movementAccepted && !getGame().getPhase().isSimultaneous(getGame())) {
                 // The sender has been handed this turn back to pick another hex. Ending it as well would cost the
                 // unit its move, and leave a bot answering a turn that has already passed. In a simultaneous phase a
                 // bot cannot tell a handed-back turn from the other players' turn changes, so the turn still ends
-                return;
+                throw new PacketProcessingException(
+                      handler.getMovementRejectionReason() == null
+                            ? Messages.getString("Server.packet.moveRejected")
+                            : handler.getMovementRejectionReason());
             }
             new ObjectiveResolutionHandler(this).toastZoneEntry(entity, positionBeforeMovement);
             datasetLogger.append(movePath, true);
@@ -4691,6 +4727,14 @@ public class TWGameManager extends AbstractGameManager {
             // N.B. if the entity fell, a *new* turn has already been added.
             datasetLogger.append(game, true);
             endCurrentTurn(entity);
+            if (!movementAccepted) {
+                throw new PacketProcessingException(
+                      handler.getMovementRejectionReason() == null
+                            ? "The server rejected the movement path"
+                            : handler.getMovementRejectionReason());
+            }
+        } else {
+            throw new PacketProcessingException(Messages.getString("Server.packet.moveMissingPath"));
         }
     }
 
@@ -5822,7 +5866,11 @@ public class TWGameManager extends AbstractGameManager {
                     game.removeTurnFor(target);
                     send(packetHelper.createTurnListPacket());
                     MovePathHandler handler = new MovePathHandler(this, target, md, null);
-                    handler.processMovement();
+                    if (handler.processMovement()) {
+                        // The target avoided the collision and moved out of the way.
+                        return false;
+                    }
+                    // A rejected move does not avoid the collision; resolve the collision below.
                     // for some reason it is not clearing out turn
                 } else {
                     // what needs to get checked?
@@ -5839,8 +5887,8 @@ public class TWGameManager extends AbstractGameManager {
                         }
                     }
                     target.mpUsed = target.getRunMPWithoutMASC();
+                    return false;
                 }
-                return false;
             }
         } else {
             // can't avoid collision - write report
@@ -10356,6 +10404,10 @@ public class TWGameManager extends AbstractGameManager {
     private void receiveAttack(Packet packet, int connectionId) throws InvalidPacketDataException {
         Entity entity = game.getEntity(packet.getIntValue(0));
         List<EntityAction> actionList = packet.getEntityActionList(1);
+        if (entity == null) {
+            resendAttackTurn(connectionId);
+            throw new PacketProcessingException(Messages.getString("Server.packet.attackUnknownEntity"));
+        }
 
         // is this the right phase?
         if (!getGame().getPhase().isFiring() &&
@@ -10365,7 +10417,7 @@ public class TWGameManager extends AbstractGameManager {
               !getGame().getPhase().isPreEndDeclarations() &&
               !getGame().getPhase().isInfantryVsInfantryCombat()) {
             LOGGER.error("Server got attack packet in wrong phase");
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.attackWrongPhase"));
         }
 
         // can this player/entity act right now?
@@ -10376,11 +10428,23 @@ public class TWGameManager extends AbstractGameManager {
         if ((turn == null) || !turn.isValid(connectionId, entity, game)) {
             LOGGER.error("Server got invalid attack packet from Connection {}, Entity {}, {} Turn",
                   connectionId,
-                  ((entity == null) ? "null" : entity.getShortName()),
+                  entity.getShortName(),
                   ((turn == null) ? "null" : "invalid"));
-            send(connectionId, packetHelper.createTurnListPacket());
-            send(connectionId, packetHelper.createTurnIndexPacket((turn == null) ? Player.PLAYER_NONE : turn.playerId()));
-            return;
+            resendAttackTurn(connectionId);
+            throw new PacketProcessingException(Messages.getString("Server.packet.attackNotEntityTurn"));
+        }
+
+        if (actionList != null) {
+            for (EntityAction action : actionList) {
+                Entity weaponEntity = game.getEntity(action.getEntityId());
+                Entity attacker = (weaponEntity == null) ? null : weaponEntity.getAttackingEntity();
+                if ((attacker == null) || (attacker.getId() != entity.getId())) {
+                    LOGGER.error("Attack packet from connection {} contains an invalid attacker entity {}",
+                          connectionId, action.getEntityId());
+                    resendAttackTurn(connectionId);
+                    throw new PacketProcessingException(Messages.getString("Server.packet.attackInvalidAttacker"));
+                }
+            }
         }
 
         // looks like mostly everything's okay
@@ -10393,6 +10457,16 @@ public class TWGameManager extends AbstractGameManager {
         }
 
         endCurrentTurn(entity);
+    }
+
+    private void resendAttackTurn(int connectionId) {
+        GameTurn turn = game.getTurn();
+        if (game.getPhase().isSimultaneous(game)) {
+            turn = game.getTurnForPlayer(connectionId);
+        }
+        send(connectionId, packetHelper.createTurnListPacket());
+        send(connectionId, packetHelper.createTurnIndexPacket(
+              (turn == null) ? Player.PLAYER_NONE : turn.playerId()));
     }
 
     /**
@@ -26343,6 +26417,11 @@ public class TWGameManager extends AbstractGameManager {
      */
     private void receiveEntityAdd(Packet packet, int connectionId) throws InvalidPacketDataException {
         final List<Entity> entities = packet.getEntityList(0);
+        for (Entity entity : entities) {
+            if (!mayAddUnitFor(entity, connectionId)) {
+                throw new PacketProcessingException(Messages.getString("Server.packet.entityAddUnauthorized"));
+            }
+        }
         List<Integer> entityIds = new ArrayList<>(entities.size());
         // Map client-received to server-given IDs:
         Map<Integer, Integer> idMap = new HashMap<>();
@@ -26353,11 +26432,6 @@ public class TWGameManager extends AbstractGameManager {
         // when removing
         // illegal entities
         for (final Entity entity : new ArrayList<>(entities)) {
-            if (!mayAddUnitFor(entity, connectionId)) {
-                entities.remove(entity);
-                continue;
-            }
-
             // Create a TestEntity instance for supported unit types
             TestEntity testEntity = TestEntity.getEntityVerifier(entity);
             entity.restore();
@@ -26678,20 +26752,20 @@ public class TWGameManager extends AbstractGameManager {
         Entity entity = packet.getEntity(0);
 
         if (entity == null) {
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.entityUpdateMissingEntity"));
         }
 
         Entity oldEntity = game.getEntity(entity.getId());
         if (oldEntity == null) {
             LOGGER.warn("Dropping update for unit id {}: no such unit is in the game", entity.getId());
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.entityUpdateUnknownEntity"));
         }
         Player sender = game.getPlayer(connectionId);
         if (!senderCanUpdateEntity(sender, oldEntity)) {
             LOGGER.warn("Dropping update for {} from {}: they may not change that unit",
                   oldEntity.getDisplayName(),
                   (sender == null) ? "an unknown connection" : sender.getName());
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.entityUpdateUnauthorized"));
         }
 
         // the sender cannot be null here: senderCanUpdateEntity rejects an update from an unknown connection
@@ -26981,33 +27055,38 @@ public class TWGameManager extends AbstractGameManager {
 
     private void receiveEntitiesUpdate(Packet packet, int connectionId) throws InvalidPacketDataException {
         if (!getGame().getPhase().isLounge()) {
-            LOGGER.error("Multi entity updates should not be used outside the lobby phase!");
+            throw new PacketProcessingException(Messages.getString("Server.packet.multiEntityUpdateWrongPhase"));
         }
-        Set<Entity> newEntities = new HashSet<>();
         List<Entity> entities = packet.getEntityList(0);
         Player sender = game.getPlayer(connectionId);
         for (Entity entity : entities) {
             Entity oldEntity = game.getEntity(entity.getId());
-            // Only update entities that existed; senderCanUpdateEntity handles the permission check
-            if ((oldEntity != null) && senderCanUpdateEntity(sender, oldEntity)) {
-                game.setEntity(entity.getId(), entity);
-                CarriedUnitRelinker.relinkAfterUpdate(game, entity);
+            if (oldEntity == null) {
+                throw new PacketProcessingException(Messages.getString("Server.packet.multiEntityUpdateUnknownEntity"));
+            }
+            if (!senderCanUpdateEntity(sender, oldEntity)) {
+                throw new PacketProcessingException(Messages.getString("Server.packet.multiEntityUpdateUnauthorized"));
+            }
+        }
+        Set<Entity> newEntities = new HashSet<>();
+        for (Entity entity : entities) {
+            game.setEntity(entity.getId(), entity);
+            CarriedUnitRelinker.relinkAfterUpdate(game, entity);
 
-                // Reconstruct C3 network IDs from UUIDs (fixes lobby C3 configuration)
-                List<Entity> c3affected = C3Util.wireC3(game, entity);
-                newEntities.addAll(c3affected);
+            // Reconstruct C3 network IDs from UUIDs (fixes lobby C3 configuration)
+            List<Entity> c3affected = C3Util.wireC3(game, entity);
+            newEntities.addAll(c3affected);
 
-                sendServerChat(ServerLobbyHelper.entityUpdateMessage(entity, game));
-                newEntities.add(game.getEntity(entity.getId()));
-                if (entity.isPartOfFighterSquadron()) {
-                    // Update the stats of any Squadrons that the new units are part of
-                    FighterSquadron squadron = (FighterSquadron) game.getEntity(entity.getTransportId());
-                    if (squadron != null) {
-                        squadron.updateSkills();
-                        squadron.updateWeaponGroups();
-                        squadron.updateSensors();
-                        newEntities.add(squadron);
-                    }
+            sendServerChat(ServerLobbyHelper.entityUpdateMessage(entity, game));
+            newEntities.add(game.getEntity(entity.getId()));
+            if (entity.isPartOfFighterSquadron()) {
+                // Update the stats of any Squadrons that the new units are part of
+                FighterSquadron squadron = (FighterSquadron) game.getEntity(entity.getTransportId());
+                if (squadron != null) {
+                    squadron.updateSkills();
+                    squadron.updateWeaponGroups();
+                    squadron.updateSensors();
+                    newEntities.add(squadron);
                 }
             }
         }
@@ -27068,14 +27147,15 @@ public class TWGameManager extends AbstractGameManager {
         Entity loaded = getGame().getEntity(loadedId);
         Entity loader = getGame().getEntity(loaderId);
 
-        if ((loaded != null) && (loader != null)) {
-            loadUnit(loader, loaded, bayNumber);
-            // In the chat lounge, notify players of customizing of unit
-            if (getGame().getPhase().isLounge()) {
-                ServerLobbyHelper.entityUpdateMessage(loaded, getGame());
-                // Set this so units can be unloaded in the first movement phase
-                loaded.setLoadedThisTurn(false);
-            }
+        if ((loaded == null) || (loader == null)) {
+            throw new PacketProcessingException(Messages.getString("Server.packet.loadUnknownEntity"));
+        }
+        loadUnit(loader, loaded, bayNumber);
+        // In the chat lounge, notify players of customizing of unit
+        if (getGame().getPhase().isLounge()) {
+            ServerLobbyHelper.entityUpdateMessage(loaded, getGame());
+            // Set this so units can be unloaded in the first movement phase
+            loaded.setLoadedThisTurn(false);
         }
     }
 
@@ -27091,19 +27171,20 @@ public class TWGameManager extends AbstractGameManager {
         Entity trailer = getGame().getEntity(trailerId);
         Entity towingEnt = getGame().getEntity(towingEntId);
 
-        if ((trailer != null) && (towingEnt != null)) {
-            Entity tractor = getGame().getEntity(towingEnt.getTractor());
-            if (tractor == null) {
-                tractor = towingEnt;
-            }
-            towUnit(tractor, trailer);
-            // In the chat lounge, notify players of customizing of unit
-            if (getGame().getPhase().isLounge()) {
-                ServerLobbyHelper.entityUpdateMessage(trailer, getGame());
-                ServerLobbyHelper.entityUpdateMessage(tractor, getGame());
-                if (!towingEnt.equals(tractor)) {
-                    ServerLobbyHelper.entityUpdateMessage(towingEnt, getGame());
-                }
+        if ((trailer == null) || (towingEnt == null)) {
+            throw new PacketProcessingException(Messages.getString("Server.packet.towUnknownEntity"));
+        }
+        Entity tractor = getGame().getEntity(towingEnt.getTractor());
+        if (tractor == null) {
+            tractor = towingEnt;
+        }
+        towUnit(tractor, trailer);
+        // In the chat lounge, notify players of customizing of unit
+        if (getGame().getPhase().isLounge()) {
+            ServerLobbyHelper.entityUpdateMessage(trailer, getGame());
+            ServerLobbyHelper.entityUpdateMessage(tractor, getGame());
+            if (!towingEnt.equals(tractor)) {
+                ServerLobbyHelper.entityUpdateMessage(towingEnt, getGame());
             }
         }
     }
@@ -27147,20 +27228,20 @@ public class TWGameManager extends AbstractGameManager {
         Entity entity = game.getEntity(entityId);
 
         if (entity == null || entity.getOwner() != game.getPlayer(connectionId)) {
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.modeChangeUnauthorized"));
         }
 
         Mounted<?> mounted = entity.getEquipment(equipId);
 
         if (mounted == null) {
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.modeChangeUnknownEquipment"));
         }
 
         EquipmentType equipmentType = mounted.getType();
         if (equipmentType == null) {
             EQUIP_OFF_LOGGER.debug("[EquipOff] {}: ignored mode change for equipment {} - its type cannot be resolved",
                   entity.getShortName(), equipId);
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.modeChangeUnknownEquipment"));
         }
 
         if (ServerHelper.isEcmDeactivationBlockedByStealth(entity, mounted, mode)) {
@@ -27169,7 +27250,7 @@ public class TWGameManager extends AbstractGameManager {
             EQUIP_OFF_LOGGER.debug("[EquipOff] {}: rejected mode change - stealth armor is on or switching on",
                   entity.getShortName());
             sendServerChat(connectionId, message);
-            return;
+            rejectBlockedEntityModeChange(entity);
         }
 
         if (ServerHelper.isStealthActivationBlockedByEcmShutdown(entity, mounted, mode)) {
@@ -27178,7 +27259,7 @@ public class TWGameManager extends AbstractGameManager {
             EQUIP_OFF_LOGGER.debug("[EquipOff] {}: rejected mode change - no ECM suite will be operating next round",
                   entity.getShortName());
             sendServerChat(connectionId, message);
-            return;
+            rejectBlockedEntityModeChange(entity);
         }
 
         if (ServerHelper.isSecondEcmSuiteActivation(entity, mounted, mode)) {
@@ -27188,17 +27269,38 @@ public class TWGameManager extends AbstractGameManager {
             EQUIP_OFF_LOGGER.debug("[EquipOff] {}: rejected mode change - another ECM suite is already in use",
                   entity.getShortName());
             sendServerChat(connectionId, message);
-            return;
+            rejectBlockedEntityModeChange(entity);
         }
 
         try {
-            if ((equipmentType instanceof MiscType miscType) && miscType.isBoobyTrap() && mode != 0
-                  && entity.hasBoobyTrap()) {
-                sendServerChat("There is no turning back now...");
-                entity.setBoobyTrapInitiated(true);
-                mounted.setMode(mode);
-                mounted.setModeSwitchable(false);
-                entityUpdate(entity.getId());
+            boolean dumpingRequest = ((entity instanceof BattleArmor)
+                  && !mounted.isMissing()
+                  && mounted.isBodyMounted()
+                  && (equipmentType instanceof WeaponType weaponType)
+                  && weaponType.hasFlag(WeaponType.F_MISSILE)
+                  && (mounted.getLinked() != null)
+                  && (mounted.getLinked().getUsableShotsLeft() > 0)
+                  && (mode <= 0))
+                  || ((equipmentType instanceof AmmoType)
+                  && !equipmentType.hasInstantModeSwitch()
+                  && (mode < 0 || (mode == 0 && mounted.isPendingDump())))
+                  || ((equipmentType instanceof WeaponType)
+                  && mounted.isDWPMounted()
+                  && (mode <= 0));
+            if (dumpingRequest) {
+                if ((mode < -1) || (mode > 0)) {
+                    rejectEntityModeChange(entity, "Server.packet.modeChangeInvalidMode");
+                }
+            } else if (!mounted.hasModes() || (mode < 0) || (mode >= mounted.getModesCount())) {
+                rejectEntityModeChange(entity, "Server.packet.modeChangeInvalidMode");
+            }
+
+            boolean boobyTrapInitiation = (equipmentType instanceof MiscType miscType)
+                  && miscType.isBoobyTrap() && mode != 0 && entity.hasBoobyTrap();
+            if (boobyTrapInitiation) {
+                if (!setModeWithFallback(entity, mounted, mode)) {
+                    rejectEntityModeChange(entity, "Server.packet.modeChangeRejected");
+                }
             }
 
             // Check for BA dumping body mounted missile launchers
@@ -27218,39 +27320,62 @@ public class TWGameManager extends AbstractGameManager {
                 mounted.setPendingDump(mode == -1);
             } else if ((equipmentType instanceof WeaponType) && mounted.isDWPMounted() && (mode <= 0)) {
                 mounted.setPendingDump(mode == -1);
-            } else {
-                if (mounted.setMode(mode)) {
-                    EQUIP_OFF_LOGGER.debug("[EquipOff] {}: {} mode change to index {} received - "
-                                + "current mode now '{}', pending mode '{}'",
-                          entity.getShortName(), mounted.getName(), mode, mounted.curMode().getName(),
-                          mounted.pendingMode().getName());
-                } else {
-                    String message = entity.getShortName() +
-                          ": " +
-                          mounted.getName() +
-                          ": " +
-                          entity.getLocationName(mounted.getLocation()) +
-                          " trying to compensate";
-                    LOGGER.error(message);
-                    sendServerChat(message);
-                    entity.setGameOptions();
-
-                    if (!mounted.setMode(mode)) {
-                        message = entity.getShortName() +
-                              ": " +
-                              mounted.getName() +
-                              ": " +
-                              entity.getLocationName(mounted.getLocation()) +
-                              " unable to compensate";
-                        LOGGER.error(message);
-                        sendServerChat(message);
-                    }
+            } else if (!boobyTrapInitiation) {
+                if (!setModeWithFallback(entity, mounted, mode)) {
+                    rejectEntityModeChange(entity, "Server.packet.modeChangeRejected");
                 }
             }
 
-        } catch (Exception exception) {
-            LOGGER.error("", exception);
+            boolean modeMatches = dumpingRequest
+                  ? mounted.isPendingDump() == (mode == -1)
+                  : mounted.modeNextRound().equals(mounted.getMode(mode));
+            if (!modeMatches) {
+                rejectEntityModeChange(entity, "Server.packet.modeChangeRejected");
+            }
+            if (boobyTrapInitiation) {
+                sendServerChat("There is no turning back now...");
+                entity.setBoobyTrapInitiated(true);
+                mounted.setModeSwitchable(false);
+                entityUpdate(entity.getId());
+            }
+            EQUIP_OFF_LOGGER.debug("[EquipOff] {}: {} mode change to index {} received - "
+                        + "current mode now '{}', pending mode '{}'",
+                  entity.getShortName(), mounted.getName(), mode, mounted.curMode().getName(),
+                  mounted.pendingMode().getName());
+        } catch (PacketProcessingException rejectedModeChange) {
+            throw rejectedModeChange;
+        } catch (RuntimeException modeChangeFailure) {
+            entityUpdate(entity.getId());
+            throw new PacketProcessingException(Messages.getString("Server.packet.modeChangeRejected"),
+                  modeChangeFailure);
         }
+    }
+
+    private void rejectEntityModeChange(Entity entity, String messageKey) {
+        entityUpdate(entity.getId());
+        throw new PacketProcessingException(Messages.getString(messageKey));
+    }
+
+    private void rejectBlockedEntityModeChange(Entity entity) {
+        entityUpdate(entity.getId());
+        throw PacketProcessingException.ruleBlocked(Messages.getString("Server.packet.modeChangeBlocked"));
+    }
+
+    private boolean setModeWithFallback(Entity entity, Mounted<?> mounted, int mode) {
+        if (mounted.setMode(mode)) {
+            return true;
+        }
+
+        EQUIP_OFF_LOGGER.warn("[EquipOff] {}: {} mode change to index {} failed; retrying once",
+              entity.getShortName(), mounted.getName(), mode);
+
+        if (mounted.setMode(mode)) {
+            return true;
+        }
+
+        EQUIP_OFF_LOGGER.error("[EquipOff] {}: {} mode change to index {} failed after retry",
+              entity.getShortName(), mounted.getName(), mode);
+        return false;
     }
 
     /**

@@ -35,6 +35,7 @@ package megamek.server.totalWarfare;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -45,13 +46,14 @@ import java.util.function.Predicate;
 
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.Packet;
+import megamek.server.PacketProcessingException;
 import megamek.server.Server;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 /**
  * Tests for {@link TWGameManager#pollCFRPacket}: the CFR handlers must consume only the packet they are waiting for,
- * leave packets meant for other handlers untouched and in order, discard malformed packets that no handler could ever
+ * leave packets meant for other handlers untouched and in order, reject malformed packets that no handler could ever
  * consume, and block instead of busy-spinning when no matching packet is queued (the busy spin caused a server
  * livelock at 100% CPU).
  */
@@ -121,8 +123,8 @@ class TWGameManagerCFRPacketQueueTest {
      */
     @Test
     @Timeout(10)
-    void malformedPacketFromAwaitedPlayerIsNotConsumedAsResponse() {
-        gameManager.handleCfrPacket(malformedPacket(42));
+    void malformedPacketIsRejectedAndNotConsumedAsResponse() {
+        assertThrows(PacketProcessingException.class, () -> gameManager.handleCfrPacket(malformedPacket(42)));
         Server.ReceivedPacket realResponse = cfrResponse(42, PacketCommand.CFR_HIDDEN_PBS);
         gameManager.handleCfrPacket(realResponse);
 
@@ -131,12 +133,12 @@ class TWGameManagerCFRPacketQueueTest {
         assertSame(realResponse, result, "The real response must be returned, not the malformed packet");
     }
 
-    /** Malformed packets can never match any handler, so they are discarded rather than accumulating forever. */
+    /** Malformed packets are rejected before they enter the queue. */
     @Test
     @Timeout(10)
     void malformedPacketsAreDiscarded() {
-        gameManager.handleCfrPacket(malformedPacket(1));
-        gameManager.handleCfrPacket(malformedPacket(2));
+        assertThrows(PacketProcessingException.class, () -> gameManager.handleCfrPacket(malformedPacket(1)));
+        assertThrows(PacketProcessingException.class, () -> gameManager.handleCfrPacket(malformedPacket(2)));
         Server.ReceivedPacket match = cfrResponse(42, PacketCommand.CFR_HIDDEN_PBS);
         gameManager.handleCfrPacket(match);
 

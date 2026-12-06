@@ -39,8 +39,14 @@ import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.PrintWriter;
 import java.io.Serial;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Comparator;
 import java.util.Enumeration;
+import java.util.HexFormat;
 import java.util.Vector;
+import java.util.stream.Collectors;
 import javax.xml.namespace.QName;
 
 import jakarta.annotation.Nullable;
@@ -73,6 +79,29 @@ public class GameOptions extends BasicGameOptions {
 
     public GameOptions() {
         super();
+    }
+
+    /**
+     * Returns a stable checksum of all option names and values for network synchronization.
+     */
+    public String getChecksum() {
+        return checksumOf(this);
+    }
+
+    /**
+     * Returns a stable checksum for any game options implementation.
+     */
+    public static String checksumOf(IGameOptions options) {
+        String state = options.getOptionsList().stream()
+              .sorted(Comparator.comparing(IOption::getName))
+              .map(option -> option.getName() + "=" + String.valueOf(option.getValue()))
+              .collect(Collectors.joining("\n"));
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                  .digest(state.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is not available", exception);
+        }
     }
 
     @Override

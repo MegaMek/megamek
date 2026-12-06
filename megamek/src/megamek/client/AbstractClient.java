@@ -39,6 +39,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.Vector;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 
@@ -66,6 +69,7 @@ import megamek.common.loaders.MekFileParser;
 import megamek.common.loaders.MekSummaryCache;
 import megamek.common.net.connections.AbstractConnection;
 import megamek.common.net.enums.PacketCommand;
+import megamek.common.net.enums.PacketFailureCode;
 import megamek.common.net.events.DisconnectedEvent;
 import megamek.common.net.events.PacketReceivedEvent;
 import megamek.common.net.factories.ConnectionFactory;
@@ -106,6 +110,7 @@ public abstract class AbstractClient implements IClient {
     public String roundReport;
 
     protected final UnitNameTracker unitNameTracker = new UnitNameTracker();
+    private final Map<Long, Packet> synchronizationResponses = new ConcurrentHashMap<>();
 
     /**
      * The bots controlled by the local player; maps a bot's name String to a bot's client.
@@ -317,7 +322,36 @@ public abstract class AbstractClient implements IClient {
      */
     protected void send(Packet packet) {
         if (connection != null) {
-            connection.send(packet);
+            connection.send(packet, this::handlePacketResponse);
+        }
+    }
+
+    private void handlePacketResponse(Packet response) {
+        if (response.command() != PacketCommand.PACKET_FAILURE) {
+            return;
+        }
+        String message = (response.getObject(2) == PacketFailureCode.TIMEOUT)
+              ? Messages.getString("AbstractClient.packetTimeoutMessage")
+              : (response.getObject(1) instanceof String failureMessage)
+                    ? failureMessage : Messages.getString("AbstractClient.packetRequestFailed");
+        logger.error("Server rejected or did not confirm a packet: {}", message);
+        if (!isBot()) {
+            SwingUtilities.invokeLater(() -> getGame().fireGameEvent(new GameToastEvent(this,
+                  GameToastEvent.Level.ERROR, message, Entity.NONE)));
+        }
+    }
+
+    protected void send(Packet packet, Consumer<Packet> responseHandler) {
+        if (connection != null) {
+            connection.send(packet, response -> {
+                if (response.getObject(2) == PacketFailureCode.TIMEOUT) {
+                    handlePacketResponse(response);
+                }
+                responseHandler.accept(response);
+            });
+        } else {
+            responseHandler.accept(new Packet(PacketCommand.PACKET_FAILURE, 0,
+                  Messages.getString("AbstractClient.notConnected")));
         }
     }
 
@@ -434,28 +468,71 @@ public abstract class AbstractClient implements IClient {
             logger.error("Client: Received null packet!");
             return;
         }
+        dispatchPacket(packet);
+    }
+
+    private boolean dispatchPacket(Packet packet) {
+        boolean succeeded = true;
+        String failureMessage = null;
+        if (packet.command() == PacketCommand.SENDING_GAME_SETTINGS && packet.packetNumber() != 0) {
+            Packet previousResponse = synchronizationResponses.get(packet.packetNumber());
+            if (previousResponse != null) {
+                send(previousResponse);
+                return true;
+            }
+        }
         try {
             if (packet.command() == PacketCommand.MULTI_PACKET) {
                 // TODO gather any fired events and fire them only at the end of the packets,
                 // possibly only for SBF
                 @SuppressWarnings("unchecked") var includedPackets = (List<Packet>) packet.getObject(0);
                 for (Packet includedPacket : includedPackets) {
-                    handlePacket(includedPacket);
+                    succeeded &= dispatchPacket(includedPacket);
                 }
+            } else if (packet.command() == PacketCommand.PACKET_CONFIRMATION
+                  || packet.command() == PacketCommand.PACKET_FAILURE) {
+                return true;
             } else {
                 boolean isHandled = handleGameIndependentPacket(packet);
                 isHandled |= handleGameSpecificPacket(packet);
                 if (!isHandled) {
                     String message = String.format("Unknown PacketCommand of %s", packet.command().name());
                     logger.error(message);
+                    succeeded = false;
+                    failureMessage = message;
                 }
             }
         } catch (InvalidPacketDataException e) {
             logger.error("Invalid packet data:", e);
+            succeeded = false;
+            failureMessage = e.getMessage();
         } catch (Exception ex) {
             String message = String.format("Failed to parse Packet command of %s", packet.command());
             logger.error(ex, message);
+            succeeded = false;
+            failureMessage = message;
         }
+        sendPacketResponse(packet, succeeded, failureMessage);
+        return succeeded;
+    }
+
+    private void sendPacketResponse(Packet packet, boolean succeeded, String failureMessage) {
+        if (packet.packetNumber() == 0) {
+            return;
+        }
+        Packet response;
+        if (succeeded) {
+            response = new Packet(PacketCommand.PACKET_CONFIRMATION, packet.packetNumber());
+        } else {
+            response = new Packet(PacketCommand.PACKET_FAILURE, packet.packetNumber(),
+                  failureMessage == null ? "Packet handling failed" : failureMessage);
+        }
+        if (packet.command() == PacketCommand.SENDING_GAME_SETTINGS) {
+            synchronizationResponses.put(packet.packetNumber(), response);
+            CompletableFuture.delayedExecutor(60, TimeUnit.SECONDS).execute(
+                  () -> synchronizationResponses.remove(packet.packetNumber(), response));
+        }
+        send(response);
     }
 
     /**

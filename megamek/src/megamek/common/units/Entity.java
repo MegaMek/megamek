@@ -10267,7 +10267,9 @@ public abstract class Entity extends TurnOrdered
                     }
                 }
             } else {
-                if (unit.isFighter()) {
+                // A squadron is not itself a fighter, but it lands in a fighter bay as one
+                boolean landsInFighterBay = unit.isFighter() || (unit instanceof FighterSquadron);
+                if (landsInFighterBay) {
                     for (Bay nextbay : getTransportBays()) {
                         if ((nextbay instanceof ASFBay asfBay) && asfBay.canLoad(unit)) {
                             asfBay.recover(unit);

@@ -3045,8 +3045,10 @@ public class TWDamageManager implements IDamageManager {
         int damageLeft = (int) Math.round(standardScaleDamageLeft / (double) STANDARD_POINTS_PER_CAPITAL_POINT);
         // applyModularArmor counted the absorbed points in standard scale; the unit counts capital points
         aero.damageThisPhase = damageThisPhaseBefore + (damage - damageLeft);
-        logger.debug("[ModularArmor] {}: capital hit of {} is {} standard points, {} left after Modular Armor = {}",
-              aero.getShortName(), damage, standardScaleDamage, standardScaleDamageLeft, damageLeft);
+        if (standardScaleDamageLeft < standardScaleDamage) {
+            logger.debug("[ModularArmor] {}: capital hit of {} is {} standard points, {} left after Modular Armor = {}",
+                  aero.getShortName(), damage, standardScaleDamage, standardScaleDamageLeft, damageLeft);
+        }
         return damageLeft;
     }
 

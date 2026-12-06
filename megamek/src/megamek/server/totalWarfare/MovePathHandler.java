@@ -2113,9 +2113,9 @@ class MovePathHandler extends AbstractTWRuleHandler {
         // recovered units should now be recovered and dealt with
         if (entity.isAero() && recovered && (loader != null)) {
 
-            if (loader.isCapitalFighter()) {
+            if (FighterSquadron.canFlyInSquadron(loader)) {
                 if (!(loader instanceof FighterSquadron)) {
-                    // this is a solo capital fighter so we need to add a new
+                    // this is a fighter on its own, so we need to add a new
                     // squadron and load both the loader and loaded
                     FighterSquadron fighterSquadron = new FighterSquadron();
                     fighterSquadron.setDeployed(true);

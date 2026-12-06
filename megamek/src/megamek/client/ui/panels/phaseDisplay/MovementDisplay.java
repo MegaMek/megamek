@@ -6071,7 +6071,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
             return;
         }
 
-        if (!currentEntity.isCapitalFighter()) {
+        // A fighter on its own is not a capital fighter yet, but it may still join a squadron
+        if (!FighterSquadron.canFlyInSquadron(currentEntity)) {
             return;
         }
 
@@ -6085,7 +6086,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             // Is the other unit friendly and not the current entity? Must be done with its movement it also must be
             // the same heading and velocity
             if (currentEntity.getOwner().equals(other.getOwner()) &&
-                other.isCapitalFighter() &&
+                FighterSquadron.canFlyInSquadron(other) &&
                 other.isDone() &&
                 other.canLoad(currentEntity) &&
                 (cmd.getFinalFacing() == other.getFacing())) {

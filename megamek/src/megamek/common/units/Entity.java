@@ -14397,26 +14397,33 @@ public abstract class Entity extends TurnOrdered
         return reckless;
     }
 
+    /**
+     * Whether this unit plays by the capital fighter rules (SO:AAR p.26): capital-scale armor, weapon groups and the
+     * rest. With the StratOps Capital Fighters option on, that is a fighter squadron and every fighter in one. A
+     * fighter on its own stays a standard fighter; to make a single fighter capital, put it in a squadron of one.
+     *
+     * @return {@code true} if this unit is a capital fighter
+     */
     public boolean isCapitalFighter() {
-        return isCapitalFighter(false);
-    }
-
-    public boolean isCapitalFighter(boolean lounge) {
         if (game == null) {
             return false;
         }
+        boolean usesCapitalFighterRules = gameOptions()
+              .booleanOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER);
+        boolean isFighterInSquadron = isFighter() && isPartOfFighterSquadron();
+        return usesCapitalFighterRules && isFighterInSquadron;
+    }
 
-        // If we're using the unofficial option for single fighters staying standard scale & we're not a member of a
-        // squadron... then false.
-        if (!lounge &&
-            isFighter() &&
-            gameOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_SINGLE_NO_CAP) &&
-            !isPartOfFighterSquadron()) {
-            return false;
-        }
-
-        return gameOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER)
-               && isFighter();
+    /**
+     * @param lounge no longer used
+     *
+     * @return {@code true} if this unit is a capital fighter
+     *
+     * @deprecated use {@link #isCapitalFighter()}. The lobby and the game now give the same answer.
+     */
+    @Deprecated(since = "0.51.02", forRemoval = true)
+    public boolean isCapitalFighter(boolean lounge) {
+        return isCapitalFighter();
     }
 
     /**

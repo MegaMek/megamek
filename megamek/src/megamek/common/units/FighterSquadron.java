@@ -45,6 +45,7 @@ import java.util.Vector;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
+import jakarta.annotation.Nullable;
 import megamek.client.ui.clientGUI.calculationReport.CalculationReport;
 import megamek.common.HitData;
 import megamek.common.LosEffects;
@@ -112,6 +113,25 @@ public class FighterSquadron extends AeroSpaceFighter {
     @Override
     public boolean isCapitalFighter() {
         return true;
+    }
+
+    /**
+     * Whether a unit may fly as part of a squadron in this game: a fighter, or a squadron, with the StratOps Capital
+     * Fighters option on. A fighter on its own is not a capital fighter until it is in a squadron, so this is the
+     * check to use when deciding whether it may join or form one.
+     *
+     * @param unit the unit, or {@code null}
+     *
+     * @return {@code true} if the unit may join or form a fighter squadron
+     */
+    public static boolean canFlyInSquadron(@Nullable Entity unit) {
+        if ((unit == null) || (unit.getGame() == null)) {
+            return false;
+        }
+        // A squadron is not itself a fighter (isFighter() is false for it), so it is named here
+        boolean isFighterOrSquadron = unit.isFighter() || (unit instanceof FighterSquadron);
+        return isFighterOrSquadron
+              && unit.gameOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER);
     }
 
     @Override

@@ -146,7 +146,6 @@ public class GameOptionsPane extends JPanel {
           OptionsConstants.ADVANCED_AERO_RULES_RETURN_FLYOVER,
           OptionsConstants.ADVANCED_AERO_RULES_CLIMB_OUT,
           OptionsConstants.ADVANCED_AERO_RULES_AA_MOVE_MOD,
-          OptionsConstants.ADVANCED_AERO_RULES_SINGLE_NO_CAP,
           OptionsConstants.ADVANCED_AERO_RULES_ALLOW_LARGE_SQUADRONS,
           OptionsConstants.ADVANCED_AERO_RULES_AERO_SANITY,
           OptionsConstants.ADVANCED_AERO_RULES_AERO_ARTILLERY_MUNITIONS,

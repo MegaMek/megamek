@@ -566,6 +566,13 @@ public class OptionsConstants {
     public static final String ADVANCED_AERO_RULES_CLIMB_OUT = "climb_out";
     public static final String ADVANCED_AERO_RULES_AA_MOVE_MOD = "aa_move_mod";
     public static final String ADVANCED_AERO_RULES_ALLOW_LARGE_SQUADRONS = "allow_large_squadrons";
+    /**
+     * @deprecated The "Single Fighters not Capital" option was removed and its behavior is now the rule: only a
+     *       fighter squadron and the fighters in one are capital fighters. The option is no longer registered, so
+     *       {@code getOption(ADVANCED_AERO_RULES_SINGLE_NO_CAP)} returns {@code null}; a saved value is ignored on
+     *       load.
+     */
+    @Deprecated(since = "0.51.02", forRemoval = true)
     public static final String ADVANCED_AERO_RULES_SINGLE_NO_CAP = "single_no_cap";
     public static final String ADVANCED_AERO_RULES_AERO_ARTILLERY_MUNITIONS = "aero_artillery_munitions";
     public static final String ADVANCED_AERO_RULES_CRASHED_DROPSHIPS_SURVIVE = "crashed_dropships_survive";

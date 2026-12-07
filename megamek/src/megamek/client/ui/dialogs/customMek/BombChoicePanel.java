@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2003, 2004 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2012-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2012-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -90,13 +90,31 @@ public class BombChoicePanel extends JPanel implements ItemListener {
 
     public BombChoicePanel(IBomber bomber, boolean at2Nukes, boolean allowAdvancedAmmo, JPanel parentPanel,
           GBC2 gbc2) {
+        this(bomber, at2Nukes, allowAdvancedAmmo, parentPanel, gbc2, bomber.getIntBombChoices(),
+              bomber.getExtBombChoices());
+    }
+
+    /**
+     * Builds the bomb choosers into the given panel, starting from the given loadouts instead of the bomber's saved
+     * ones. Used to redraw the choosers without losing the player's unsaved picks.
+     *
+     * @param bomber            the unit whose bombs are chosen
+     * @param at2Nukes          {@code true} if the Alamo nuclear bomb may be chosen
+     * @param allowAdvancedAmmo {@code true} if advanced bomb types may be chosen
+     * @param parentPanel       the panel the choosers are added to
+     * @param gbc2              the layout constraints of that panel
+     * @param internalChoices   the internal bombs to show as chosen
+     * @param externalChoices   the external bombs to show as chosen
+     */
+    public BombChoicePanel(IBomber bomber, boolean at2Nukes, boolean allowAdvancedAmmo, JPanel parentPanel,
+          GBC2 gbc2, BombLoadout internalChoices, BombLoadout externalChoices) {
         this.bomber = bomber;
         this.at2Nukes = at2Nukes;
         this.allowAdvancedAmmo = allowAdvancedAmmo;
         this.typeMax = null;
 
         initArrays();
-        initPanelMM(parentPanel, gbc2);
+        initPanelMM(parentPanel, gbc2, internalChoices, externalChoices);
     }
 
     //Constructor to call from MekHQ to pass in typeMax
@@ -155,9 +173,8 @@ public class BombChoicePanel extends JPanel implements ItemListener {
         add(outer);
     }
 
-    private void initPanelMM(JPanel parentPanel, GBC2 gbc) {
-        BombLoadout intBombChoices = bomber.getIntBombChoices();
-        BombLoadout extBombChoices = bomber.getExtBombChoices();
+    private void initPanelMM(JPanel parentPanel, GBC2 gbc, BombLoadout intBombChoices,
+          BombLoadout extBombChoices) {
         if (maxPoints.get(INTERNAL_NAME) != 0) {
             parentPanel.add(new SectionTitle("Internal"), gbc.fullLine());
             initSubPanelMM(maxPoints.get(INTERNAL_NAME) - intBombChoices.getTotalBombCost(),
@@ -414,29 +431,35 @@ public class BombChoicePanel extends JPanel implements ItemListener {
             return;
         }
 
-        // Internal bombs
-        BombLoadout intChoices = new BombLoadout();
-        for (BombTypeEnum type : BombTypeEnum.values()) {
-            if (type != BombTypeEnum.NONE && b_choices.get(INTERNAL_NAME).containsKey(type)) {
-                int count = b_choices.get(INTERNAL_NAME).get(type).getSelectedIndex();
-                if (count > 0) {
-                    intChoices.put(type, count);
-                }
-            }
-        }
-        bomber.setIntBombChoices(intChoices);
+        bomber.setIntBombChoices(getInternalChoices());
+        bomber.setExtBombChoices(getExternalChoices());
+    }
 
-        // External bombs
-        BombLoadout extChoices = new BombLoadout();
+    /**
+     * @return the internal bombs currently picked in the choosers, which may not be saved to the unit yet
+     */
+    public BombLoadout getInternalChoices() {
+        return selectedChoices(INTERNAL_NAME);
+    }
+
+    /**
+     * @return the external bombs currently picked in the choosers, which may not be saved to the unit yet
+     */
+    public BombLoadout getExternalChoices() {
+        return selectedChoices(EXTERNAL_NAME);
+    }
+
+    private BombLoadout selectedChoices(String title) {
+        BombLoadout choices = new BombLoadout();
         for (BombTypeEnum type : BombTypeEnum.values()) {
-            if (type != BombTypeEnum.NONE && b_choices.get(EXTERNAL_NAME).containsKey(type)) {
-                int count = b_choices.get(EXTERNAL_NAME).get(type).getSelectedIndex();
+            if ((type != BombTypeEnum.NONE) && b_choices.get(title).containsKey(type)) {
+                int count = b_choices.get(title).get(type).getSelectedIndex();
                 if (count > 0) {
-                    extChoices.put(type, count);
+                    choices.put(type, count);
                 }
             }
         }
-        bomber.setExtBombChoices(extChoices);
+        return choices;
     }
 
     public BombLoadout getChoice() {

@@ -155,6 +155,8 @@ public class EquipChoicePanel extends JPanel {
     private int[] entityCorrespondence;
     private InfantryArmorPanel panInfArmor;
     private BombChoicePanel m_bombs;
+    /** Holds the bomb choosers, so they can be redrawn when the Internal Bomb Bay quirk changes. */
+    private JPanel bombSection;
 
     private final StringDrawer nothingToConfigureText =
           new StringDrawer("No configurable equipment.").center().color(UIManager.getColor("Label.disabledForeground"));
@@ -166,7 +168,7 @@ public class EquipChoicePanel extends JPanel {
         Game game = (clientgui == null) ? client.getGame() : clientgui.getClient().getGame();
 
         setLayout(new GridBagLayout());
-        GBC2 gbc = new GBC2(new Insets(0, 40, 0, 10), new Insets(0, 2, 1, 2));
+        GBC2 gbc = newLayoutConstraints();
 
         if (entity instanceof HandheldWeapon) {
             // HHW have nothing to configure
@@ -809,17 +811,54 @@ public class EquipChoicePanel extends JPanel {
         }
     }
 
+    /** @return the layout constraints this panel and its bomb section use */
+    private static GBC2 newLayoutConstraints() {
+        return new GBC2(new Insets(0, 40, 0, 10), new Insets(0, 2, 1, 2));
+    }
+
     private void setupBombs(GBC2 gbc) {
         JComponent title = new SectionTitleLabel(Messages.getString("CustomMekDialog.bombSection"));
         add(title, gbc.fullLine());
 
+        bombSection = new JPanel(new GridBagLayout());
+        add(bombSection, gbc.fullLine().insets(0, 0, 0, 0));
+        m_bombs = new BombChoicePanel((IBomber) entity, isAt2NukesAllowed(), isAdvancedBombAmmoAllowed(),
+              bombSection, newLayoutConstraints());
+    }
+
+    /**
+     * Redraws the bomb choosers after the unit's bomb space changed, for example when the Internal Bomb Bay quirk
+     * (CamOps p.228) is ticked or unticked in the Quirks tab. Bombs the player has picked are kept where they still
+     * fit; internal bombs are dropped when the unit no longer has internal bomb space.
+     */
+    public void refreshBombs() {
+        if ((m_bombs == null) || (bombSection == null)) {
+            return;
+        }
+        IBomber bomber = (IBomber) entity;
+        BombLoadout internalChoices = m_bombs.getInternalChoices();
+        BombLoadout externalChoices = m_bombs.getExternalChoices();
+        if (bomber.getMaxIntBombPoints() == 0) {
+            internalChoices.clear();
+        }
+        LOGGER.debug("[BombChoice] {}: redrawing bombs, internal points {}, external points {}",
+              entity.getShortName(), bomber.getMaxIntBombPoints(), bomber.getMaxExtBombPoints());
+
+        bombSection.removeAll();
+        m_bombs = new BombChoicePanel(bomber, isAt2NukesAllowed(), isAdvancedBombAmmoAllowed(), bombSection,
+              newLayoutConstraints(), internalChoices, externalChoices);
+        bombSection.revalidate();
+        bombSection.repaint();
+    }
+
+    private boolean isAt2NukesAllowed() {
+        return client.getGame().getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AT2_NUKES);
+    }
+
+    private boolean isAdvancedBombAmmoAllowed() {
         int techLevel = Arrays.binarySearch(TechConstants.T_SIMPLE_NAMES,
               client.getGame().getOptions().stringOption(OptionsConstants.ALLOWED_TECH_LEVEL));
-        boolean allowNukes = client.getGame()
-              .getOptions()
-              .booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AT2_NUKES);
-        m_bombs = new BombChoicePanel((IBomber) entity, allowNukes,
-              techLevel >= TechConstants.T_SIMPLE_ADVANCED, this, gbc);
+        return techLevel >= TechConstants.T_SIMPLE_ADVANCED;
     }
 
     private void setupRapidFireMGs(GBC2 gbc) {

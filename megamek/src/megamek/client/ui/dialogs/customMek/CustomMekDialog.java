@@ -1075,6 +1075,12 @@ public class CustomMekDialog extends AbstractButtonDialog
                 equipChoicePanel.setDNICockpitModSelected(anyDniSelected);
             }
         }
+
+        // The Internal Bomb Bay quirk turns cargo space into bomb slots (CamOps p.228). The quirk is already set on
+        // the unit by the Quirks tab, so redraw the bomb choosers on the Equipment tab to match.
+        if (option.getName().equals(OptionsConstants.QUIRK_POS_INTERNAL_BOMB) && (equipChoicePanel != null)) {
+            equipChoicePanel.refreshBombs();
+        }
     }
 
     /**

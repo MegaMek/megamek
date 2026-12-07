@@ -51,7 +51,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
-import java.util.Optional;
+import java.util.Locale;
 
 import megamek.common.net.AdminLoginProof;
 import org.junit.jupiter.api.Test;
@@ -149,8 +149,9 @@ class MasterPasswordFileTest {
 
         assertEquals(0, MasterPasswordSetup.run(file, terminal));
 
-        MasterPasswordKey key = MasterPasswordFile.read(file).orElseThrow();
-        AdminAccess access = new AdminAccess(() -> Optional.of(key), () -> 0L);
+        assertTrue(MasterPasswordFile.read(file).isPresent());
+        AdminAccess access = new AdminAccess(MasterPasswordFile.store(file), () -> 0L);
+        assertFalse(access.isDefaultPassword());
         AdminAccess.Challenge challenge = access.challenge(1, "/127.0.0.1").orElseThrow();
         byte[] answer = AdminLoginProof.decode(AdminLoginProof.answerFromPassword(MASTER.toCharArray(),
               challenge.salt(), challenge.iterations(), challenge.challenge()));
@@ -187,7 +188,17 @@ class MasterPasswordFileTest {
     }
 
     @Test
-    void blankEntriesRemoveTheMasterPassword() throws IOException {
+    void theDefaultPasswordIsRefused() {
+        Path file = directory.resolve("master_password.key");
+        String typed = AdminLoginProof.DEFAULT_PASSWORD.toUpperCase(Locale.ROOT);
+
+        assertEquals(1, MasterPasswordSetup.run(file, new ScriptedTerminal("", typed, typed)));
+
+        assertFalse(Files.exists(file));
+    }
+
+    @Test
+    void blankEntriesGoBackToTheDefaultPassword() throws IOException {
         Path file = directory.resolve("master_password.key");
         MasterPasswordFile.write(file, MasterPasswordKey.fromPassword(MASTER.toCharArray()));
 

@@ -69,7 +69,26 @@ public final class MasterPasswordFile {
     /**
      * @param path the key file
      *
-     * @return the key, or empty when the file does not exist (no master password)
+     * @return the key file as the admin login's {@link AdminAccess.KeyStore}
+     */
+    public static AdminAccess.KeyStore store(Path path) {
+        return new AdminAccess.KeyStore() {
+            @Override
+            public Optional<MasterPasswordKey> read() throws IOException {
+                return MasterPasswordFile.read(path);
+            }
+
+            @Override
+            public void write(MasterPasswordKey key) throws IOException {
+                MasterPasswordFile.write(path, key);
+            }
+        };
+    }
+
+    /**
+     * @param path the key file
+     *
+     * @return the key, or empty when the file does not exist (the default password applies)
      *
      * @throws IOException              when the file cannot be read
      * @throws IllegalArgumentException when the file is not a valid key file
@@ -110,7 +129,7 @@ public final class MasterPasswordFile {
     }
 
     /**
-     * Deletes the key file, so the server has no master password and no admin.
+     * Deletes the key file, so the admin password goes back to the default.
      *
      * @return {@code true} if there was a file to delete
      */

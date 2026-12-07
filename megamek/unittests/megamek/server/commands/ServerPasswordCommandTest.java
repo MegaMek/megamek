@@ -59,7 +59,7 @@ class ServerPasswordCommandTest {
     void setUp() {
         server = mock(Server.class);
         when(server.getPlayer(CONNECTION)).thenReturn(new Player(CONNECTION, "Owner"));
-        when(server.hasMasterPassword()).thenReturn(true);
+        when(server.hasAdminLogin()).thenReturn(true);
         command = new ServerPasswordCommand(server);
     }
 
@@ -99,14 +99,14 @@ class ServerPasswordCommandTest {
     }
 
     @Test
-    void withoutAMasterPasswordTheCommandIsUnavailable() {
-        when(server.hasMasterPassword()).thenReturn(false);
+    void withoutAnAdminLoginTheCommandIsUnavailable() {
+        when(server.hasAdminLogin()).thenReturn(false);
         when(server.isAdmin(CONNECTION)).thenReturn(false);
 
         run("/serverPassword remove");
 
         verify(server, never()).setPassword(any());
-        verify(server).sendServerChat(CONNECTION, Messages.getString("ServerPasswordCommand.noMasterPassword"));
+        verify(server).sendServerChat(CONNECTION, Messages.getString("ServerPasswordCommand.noAdminLogin"));
     }
 
     @Test

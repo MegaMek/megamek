@@ -32,6 +32,8 @@
  */
 package megamek.server.admin;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 import jakarta.annotation.Nullable;
@@ -70,9 +72,9 @@ public final class AdminLoginHandler {
             server.sendServerChat(connId, Messages.getString("AdminLogin.alreadyAdmin"));
             return;
         }
-        if (!access.hasMasterPassword()) {
+        if (!access.hasAdminLogin()) {
             sendStatus(connId);
-            server.sendServerChat(connId, Messages.getString("AdminLogin.noMasterPassword"));
+            server.sendServerChat(connId, Messages.getString("AdminLogin.noAdminLogin"));
             return;
         }
         long secondsLeft = access.secondsLockedOut(address);
@@ -83,7 +85,10 @@ public final class AdminLoginHandler {
         }
         Optional<AdminAccess.Challenge> challenge = access.challenge(connId, address);
         if (challenge.isEmpty()) {
+            LOGGER.warn("[Admin] No login challenge for connection {}: the master password key cannot be read",
+                  connId);
             sendStatus(connId);
+            server.sendServerChat(connId, Messages.getString("AdminLogin.keyUnreadable"));
             return;
         }
         server.send(connId, new Packet(PacketCommand.ADMIN_CHALLENGE,
@@ -110,36 +115,43 @@ public final class AdminLoginHandler {
             case ACCEPTED -> {
                 LOGGER.info("[Admin] {} (connection {}, {}) logged in as server admin", name, connId, address);
                 server.sendServerChat(Messages.getString("AdminLogin.announce", name));
+                if (access.isDefaultPassword()) {
+                    LOGGER.warn("[Admin] {} logged in with the default admin password; it is not changed yet", name);
+                    server.sendServerChat(connId, Messages.getString("AdminLogin.usingDefault",
+                          AdminLoginProof.DEFAULT_PASSWORD));
+                }
                 tellGameManager(connId);
             }
             case WRONG -> {
-                LOGGER.warn("[Admin] Wrong master password from {} (connection {}, {})", name, connId, address);
+                LOGGER.warn("[Admin] Wrong admin password from {} (connection {}, {})", name, connId, address);
                 server.sendServerChat(connId, Messages.getString("AdminLogin.wrong"));
             }
             case LOCKED_OUT -> {
-                LOGGER.warn("[Admin] {} is locked out of the admin login after too many wrong master passwords "
+                LOGGER.warn("[Admin] {} is locked out of the admin login after too many wrong admin passwords "
                       + "(last try by {}, connection {})", address, name, connId);
                 server.sendServerChat(connId, Messages.getString("AdminLogin.lockedOut",
                       minutes(access.secondsLockedOut(address))));
             }
-            case NO_CHALLENGE -> server.sendServerChat(connId, Messages.getString("AdminLogin.expired"));
-            case NO_MASTER_PASSWORD -> server.sendServerChat(connId, Messages.getString("AdminLogin.noMasterPassword"));
-            // a login never gives these; they belong to the setup
-            case SETUP_UNAVAILABLE -> server.sendServerChat(connId, Messages.getString("AdminLogin.expired"));
-            case SAVE_FAILED -> server.sendServerChat(connId, Messages.getString("AdminLogin.expired"));
+            case NO_ADMIN_LOGIN -> server.sendServerChat(connId, Messages.getString("AdminLogin.noAdminLogin"));
+            // a login never gives the change results; a stale or missing challenge is the closest reason
+            case NO_CHALLENGE, NOT_ADMIN, DEFAULT_REFUSED, SAVE_FAILED ->
+                  server.sendServerChat(connId, Messages.getString("AdminLogin.expired"));
         }
         sendStatus(connId);
     }
 
     /**
-     * Answers {@link PacketCommand#ADMIN_SETUP_REQUEST}: sends a setup challenge, or says why there is none.
+     * Answers {@link PacketCommand#ADMIN_PASSWORD_CHANGE_REQUEST}: sends a change challenge to the admin, or says why
+     * there is none.
      *
      * @param address the connection's network address
      */
-    public void requestSetup(int connId, @Nullable String address) {
-        if (!access.isSetupAvailable()) {
+    public void requestChange(int connId, @Nullable String address) {
+        if (!access.isAdmin(connId)) {
+            LOGGER.warn("[Admin] Refused a password change request from {} (connection {}): not the admin",
+                  playerName(connId), connId);
             sendStatus(connId);
-            server.sendServerChat(connId, Messages.getString("AdminLogin.setupUnavailable"));
+            server.sendServerChat(connId, Messages.getString("AdminLogin.changeNotAdmin"));
             return;
         }
         long secondsLeft = access.secondsLockedOut(address);
@@ -148,53 +160,72 @@ public final class AdminLoginHandler {
             server.sendServerChat(connId, Messages.getString("AdminLogin.lockedOut", minutes(secondsLeft)));
             return;
         }
-        Optional<AdminAccess.SetupChallenge> challenge = access.setupChallenge(connId, address);
+        Optional<AdminAccess.ChangeChallenge> challenge = access.changeChallenge(connId, address);
         if (challenge.isEmpty()) {
+            LOGGER.warn("[Admin] No change challenge for connection {}: the master password key cannot be read",
+                  connId);
             sendStatus(connId);
+            server.sendServerChat(connId, Messages.getString("AdminLogin.keyUnreadable"));
             return;
         }
-        server.send(connId, new Packet(PacketCommand.ADMIN_SETUP_CHALLENGE,
-              AdminLoginProof.encode(challenge.get().newKeySalt()), challenge.get().iterations(),
+        LOGGER.debug("[Admin] Sent a password change challenge to connection {}", connId);
+        server.send(connId, new Packet(PacketCommand.ADMIN_PASSWORD_CHANGE_CHALLENGE,
+              AdminLoginProof.encode(challenge.get().currentSalt()), challenge.get().currentIterations(),
+              AdminLoginProof.encode(challenge.get().newKeySalt()), challenge.get().newIterations(),
               AdminLoginProof.encode(challenge.get().challenge())));
     }
 
     /**
-     * Checks {@link PacketCommand#ADMIN_SETUP}.
+     * Checks {@link PacketCommand#ADMIN_PASSWORD_CHANGE}. A change logs out every other admin, who is told why.
      *
      * @param address the connection's network address
      * @param sealed  the sealed key from the packet
      */
-    public void setup(int connId, @Nullable String address, @Nullable Object sealed) {
-        AdminAccess.Result result = access.setup(connId, address, (sealed instanceof String text) ? text : null);
+    public void change(int connId, @Nullable String address, @Nullable Object sealed) {
+        List<Player> adminsBefore = new ArrayList<>();
+        for (Player player : server.getGame().getPlayersList()) {
+            if (access.isAdmin(player.getId())) {
+                adminsBefore.add(player);
+            }
+        }
+        AdminAccess.Result result = access.change(connId, address, (sealed instanceof String text) ? text : null);
         String name = playerName(connId);
         switch (result) {
             case ACCEPTED -> {
-                LOGGER.info("[Admin] {} (connection {}, {}) set the master password with the setup code and is now "
-                      + "the server admin", name, connId, address);
-                server.sendServerChat(Messages.getString("AdminLogin.setupDone", name));
-                tellGameManager(connId);
+                LOGGER.info("[Admin] {} (connection {}, {}) changed the admin password", name, connId, address);
+                server.sendServerChat(connId, Messages.getString("AdminLogin.changed"));
+                for (Player player : adminsBefore) {
+                    if (!access.isAdmin(player.getId())) {
+                        LOGGER.info("[Admin] {} was logged out as admin by the password change", player.getName());
+                        server.sendServerChat(player.getId(), Messages.getString("AdminLogin.loggedOutByChange"));
+                    }
+                }
             }
             case WRONG -> {
-                LOGGER.warn("[Admin] Wrong setup code from {} (connection {}, {})", name, connId, address);
-                server.sendServerChat(connId, Messages.getString("AdminLogin.wrongSetupCode"));
+                LOGGER.warn("[Admin] Wrong current admin password in a change from {} (connection {}, {})", name,
+                      connId, address);
+                server.sendServerChat(connId, Messages.getString("AdminLogin.changeWrongCurrent"));
             }
             case LOCKED_OUT -> {
-                LOGGER.warn("[Admin] {} is locked out of the admin setup after too many wrong setup codes "
-                      + "(last try by {}, connection {})", address, name, connId);
+                LOGGER.warn("[Admin] {} is locked out after too many wrong admin passwords (last try a change by {}, "
+                      + "connection {})", address, name, connId);
                 server.sendServerChat(connId, Messages.getString("AdminLogin.lockedOut",
                       minutes(access.secondsLockedOut(address))));
             }
-            case SAVE_FAILED -> {
-                LOGGER.error("[Admin] The master password key file could not be saved; setup stays open");
-                server.sendServerChat(connId, Messages.getString("AdminLogin.setupFailed"));
+            case DEFAULT_REFUSED -> {
+                LOGGER.info("[Admin] Refused a change by {} back to the default admin password", name);
+                server.sendServerChat(connId, Messages.getString("AdminLogin.changeIsDefault",
+                      AdminLoginProof.DEFAULT_PASSWORD));
             }
-            case SETUP_UNAVAILABLE -> server.sendServerChat(connId,
-                  Messages.getString("AdminLogin.setupUnavailable"));
+            case SAVE_FAILED -> server.sendServerChat(connId, Messages.getString("AdminLogin.changeFailed"));
+            case NOT_ADMIN -> {
+                LOGGER.warn("[Admin] Refused a password change from {} (connection {}): not the admin", name, connId);
+                server.sendServerChat(connId, Messages.getString("AdminLogin.changeNotAdmin"));
+            }
+            case NO_ADMIN_LOGIN -> server.sendServerChat(connId, Messages.getString("AdminLogin.noAdminLogin"));
             case NO_CHALLENGE -> server.sendServerChat(connId, Messages.getString("AdminLogin.expired"));
-            // the setup never gives this; it says SETUP_UNAVAILABLE instead
-            case NO_MASTER_PASSWORD -> server.sendServerChat(connId, Messages.getString("AdminLogin.expired"));
         }
-        // every client learns that the server now has a master password and no setup
+        // every client learns whether the default password is still in use, and the logged-out admins that they are out
         server.getGame().getPlayersList().forEach(player -> sendStatus(player.getId()));
     }
 
@@ -208,11 +239,12 @@ public final class AdminLoginHandler {
     }
 
     /**
-     * Tells one client whether it is admin and whether the server has a master password.
+     * Tells one client whether it is admin, whether the server has an admin login, and whether the admin password is
+     * still the default.
      */
     public void sendStatus(int connId) {
         server.send(connId, new Packet(PacketCommand.ADMIN_STATUS, access.isAdmin(connId),
-              access.hasMasterPassword(), access.isSetupAvailable()));
+              access.hasAdminLogin(), access.isDefaultPassword()));
     }
 
     private static long minutes(long seconds) {

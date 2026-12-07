@@ -50,6 +50,7 @@ import java.util.TreeMap;
 import java.util.stream.Stream;
 import javax.swing.*;
 import javax.swing.event.HyperlinkEvent;
+import javax.swing.text.JTextComponent;
 
 import jakarta.annotation.Nullable;
 import megamek.MMConstants;
@@ -1404,6 +1405,23 @@ public final class UIUtil {
      */
     public static Font getDefaultFont() {
         return new Font(MMConstants.FONT_DIALOG, Font.PLAIN, FONT_SCALE1);
+    }
+
+    /**
+     * Returns true when the keyboard is in a text box (or editable drop-down) of a window other than the given main
+     * window, such as a password box in a non-modal dialog. Game and lobby shortcuts must leave the keys to that box:
+     * otherwise Ctrl+V pastes units into the lobby instead of text into the box, and letters typed in it fire board
+     * hotkeys.
+     *
+     * @param mainWindow the window whose own keys the shortcuts are for
+     */
+    public static boolean isTypingInOtherWindow(@Nullable Window mainWindow) {
+        Component focusOwner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        if (!(focusOwner instanceof JTextComponent)) {
+            return false;
+        }
+        Window focusWindow = SwingUtilities.getWindowAncestor(focusOwner);
+        return (focusWindow != null) && (focusWindow != mainWindow);
     }
 
     /**

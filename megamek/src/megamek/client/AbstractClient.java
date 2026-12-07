@@ -96,11 +96,11 @@ public abstract class AbstractClient implements IClient {
     /** The master password typed for a login under way, kept only until the server's challenge arrives. */
     private char[] pendingAdminPassword;
     private volatile boolean admin;
-    private volatile boolean serverHasMasterPassword;
-    private volatile boolean serverAllowsAdminSetup;
-    /** The setup code and new master password typed for a setup under way, kept only until the challenge arrives. */
-    private char[] pendingSetupCode;
-    private char[] pendingSetupPassword;
+    private volatile boolean serverHasAdminLogin;
+    private volatile boolean serverUsesDefaultAdminPassword;
+    /** The current and new admin passwords typed for a change under way, kept only until the challenge arrives. */
+    private char[] pendingCurrentPassword;
+    private char[] pendingNewPassword;
     private final List<Runnable> adminStatusListeners = new CopyOnWriteArrayList<>();
     private final List<PlayerLeftListener> playerLeftListeners = new CopyOnWriteArrayList<>();
 
@@ -352,26 +352,27 @@ public abstract class AbstractClient implements IClient {
     }
 
     /**
-     * Sets the master password of a server that has none, with the one-time setup code from the server's log. Neither
-     * the code nor the password is sent: the new password's key travels sealed with a key made from the code. The
-     * result arrives as an {@link PacketCommand#ADMIN_STATUS} packet and a chat line.
+     * Changes the server admin password; this client must be the admin. Neither password is sent: the new password's
+     * key travels sealed with a key made from the current one (see {@link AdminLoginProof#changeSealKey}). The result
+     * arrives as an {@link PacketCommand#ADMIN_STATUS} packet and a chat line.
      *
-     * @param setupCode      the setup code from the server's log; this client keeps its own copy and clears it
-     * @param masterPassword the new master password; this client keeps its own copy and clears it
+     * @param currentPassword the current admin password; this client keeps its own copy and clears it
+     * @param newPassword     the new admin password; this client keeps its own copy and clears it
      */
-    public synchronized void requestAdminSetup(char[] setupCode, char[] masterPassword) {
-        clearPendingAdminSetup();
-        pendingSetupCode = setupCode.clone();
-        pendingSetupPassword = masterPassword.clone();
-        send(new Packet(PacketCommand.ADMIN_SETUP_REQUEST));
+    public synchronized void requestAdminPasswordChange(char[] currentPassword, char[] newPassword) {
+        clearPendingAdminChange();
+        pendingCurrentPassword = currentPassword.clone();
+        pendingNewPassword = newPassword.clone();
+        send(new Packet(PacketCommand.ADMIN_PASSWORD_CHANGE_REQUEST));
         flushConn();
     }
 
     /**
-     * @return {@code true} if the server has no master password yet and lets one be set with its setup code
+     * @return {@code true} if the server said the admin password is still the default, so anyone who knows it can
+     *       take control
      */
-    public boolean serverAllowsAdminSetup() {
-        return serverAllowsAdminSetup;
+    public boolean serverUsesDefaultAdminPassword() {
+        return serverUsesDefaultAdminPassword;
     }
 
     /**
@@ -382,10 +383,10 @@ public abstract class AbstractClient implements IClient {
     }
 
     /**
-     * @return {@code true} if the server said it has a master password, so an admin can log in
+     * @return {@code true} if the server said it has an admin login (only a dedicated server does)
      */
-    public boolean serverHasMasterPassword() {
-        return serverHasMasterPassword;
+    public boolean serverHasAdminLogin() {
+        return serverHasAdminLogin;
     }
 
     /**
@@ -471,59 +472,67 @@ public abstract class AbstractClient implements IClient {
         }
     }
 
-    private synchronized void answerAdminSetupChallenge(Packet packet) throws InvalidPacketDataException {
-        char[] setupCode = pendingSetupCode;
-        char[] password = pendingSetupPassword;
-        pendingSetupCode = null;
-        pendingSetupPassword = null;
-        if ((setupCode == null) || (password == null)) {
+    private synchronized void answerAdminChangeChallenge(Packet packet) throws InvalidPacketDataException {
+        char[] currentPassword = pendingCurrentPassword;
+        char[] newPassword = pendingNewPassword;
+        pendingCurrentPassword = null;
+        pendingNewPassword = null;
+        if ((currentPassword == null) || (newPassword == null)) {
             return;
         }
+        byte[] currentKey = null;
         byte[] sealKey = null;
         byte[] newKey = null;
         try {
-            byte[] newKeySalt = AdminLoginProof.decode(packet.getStringValue(0));
-            int iterations = packet.getIntValue(1);
-            byte[] challenge = AdminLoginProof.decode(packet.getStringValue(2));
-            sealKey = AdminLoginProof.deriveSetupKey(setupCode, challenge);
-            newKey = AdminLoginProof.deriveKey(password, newKeySalt, iterations);
-            send(new Packet(PacketCommand.ADMIN_SETUP, AdminLoginProof.seal(sealKey, challenge, newKey)));
+            byte[] currentSalt = AdminLoginProof.decode(packet.getStringValue(0));
+            int currentIterations = packet.getIntValue(1);
+            byte[] newKeySalt = AdminLoginProof.decode(packet.getStringValue(2));
+            int newIterations = packet.getIntValue(3);
+            byte[] challenge = AdminLoginProof.decode(packet.getStringValue(4));
+            currentKey = AdminLoginProof.deriveKey(currentPassword, currentSalt, currentIterations);
+            sealKey = AdminLoginProof.changeSealKey(currentKey, challenge);
+            newKey = AdminLoginProof.deriveKey(newPassword, newKeySalt, newIterations);
+            send(new Packet(PacketCommand.ADMIN_PASSWORD_CHANGE, AdminLoginProof.seal(sealKey, challenge, newKey)));
             flushConn();
         } catch (IllegalArgumentException exception) {
-            logger.warn("Refused an invalid admin setup challenge from the server: {}", exception.getMessage());
+            logger.warn("Refused an invalid admin password change challenge from the server: {}",
+                  exception.getMessage());
         } finally {
-            Arrays.fill(setupCode, ' ');
-            Arrays.fill(password, ' ');
-            if (sealKey != null) {
-                Arrays.fill(sealKey, (byte) 0);
-            }
-            if (newKey != null) {
-                Arrays.fill(newKey, (byte) 0);
-            }
+            Arrays.fill(currentPassword, ' ');
+            Arrays.fill(newPassword, ' ');
+            clearBytes(currentKey);
+            clearBytes(sealKey);
+            clearBytes(newKey);
+        }
+    }
+
+    private static void clearBytes(@Nullable byte[] bytes) {
+        if (bytes != null) {
+            Arrays.fill(bytes, (byte) 0);
         }
     }
 
     private void receiveAdminStatus(Packet packet) throws InvalidPacketDataException {
         admin = packet.getBooleanValue(0);
-        serverHasMasterPassword = packet.getBooleanValue(1);
-        serverAllowsAdminSetup = packet.getBooleanValue(2);
+        serverHasAdminLogin = packet.getBooleanValue(1);
+        serverUsesDefaultAdminPassword = packet.getBooleanValue(2);
         synchronized (this) {
             clearPendingAdminPassword();
-            clearPendingAdminSetup();
+            clearPendingAdminChange();
         }
         for (Runnable listener : adminStatusListeners) {
             listener.run();
         }
     }
 
-    private synchronized void clearPendingAdminSetup() {
-        if (pendingSetupCode != null) {
-            Arrays.fill(pendingSetupCode, ' ');
-            pendingSetupCode = null;
+    private synchronized void clearPendingAdminChange() {
+        if (pendingCurrentPassword != null) {
+            Arrays.fill(pendingCurrentPassword, ' ');
+            pendingCurrentPassword = null;
         }
-        if (pendingSetupPassword != null) {
-            Arrays.fill(pendingSetupPassword, ' ');
-            pendingSetupPassword = null;
+        if (pendingNewPassword != null) {
+            Arrays.fill(pendingNewPassword, ' ');
+            pendingNewPassword = null;
         }
     }
 
@@ -799,8 +808,8 @@ public abstract class AbstractClient implements IClient {
                 case ADMIN_STATUS:
                     receiveAdminStatus(packet);
                     break;
-                case ADMIN_SETUP_CHALLENGE:
-                    answerAdminSetupChallenge(packet);
+                case ADMIN_PASSWORD_CHANGE_CHALLENGE:
+                    answerAdminChangeChallenge(packet);
                     break;
                 case PLAYER_LEFT_PROMPT:
                     receivePlayerLeftPrompt(packet);

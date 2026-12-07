@@ -40,10 +40,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.LongSupplier;
-import java.util.function.Supplier;
 
 import jakarta.annotation.Nullable;
 import megamek.common.net.AdminLoginProof;
+import megamek.logging.MMLogger;
 
 /**
  * Who is the server admin, and the login that makes them one.
@@ -54,15 +54,19 @@ import megamek.common.net.AdminLoginProof;
  * {@link #MAXIMUM_FAILURES} wrong answers from one network address, that address is refused for
  * {@link #LOCKOUT_MILLIS}, whichever connection it uses. Admin rights end when the connection closes.</p>
  *
- * <p>The key is fetched again for every challenge, so a master password set or removed with the setup command applies
- * to the next login without restarting the server.</p>
+ * <p>Until the owner saves a master password, the password is {@link AdminLoginProof#DEFAULT_PASSWORD}. It is public,
+ * so the owner is told to change it before players connect. The saved key is read again for every challenge, so a
+ * master password set with {@code -set_master_password} applies to the next login without restarting the server. If
+ * the saved key cannot be read, nobody can log in: the server does not fall back to the default.</p>
  *
- * <p>A server started without a master password can be set up from the game: {@link #startSetup} makes a one-time
- * setup code that only the server's log shows. A client that knows the code sends the new master password's key
- * sealed with a key made from the code and a one-time challenge (see {@link AdminLoginProof#seal}), so neither the
- * password nor its key can be read off the network. Wrong codes count toward the same lockout.</p>
+ * <p>The admin changes the password from the game with {@link #changeChallenge} and {@link #change}: the new key is
+ * sealed with a key made from the current one (see {@link AdminLoginProof#changeSealKey}). A wrong current password
+ * counts toward the same lockout. A change logs out every other admin, so whoever got in with the old password is
+ * out.</p>
  */
 public final class AdminAccess {
+    private static final MMLogger LOGGER = MMLogger.create(AdminAccess.class);
+
     /** Wrong answers allowed from one address before it is locked out. */
     public static final int MAXIMUM_FAILURES = 5;
 
@@ -72,37 +76,39 @@ public final class AdminAccess {
     /** How long a challenge may be answered. */
     public static final long CHALLENGE_LIFETIME_MILLIS = 60 * 1000L;
 
-    /** The outcome of a login. */
+    /** The outcome of a login or a password change. */
     public enum Result {
-        /** The answer was right: the connection is now admin. */
+        /** The answer was right: the connection is now admin, or the new password is saved. */
         ACCEPTED,
-        /** The answer was wrong. */
+        /** The password was wrong. */
         WRONG,
         /** This address had too many wrong answers and must wait. */
         LOCKED_OUT,
         /** There was no open challenge for this connection, or it had expired. */
         NO_CHALLENGE,
-        /** The server has no master password. */
-        NO_MASTER_PASSWORD,
-        /** Setup from the game is not open: there is a master password already, or no setup code was made. */
-        SETUP_UNAVAILABLE,
-        /** The setup was right but the key file could not be written. */
+        /** This server has no admin login: only a dedicated server has one. */
+        NO_ADMIN_LOGIN,
+        /** Only the admin may change the password. */
+        NOT_ADMIN,
+        /** The new password was the default one. */
+        DEFAULT_REFUSED,
+        /** The new password was right but the key file could not be written. */
         SAVE_FAILED
     }
 
-    /** Saves a new master password key, for the setup from the game. */
-    @FunctionalInterface
-    public interface KeyWriter {
+    /** Where the master password key is saved. */
+    public interface KeyStore {
+        /**
+         * @return the saved key, or empty when the owner has not saved one (the default password applies)
+         *
+         * @throws IOException              when the key cannot be read
+         * @throws IllegalArgumentException when what is saved is not a valid key
+         */
+        Optional<MasterPasswordKey> read() throws IOException;
+
+        /** Saves a new key, replacing any earlier one. */
         void write(MasterPasswordKey key) throws IOException;
     }
-
-    /**
-     * A setup challenge for the client: the salt and round count for the new master password key, and the one-time
-     * challenge that seals it.
-     */
-    public record SetupChallenge(byte[] newKeySalt, int iterations, byte[] challenge) {}
-
-    private record OpenSetup(byte[] newKeySalt, byte[] challenge, long expiresAt) {}
 
     /**
      * A challenge for the client to answer.
@@ -113,38 +119,100 @@ public final class AdminAccess {
      */
     public record Challenge(byte[] salt, int iterations, byte[] challenge) {}
 
+    /**
+     * A password change challenge for the admin's client.
+     *
+     * @param currentSalt       the current key's salt, so the client can make the current key from the typed password
+     * @param currentIterations the current key's round count
+     * @param newKeySalt        the salt for the new key
+     * @param newIterations     the round count for the new key
+     * @param challenge         the one-time challenge that seals the new key
+     */
+    public record ChangeChallenge(byte[] currentSalt, int currentIterations, byte[] newKeySalt, int newIterations,
+          byte[] challenge) {}
+
     private record OpenChallenge(byte[] challenge, MasterPasswordKey key, long expiresAt) {}
+
+    private record OpenChange(MasterPasswordKey currentKey, byte[] newKeySalt, byte[] challenge, long expiresAt) {}
 
     private static final class Failures {
         private int count;
         private long lockedUntil;
     }
 
-    private final Supplier<Optional<MasterPasswordKey>> keySource;
+    /** {@code null} when this server has no admin login. */
+    private final @Nullable KeyStore store;
+    /** The key of {@link AdminLoginProof#DEFAULT_PASSWORD}, used while nothing is saved; {@code null} without a store. */
+    private final @Nullable MasterPasswordKey defaultKey;
     private final LongSupplier clock;
     private final Set<Integer> admins = new HashSet<>();
     private final Map<Integer, OpenChallenge> openChallenges = new HashMap<>();
+    private final Map<Integer, OpenChange> openChanges = new HashMap<>();
     private final Map<String, Failures> failuresByAddress = new HashMap<>();
-    private final Map<Integer, OpenSetup> openSetups = new HashMap<>();
-
-    /** The one-time setup code, normalized; {@code null} when setup from the game is not open. */
-    private char[] setupCode;
-    private KeyWriter keyWriter;
 
     /**
-     * @param keySource supplies the current master password key, or empty when there is none
-     * @param clock     the current time in milliseconds; a parameter so tests can control it
+     * An admin login for a dedicated server.
+     *
+     * @param store where the master password key is saved
+     * @param clock the current time in milliseconds; a parameter so tests can control it
      */
-    public AdminAccess(Supplier<Optional<MasterPasswordKey>> keySource, LongSupplier clock) {
-        this.keySource = keySource;
+    public AdminAccess(KeyStore store, LongSupplier clock) {
+        this.store = store;
         this.clock = clock;
+        defaultKey = MasterPasswordKey.fromPassword(AdminLoginProof.DEFAULT_PASSWORD.toCharArray());
     }
 
     /**
-     * @return {@code true} if the server owner has set a master password
+     * No admin login, for a server that is not a dedicated server.
      */
-    public boolean hasMasterPassword() {
-        return keySource.get().isPresent();
+    public static AdminAccess none() {
+        return new AdminAccess();
+    }
+
+    private AdminAccess() {
+        store = null;
+        defaultKey = null;
+        clock = System::currentTimeMillis;
+    }
+
+    /**
+     * @return {@code true} if this server has an admin login (it is a dedicated server)
+     */
+    public boolean hasAdminLogin() {
+        return store != null;
+    }
+
+    /**
+     * @return {@code true} if the owner has not saved a master password yet, so the admin password is still
+     *       {@link AdminLoginProof#DEFAULT_PASSWORD}
+     */
+    public boolean isDefaultPassword() {
+        if (store == null) {
+            return false;
+        }
+        try {
+            return store.read().isEmpty();
+        } catch (IOException | IllegalArgumentException exception) {
+            return false;
+        }
+    }
+
+    /**
+     * @return the key logins are checked against: the saved key, or the default one when nothing is saved. Empty when
+     *       there is no admin login, or when the saved key cannot be read (logged).
+     */
+    private Optional<MasterPasswordKey> currentKey() {
+        if (store == null) {
+            return Optional.empty();
+        }
+        try {
+            Optional<MasterPasswordKey> saved = store.read();
+            return saved.isPresent() ? saved : Optional.ofNullable(defaultKey);
+        } catch (IOException | IllegalArgumentException exception) {
+            LOGGER.error("[Admin] Could not read the master password key, so nobody can log in as admin: {}",
+                  exception.getMessage());
+            return Optional.empty();
+        }
     }
 
     /**
@@ -171,12 +239,15 @@ public final class AdminAccess {
      *
      * @param address the connection's network address, used for the lockout
      *
-     * @return the challenge, or empty when the server has no master password or the address is locked out
+     * @return the challenge, or empty when there is no usable key or the address is locked out
      */
     public synchronized Optional<Challenge> challenge(int connId, @Nullable String address) {
-        Optional<MasterPasswordKey> key = keySource.get();
-        if (key.isEmpty() || (secondsLockedOut(address) > 0)) {
-            openChallenges.remove(connId);
+        openChallenges.remove(connId);
+        if (secondsLockedOut(address) > 0) {
+            return Optional.empty();
+        }
+        Optional<MasterPasswordKey> key = currentKey();
+        if (key.isEmpty()) {
             return Optional.empty();
         }
         byte[] challenge = AdminLoginProof.randomBytes();
@@ -193,8 +264,8 @@ public final class AdminAccess {
      */
     public synchronized Result login(int connId, @Nullable String address, byte[] answer) {
         OpenChallenge open = openChallenges.remove(connId);
-        if (!hasMasterPassword()) {
-            return Result.NO_MASTER_PASSWORD;
+        if (!hasAdminLogin()) {
+            return Result.NO_ADMIN_LOGIN;
         }
         if (secondsLockedOut(address) > 0) {
             return Result.LOCKED_OUT;
@@ -211,55 +282,40 @@ public final class AdminAccess {
     }
 
     /**
-     * Opens setup from the game when there is no master password: makes a new one-time setup code for the server's log.
+     * Opens a one-time password change challenge for this connection, which must be the admin.
      *
-     * @param writer saves the master password key the setup makes
-     *
-     * @return the setup code to show in the server's log, or empty when the server already has a master password
+     * @return the challenge, or empty when the connection is not the admin, there is no usable key or the address is
+     *       locked out
      */
-    public synchronized Optional<String> startSetup(KeyWriter writer) {
-        if (hasMasterPassword()) {
+    public synchronized Optional<ChangeChallenge> changeChallenge(int connId, @Nullable String address) {
+        openChanges.remove(connId);
+        if (!isAdmin(connId) || (secondsLockedOut(address) > 0)) {
             return Optional.empty();
         }
-        String code = AdminLoginProof.newSetupCode();
-        setupCode = AdminLoginProof.normalizeSetupCode(code.toCharArray());
-        keyWriter = writer;
-        return Optional.of(code);
-    }
-
-    /**
-     * @return {@code true} if a client may set the master password with the setup code
-     */
-    public synchronized boolean isSetupAvailable() {
-        return (setupCode != null) && !hasMasterPassword();
-    }
-
-    /**
-     * Opens a one-time setup challenge for this connection.
-     *
-     * @return the challenge, or empty when setup is not open or the address is locked out
-     */
-    public synchronized Optional<SetupChallenge> setupChallenge(int connId, @Nullable String address) {
-        if (!isSetupAvailable() || (secondsLockedOut(address) > 0)) {
-            openSetups.remove(connId);
+        Optional<MasterPasswordKey> key = currentKey();
+        if (key.isEmpty()) {
             return Optional.empty();
         }
-        OpenSetup open = new OpenSetup(AdminLoginProof.randomBytes(), AdminLoginProof.randomBytes(),
+        OpenChange open = new OpenChange(key.get(), AdminLoginProof.randomBytes(), AdminLoginProof.randomBytes(),
               clock.getAsLong() + CHALLENGE_LIFETIME_MILLIS);
-        openSetups.put(connId, open);
-        return Optional.of(new SetupChallenge(open.newKeySalt, AdminLoginProof.ITERATIONS, open.challenge));
+        openChanges.put(connId, open);
+        return Optional.of(new ChangeChallenge(key.get().salt(), key.get().iterations(), open.newKeySalt,
+              AdminLoginProof.ITERATIONS, open.challenge));
     }
 
     /**
-     * Checks a setup answer: the new master password key sealed with the setup code. When it opens, the key is saved,
-     * the setup code is used up and this connection becomes admin.
+     * Checks a password change: the new key sealed with a key made from the current one. When it opens and is not the
+     * default password, the new key is saved and every other admin is logged out.
      *
      * @param sealed the sealed key from the client
      */
-    public synchronized Result setup(int connId, @Nullable String address, @Nullable String sealed) {
-        OpenSetup open = openSetups.remove(connId);
-        if (!isSetupAvailable()) {
-            return Result.SETUP_UNAVAILABLE;
+    public synchronized Result change(int connId, @Nullable String address, @Nullable String sealed) {
+        OpenChange open = openChanges.remove(connId);
+        if ((store == null) || (defaultKey == null)) {
+            return Result.NO_ADMIN_LOGIN;
+        }
+        if (!isAdmin(connId)) {
+            return Result.NOT_ADMIN;
         }
         if (secondsLockedOut(address) > 0) {
             return Result.LOCKED_OUT;
@@ -267,28 +323,38 @@ public final class AdminAccess {
         if ((open == null) || (open.expiresAt < clock.getAsLong()) || (sealed == null)) {
             return Result.NO_CHALLENGE;
         }
+        byte[] sealKey = AdminLoginProof.changeSealKey(open.currentKey.key(), open.challenge);
         byte[] newKey;
-        byte[] sealKey = AdminLoginProof.deriveKey(setupCode, open.challenge, AdminLoginProof.ITERATIONS);
         try {
             newKey = AdminLoginProof.open(sealKey, open.challenge, sealed);
         } catch (IllegalArgumentException exception) {
+            // the client made the sealing key from a wrong current password, or the message was changed
             return recordFailure(address);
         } finally {
             Arrays.fill(sealKey, (byte) 0);
         }
-        if (newKey.length != sealKey.length) {
-            return recordFailure(address);
-        }
         try {
-            keyWriter.write(new MasterPasswordKey(AdminLoginProof.ITERATIONS, open.newKeySalt, newKey));
+            if (newKey.length != open.currentKey.key().length) {
+                return recordFailure(address);
+            }
+            byte[] defaultWithNewSalt = AdminLoginProof.deriveKey(AdminLoginProof.DEFAULT_PASSWORD.toCharArray(),
+                  open.newKeySalt, AdminLoginProof.ITERATIONS);
+            boolean isDefault = AdminLoginProof.matches(defaultWithNewSalt, newKey);
+            Arrays.fill(defaultWithNewSalt, (byte) 0);
+            if (isDefault) {
+                return Result.DEFAULT_REFUSED;
+            }
+            store.write(new MasterPasswordKey(AdminLoginProof.ITERATIONS, open.newKeySalt, newKey.clone()));
         } catch (IOException exception) {
+            LOGGER.error("[Admin] Could not save the new master password key: {}", exception.getMessage());
             return Result.SAVE_FAILED;
+        } finally {
+            Arrays.fill(newKey, (byte) 0);
         }
-        Arrays.fill(setupCode, ' ');
-        setupCode = null;
-        openSetups.clear();
         failuresByAddress.remove(addressKey(address));
-        admins.add(connId);
+        admins.retainAll(Set.of(connId));
+        openChallenges.clear();
+        openChanges.clear();
         return Result.ACCEPTED;
     }
 
@@ -309,13 +375,13 @@ public final class AdminAccess {
     }
 
     /**
-     * Ends this connection's admin rights and drops its open challenge, when it disconnects or logs out.
+     * Ends this connection's admin rights and drops its open challenges, when it disconnects or logs out.
      *
      * @return {@code true} if the connection was admin
      */
     public synchronized boolean remove(int connId) {
         openChallenges.remove(connId);
-        openSetups.remove(connId);
+        openChanges.remove(connId);
         return admins.remove(connId);
     }
 
@@ -336,7 +402,7 @@ public final class AdminAccess {
         admins.clear();
         admins.addAll(renumbered);
         openChallenges.clear();
-        openSetups.clear();
+        openChanges.clear();
     }
 
     private static String addressKey(@Nullable String address) {

@@ -37,7 +37,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -47,20 +46,45 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Tests the admin login: the challenge and answer, single use, expiry, the lockout after five wrong answers from one
- * address, and admin rights ending with the connection.
+ * Tests the admin login: the default password until one is saved, the challenge and answer, single use, expiry, the
+ * lockout after five wrong answers from one address, admin rights ending with the connection, and changing the
+ * password from the game.
  */
 class AdminAccessTest {
     private static final String MASTER = "Owner-Only-1949";
+    private static final String DEFAULT = AdminLoginProof.DEFAULT_PASSWORD;
     private static final int CONNECTION = 3;
     private static final String ADDRESS = "/203.0.113.7";
 
     /** Deriving a key is slow on purpose, so the tests share one. */
     private static MasterPasswordKey key;
 
-    private Optional<MasterPasswordKey> currentKey;
+    private TestStore store;
     private long nowMillis;
     private AdminAccess access;
+
+    /** A key store held in memory, which can be made to fail. */
+    private static final class TestStore implements AdminAccess.KeyStore {
+        private Optional<MasterPasswordKey> saved = Optional.empty();
+        private boolean unreadable;
+        private boolean unwritable;
+
+        @Override
+        public Optional<MasterPasswordKey> read() throws IOException {
+            if (unreadable) {
+                throw new IOException("disk error");
+            }
+            return saved;
+        }
+
+        @Override
+        public void write(MasterPasswordKey newKey) throws IOException {
+            if (unwritable) {
+                throw new IOException("disk full");
+            }
+            saved = Optional.of(newKey);
+        }
+    }
 
     @BeforeAll
     static void makeKey() {
@@ -69,9 +93,10 @@ class AdminAccessTest {
 
     @BeforeEach
     void setUp() {
-        currentKey = Optional.of(key);
+        store = new TestStore();
+        store.saved = Optional.of(key);
         nowMillis = 1_000_000;
-        access = new AdminAccess(() -> currentKey, () -> nowMillis);
+        access = new AdminAccess(store, () -> nowMillis);
     }
 
     /** Asks for a challenge and answers it the way the client does, from the typed password. */
@@ -80,6 +105,17 @@ class AdminAccessTest {
         String answer = AdminLoginProof.answerFromPassword(password.toCharArray(), challenge.salt(),
               challenge.iterations(), challenge.challenge());
         return access.login(connId, address, AdminLoginProof.decode(answer));
+    }
+
+    /** Asks for a change challenge and answers it the way the client does, from the two typed passwords. */
+    private AdminAccess.Result change(int connId, String address, String currentPassword, String newPassword) {
+        AdminAccess.ChangeChallenge challenge = access.changeChallenge(connId, address).orElseThrow();
+        byte[] currentKey = AdminLoginProof.deriveKey(currentPassword.toCharArray(), challenge.currentSalt(),
+              challenge.currentIterations());
+        byte[] sealKey = AdminLoginProof.changeSealKey(currentKey, challenge.challenge());
+        byte[] newKey = AdminLoginProof.deriveKey(newPassword.toCharArray(), challenge.newKeySalt(),
+              challenge.newIterations());
+        return access.change(connId, address, AdminLoginProof.seal(sealKey, challenge.challenge(), newKey));
     }
 
     @Test
@@ -94,6 +130,33 @@ class AdminAccessTest {
     void aWrongPasswordIsRefused() {
         assertEquals(AdminAccess.Result.WRONG, logIn(CONNECTION, ADDRESS, "owner-only-1949"));
 
+        assertFalse(access.isAdmin(CONNECTION));
+    }
+
+    @Test
+    void withNothingSavedTheDefaultPasswordLogsIn() {
+        store.saved = Optional.empty();
+
+        assertTrue(access.isDefaultPassword());
+        assertEquals(AdminAccess.Result.WRONG, logIn(CONNECTION, ADDRESS, MASTER));
+        assertEquals(AdminAccess.Result.ACCEPTED, logIn(CONNECTION, ADDRESS, DEFAULT));
+        assertTrue(access.isAdmin(CONNECTION));
+    }
+
+    @Test
+    void theDefaultPasswordStopsWorkingOnceOneIsSaved() {
+        assertFalse(access.isDefaultPassword());
+
+        assertEquals(AdminAccess.Result.WRONG, logIn(CONNECTION, ADDRESS, DEFAULT));
+    }
+
+    @Test
+    void anUnreadableKeyFileLetsNobodyInNotEvenWithTheDefault() {
+        store.unreadable = true;
+
+        assertFalse(access.isDefaultPassword());
+        assertTrue(access.challenge(CONNECTION, ADDRESS).isEmpty());
+        assertEquals(AdminAccess.Result.NO_CHALLENGE, access.login(CONNECTION, ADDRESS, new byte[32]));
         assertFalse(access.isAdmin(CONNECTION));
     }
 
@@ -166,107 +229,91 @@ class AdminAccessTest {
     }
 
     @Test
-    void withoutAMasterPasswordNobodyCanLogIn() {
-        currentKey = Optional.empty();
+    void aServerWithoutAnAdminLoginLetsNobodyIn() {
+        AdminAccess none = AdminAccess.none();
 
-        assertFalse(access.hasMasterPassword());
-        assertTrue(access.challenge(CONNECTION, ADDRESS).isEmpty());
-        assertEquals(AdminAccess.Result.NO_MASTER_PASSWORD, access.login(CONNECTION, ADDRESS, new byte[32]));
+        assertFalse(none.hasAdminLogin());
+        assertFalse(none.isDefaultPassword());
+        assertTrue(none.challenge(CONNECTION, ADDRESS).isEmpty());
+        assertEquals(AdminAccess.Result.NO_ADMIN_LOGIN, none.login(CONNECTION, ADDRESS, new byte[32]));
     }
 
     @Test
     void aNewMasterPasswordAppliesToTheNextLogin() {
-        currentKey = Optional.of(MasterPasswordKey.fromPassword("Brand-New-Master".toCharArray()));
+        store.saved = Optional.of(MasterPasswordKey.fromPassword("Brand-New-Master".toCharArray()));
 
         assertEquals(AdminAccess.Result.WRONG, logIn(CONNECTION, ADDRESS, MASTER));
         assertEquals(AdminAccess.Result.ACCEPTED, logIn(CONNECTION, ADDRESS, "Brand-New-Master"));
     }
 
-    /** Answers a setup challenge the way the client does, from the typed code and the new master password. */
-    private AdminAccess.Result setUp(int connId, String address, String typedCode, String newPassword) {
-        AdminAccess.SetupChallenge challenge = access.setupChallenge(connId, address).orElseThrow();
-        byte[] sealKey = AdminLoginProof.deriveSetupKey(typedCode.toCharArray(), challenge.challenge());
-        byte[] newKey = AdminLoginProof.deriveKey(newPassword.toCharArray(), challenge.newKeySalt(),
-              challenge.iterations());
-        return access.setup(connId, address, AdminLoginProof.seal(sealKey, challenge.challenge(), newKey));
-    }
-
-    private String startSetupWithoutMasterPassword() {
-        currentKey = Optional.empty();
-        return access.startSetup(newKey -> currentKey = Optional.of(newKey)).orElseThrow();
-    }
-
     @Test
-    void theRightSetupCodeSetsTheMasterPasswordAndMakesTheConnectionAdmin() {
-        String code = startSetupWithoutMasterPassword();
-        assertTrue(access.isSetupAvailable());
+    void theAdminChangesTheDefaultPasswordAndOtherAdminsAreLoggedOut() {
+        store.saved = Optional.empty();
+        logIn(CONNECTION, ADDRESS, DEFAULT);
+        // someone else got in with the public default first
+        logIn(CONNECTION + 1, "/198.51.100.4", DEFAULT);
 
-        // dashes, spaces and case do not matter when the code is typed
-        String typed = code.toLowerCase(Locale.ROOT).replace("-", " ");
-        assertEquals(AdminAccess.Result.ACCEPTED, setUp(CONNECTION, ADDRESS, typed, "Brand-New-Master"));
+        assertEquals(AdminAccess.Result.ACCEPTED, change(CONNECTION, ADDRESS, DEFAULT, "Brand-New-Master"));
 
+        assertFalse(access.isDefaultPassword());
         assertTrue(access.isAdmin(CONNECTION));
-        assertTrue(access.hasMasterPassword());
-        assertFalse(access.isSetupAvailable());
-        // the new master password now logs in, from another connection
-        assertEquals(AdminAccess.Result.ACCEPTED, logIn(CONNECTION + 1, ADDRESS, "Brand-New-Master"));
+        assertFalse(access.isAdmin(CONNECTION + 1));
+        assertEquals(AdminAccess.Result.WRONG, logIn(CONNECTION + 1, "/198.51.100.4", DEFAULT));
+        assertEquals(AdminAccess.Result.ACCEPTED, logIn(CONNECTION + 2, ADDRESS, "Brand-New-Master"));
     }
 
     @Test
-    void aWrongSetupCodeSavesNothingAndCountsTowardTheLockout() {
-        startSetupWithoutMasterPassword();
+    void onlyTheAdminCanChangeThePassword() {
+        assertTrue(access.changeChallenge(CONNECTION, ADDRESS).isEmpty());
+        assertEquals(AdminAccess.Result.NOT_ADMIN, access.change(CONNECTION, ADDRESS, "anything"));
+
+        assertEquals(Optional.of(key), store.saved);
+    }
+
+    @Test
+    void aWrongCurrentPasswordSavesNothingAndCountsTowardTheLockout() {
+        logIn(CONNECTION, ADDRESS, MASTER);
 
         for (int attempt = 1; attempt < AdminAccess.MAXIMUM_FAILURES; attempt++) {
-            assertEquals(AdminAccess.Result.WRONG,
-                  setUp(CONNECTION, ADDRESS, "AAAA-BBBB-CCCC-DDD" + attempt, "Brand-New-Master"));
+            assertEquals(AdminAccess.Result.WRONG, change(CONNECTION, ADDRESS, "guess" + attempt, "Brand-New-Master"));
         }
-        assertEquals(AdminAccess.Result.LOCKED_OUT,
-              setUp(CONNECTION, ADDRESS, "AAAA-BBBB-CCCC-DDDD", "Brand-New-Master"));
+        assertEquals(AdminAccess.Result.LOCKED_OUT, change(CONNECTION, ADDRESS, "guess5", "Brand-New-Master"));
 
-        assertFalse(access.hasMasterPassword());
-        assertFalse(access.isAdmin(CONNECTION));
-        assertTrue(access.setupChallenge(CONNECTION, ADDRESS).isEmpty());
+        assertEquals(Optional.of(key), store.saved);
+        assertTrue(access.changeChallenge(CONNECTION, ADDRESS).isEmpty());
+    }
+
+    @Test
+    void theDefaultCannotBeSetAgain() {
+        logIn(CONNECTION, ADDRESS, MASTER);
+
+        assertEquals(AdminAccess.Result.DEFAULT_REFUSED, change(CONNECTION, ADDRESS, MASTER, DEFAULT));
+
+        assertEquals(Optional.of(key), store.saved);
     }
 
     @Test
     void aChangedSealedKeyIsRefused() {
-        String code = startSetupWithoutMasterPassword();
-        AdminAccess.SetupChallenge challenge = access.setupChallenge(CONNECTION, ADDRESS).orElseThrow();
-        byte[] sealKey = AdminLoginProof.deriveSetupKey(code.toCharArray(), challenge.challenge());
+        logIn(CONNECTION, ADDRESS, MASTER);
+        AdminAccess.ChangeChallenge challenge = access.changeChallenge(CONNECTION, ADDRESS).orElseThrow();
+        byte[] currentKey = AdminLoginProof.deriveKey(MASTER.toCharArray(), challenge.currentSalt(),
+              challenge.currentIterations());
+        byte[] sealKey = AdminLoginProof.changeSealKey(currentKey, challenge.challenge());
         byte[] sealed = AdminLoginProof.decode(AdminLoginProof.seal(sealKey, challenge.challenge(), new byte[32]));
         sealed[sealed.length - 1] ^= 1;
 
-        assertEquals(AdminAccess.Result.WRONG,
-              access.setup(CONNECTION, ADDRESS, AdminLoginProof.encode(sealed)));
-        assertFalse(access.hasMasterPassword());
+        assertEquals(AdminAccess.Result.WRONG, access.change(CONNECTION, ADDRESS, AdminLoginProof.encode(sealed)));
+        assertEquals(Optional.of(key), store.saved);
     }
 
     @Test
-    void aFailedSaveLeavesTheSetupOpen() {
-        currentKey = Optional.empty();
-        String code = access.startSetup(newKey -> {
-            throw new IOException("disk full");
-        }).orElseThrow();
+    void aFailedSaveKeepsTheOldPassword() {
+        logIn(CONNECTION, ADDRESS, MASTER);
+        store.unwritable = true;
 
-        assertEquals(AdminAccess.Result.SAVE_FAILED, setUp(CONNECTION, ADDRESS, code, "Brand-New-Master"));
+        assertEquals(AdminAccess.Result.SAVE_FAILED, change(CONNECTION, ADDRESS, MASTER, "Brand-New-Master"));
 
-        assertFalse(access.isAdmin(CONNECTION));
-        assertTrue(access.isSetupAvailable());
-    }
-
-    @Test
-    void thereIsNoSetupWhenAMasterPasswordExists() {
-        assertTrue(access.startSetup(newKey -> currentKey = Optional.of(newKey)).isEmpty());
-
-        assertFalse(access.isSetupAvailable());
-        assertTrue(access.setupChallenge(CONNECTION, ADDRESS).isEmpty());
-        assertEquals(AdminAccess.Result.SETUP_UNAVAILABLE, access.setup(CONNECTION, ADDRESS, "anything"));
-    }
-
-    @Test
-    void setupCodesAreThreeGroupsOfFourReadableCharacters() {
-        String code = AdminLoginProof.newSetupCode();
-
-        assertTrue(code.matches("[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){2}"), code);
+        assertEquals(Optional.of(key), store.saved);
+        assertTrue(access.isAdmin(CONNECTION));
     }
 }

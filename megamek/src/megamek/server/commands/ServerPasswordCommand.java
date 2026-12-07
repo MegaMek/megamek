@@ -58,8 +58,8 @@ public class ServerPasswordCommand extends ServerCommand {
 
     @Override
     public void run(int connId, String[] args) {
-        if (!server.hasMasterPassword()) {
-            server.sendServerChat(connId, Messages.getString("ServerPasswordCommand.noMasterPassword"));
+        if (!server.hasAdminLogin()) {
+            server.sendServerChat(connId, Messages.getString("ServerPasswordCommand.noAdminLogin"));
             return;
         }
         if (!server.isAdmin(connId)) {

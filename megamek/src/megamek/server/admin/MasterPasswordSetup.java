@@ -45,8 +45,9 @@ import megamek.logging.MMLogger;
 
 /**
  * The {@code -set_master_password} setup: asks the server owner for the master password twice in the terminal and
- * saves only its key (see {@link MasterPasswordKey}). Leaving both blank removes the master password, so the server
- * has no admin. A running server reads the file at every login, so no restart is needed.
+ * saves only its key (see {@link MasterPasswordKey}). Leaving both blank removes it, so the admin password goes back to
+ * the default, {@link AdminLoginProof#DEFAULT_PASSWORD}. A running server reads the file at every login, so no restart
+ * is needed.
  */
 public final class MasterPasswordSetup {
     private static final MMLogger LOGGER = MMLogger.create(MasterPasswordSetup.class);
@@ -121,12 +122,17 @@ public final class MasterPasswordSetup {
                 }
                 if (password.length == 0) {
                     boolean removed = MasterPasswordFile.delete(path);
-                    LOGGER.info("Master password {} by the setup", removed ? "removed" : "left unset");
-                    out.println(Messages.getString("MasterPasswordSetup.removed"));
+                    LOGGER.info("Master password {} by the setup; the default applies", removed ? "removed" : "left unset");
+                    out.println(Messages.getString("MasterPasswordSetup.removed", AdminLoginProof.DEFAULT_PASSWORD));
                     return 0;
                 }
                 if (password.length < MINIMUM_LENGTH) {
                     out.println(Messages.getString("MasterPasswordSetup.tooShort", MINIMUM_LENGTH));
+                    return 1;
+                }
+                if (AdminLoginProof.isDefaultPassword(password)) {
+                    out.println(Messages.getString("MasterPasswordSetup.isDefault",
+                          AdminLoginProof.DEFAULT_PASSWORD));
                     return 1;
                 }
                 MasterPasswordFile.write(path, MasterPasswordKey.fromPassword(password));

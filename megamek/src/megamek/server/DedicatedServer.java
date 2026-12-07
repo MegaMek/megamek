@@ -68,9 +68,9 @@ public class DedicatedServer {
             return;
         }
 
-        Path keyFile = (parser.getMasterPasswordFile() == null)
+        Path keyFile = (parser.getAdminKeyFile() == null)
               ? MasterPasswordFile.DEFAULT_PATH
-              : Path.of(parser.getMasterPasswordFile());
+              : Path.of(parser.getAdminKeyFile());
         boolean usesDefaultPassword;
         try {
             usesDefaultPassword = MasterPasswordFile.read(keyFile).isEmpty();

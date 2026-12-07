@@ -68,6 +68,7 @@ import megamek.common.units.Mek;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -118,13 +119,13 @@ class MASCFailureEdgeRerollTest {
 
     /** Both rulesets roll MASC failures through their own equipment rules. */
     static Stream<Arguments> rulesets() {
-        return Stream.of(Arguments.of("Core Rules", new CoreRulesManager()),
-              Arguments.of("Total Warfare", new TWRulesManager()));
+        return Stream.of(Arguments.of(Named.of("Core Rules", new CoreRulesManager())),
+              Arguments.of(Named.of("Total Warfare", new TWRulesManager())));
     }
 
     @ParameterizedTest(name = "{0}: a failed MASC check on its own rolls no failure table and cannot stall an ICE Mek")
     @MethodSource("rulesets")
-    void failedCheckRollsNoEffects(String rulesetName, RulesManager rules) throws Exception {
+    void failedCheckRollsNoEffects(RulesManager rules) throws Exception {
         Game.rulesManager = rules;
         Mek mek = new BipedMek();
         mek.setWeight(50.0);

@@ -103,6 +103,8 @@ public class EditBotsDialog extends AbstractButtonDialog {
     private final Map<Player, BehaviorSettings> botConfigs = new HashMap<>();
     private final static String LOCAL = Messages.getString("EditBotsDialog.local");
     private final static String REMOTE = Messages.getString("EditBotsDialog.remote");
+    private final static String PRINCESS_NAME = Messages.getString("EditBotsDialog.princess");
+    private final static String CASPAR_NAME = Messages.getString("EditBotsDialog.caspar");
 
     public EditBotsDialog(JFrame frame, ClientGUI clientGUI) {
         super(frame, "EditBotsDialog", "EditBotsDialog.title");
@@ -208,7 +210,12 @@ public class EditBotsDialog extends AbstractButtonDialog {
             } else if (clientGui.getClient().isLocalBot(player)) {
                 AbstractClient bot = clientGui.getClient().getBotClient(player);
                 if (bot instanceof Princess princess) {
-                    gridPanel.add(new JLabel(LOCAL + " Princess"));
+                    // CASPAR extends Princess, so name the bot by its AI type rather than by the class matched here
+                    String botTypeName = switch (princess.getAIType()) {
+                        case CASPAR -> CASPAR_NAME;
+                        case PRINCESS -> PRINCESS_NAME;
+                    };
+                    gridPanel.add(new JLabel(LOCAL + ' ' + botTypeName));
                     try {
                         // Copy to protect the current settings
                         botConfigs.put(player, princess.getBehaviorSettings().getCopy());

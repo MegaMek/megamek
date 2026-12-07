@@ -9,6 +9,11 @@ on:
     - cron: "17 */6 * * *"
   workflow_dispatch:
 
+# One run at a time, so an overlapping manual and scheduled run cannot comment twice.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 permissions:
   issues: write
 

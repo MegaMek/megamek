@@ -96,6 +96,7 @@ import megamek.common.options.PartialRepairs;
 import megamek.common.options.PilotOptions;
 import megamek.common.options.Quirks;
 import megamek.common.options.WeaponQuirks;
+import megamek.common.rules.RulesGame;
 import megamek.common.units.*;
 import megamek.common.verifier.TestEntity;
 import megamek.common.weapons.bayWeapons.ArtilleryBayWeapon;
@@ -1437,7 +1438,7 @@ public class CustomMekDialog extends AbstractButtonDialog
         txtDeploymentWidth.setEnabled(editableDeployment);
         choDeploymentRound.setEnabled(editableDeployment);
 
-        if (Game.rulesManager.getRulesGame().restrictDeploymentWidth(null, choDeploymentZone.getSelectedIndex() - 1)) {
+        if (isDeploymentWidthFixedByWalkOn(choDeploymentZone.getSelectedIndex() - 1)) {
             txtDeploymentWidth.setEnabled(false);
         } else {
             if (editableDeployment) {
@@ -2031,11 +2032,30 @@ public class CustomMekDialog extends AbstractButtonDialog
             txtDeploymentOffset.setEnabled(enableDeploymentZoneControls);
             txtDeploymentWidth.setEnabled(enableDeploymentZoneControls);
             int deploymentZone = choDeploymentZone.getSelectedIndex() - 1;
-            if (enableDeploymentZoneControls && Game.rulesManager.getRulesGame()
-                                                                 .restrictDeploymentWidth(null, deploymentZone)) {
+            if (enableDeploymentZoneControls && isDeploymentWidthFixedByWalkOn(deploymentZone)) {
                 txtDeploymentWidth.setEnabled(false);
             }
         }
+    }
+
+    /**
+     * Walk-on deployment fixes the deployment width of an edge zone at one hex, so its box is locked. Buildings never
+     * walk on and deploy across the full width, so the box stays open when every unit being edited is a building.
+     *
+     * @param deploymentZone the deployment zone chosen
+     *
+     * @return {@code true} if the deployment width box should be locked
+     */
+    private boolean isDeploymentWidthFixedByWalkOn(int deploymentZone) {
+        if (!Game.rulesManager.getRulesGame().restrictDeploymentWidth(null, deploymentZone)) {
+            return false;
+        }
+        for (Entity entity : entities) {
+            if (!RulesGame.neverWalksOn(entity)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void updateStartingModeOptions() {

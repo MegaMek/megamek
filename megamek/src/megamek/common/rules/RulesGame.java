@@ -52,6 +52,7 @@ import megamek.common.equipment.WeaponMounted;
 import megamek.common.equipment.WeaponType;
 import megamek.common.equipment.WeaponTypeFlag;
 import megamek.common.equipment.enums.BombType;
+import megamek.common.units.AbstractBuildingEntity;
 import megamek.common.units.Entity;
 import megamek.common.units.IBomber;
 
@@ -192,14 +193,19 @@ public abstract class RulesGame {
     public abstract void setWalkOnDeployment(boolean walkOn);
 
     /**
-     * Walk-on deployment. Skip deployment for eligible units Note: Bot does not get Walk-on deployment for now.
-     * TODO bot walk-on deployment when enabled will remove the isBot check.
+     * Walk-on deployment. A unit that walks on skips the deployment phase and enters from its map edge in the
+     * movement phase instead. Buildings never walk on: they deploy in the deployment phase, in their full deployment
+     * zone, as if walk-on deployment were off.
      *
-     * @param entity The mek under consideration
-     * @return true if they can walk on, false if they cannot
+     * @param entity The unit under consideration
+     *
+     * @return {@code true} if they can walk on, {@code false} if they cannot
      */
     public boolean canWalkOnThisRound(Entity entity) {
         if (!isWalkOnDeployment() || entity.getGame() == null) {
+            return false;
+        }
+        if (neverWalksOn(entity)) {
             return false;
         }
 
@@ -210,6 +216,18 @@ public abstract class RulesGame {
         return (!entity.isDeployed() && deploymentRound >= 0
                 && deploymentRound <= currentRound
                 && restrictDeploymentWidth(entity.getOwner(), startingPos));
+    }
+
+    /**
+     * Buildings, such as gun emplacements, cannot move, so they can never walk on from the map edge. They always
+     * deploy in the deployment phase, using their full deployment zone.
+     *
+     * @param entity The unit under consideration
+     *
+     * @return {@code true} if the unit never walks on, whatever its deployment zone
+     */
+    public static boolean neverWalksOn(Entity entity) {
+        return entity instanceof AbstractBuildingEntity;
     }
 
     /**

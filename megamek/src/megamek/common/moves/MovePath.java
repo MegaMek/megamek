@@ -36,6 +36,7 @@ package megamek.common.moves;
 import java.io.Serial;
 import java.io.Serializable;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.annotation.Nullable;
 import megamek.common.Hex;
@@ -67,6 +68,12 @@ public class MovePath implements Cloneable,
                                  Serializable {
 
     private static final MMLogger LOGGER = MMLogger.create(MovePath.class);
+
+    /**
+     * Step compile failures already logged this session, keyed by exception type and throwing frame. The bots
+     * compile thousands of steps, so each distinct failure is logged once with its stack trace.
+     */
+    private static final Set<String> LOGGED_STEP_COMPILE_FAILURES = ConcurrentHashMap.newKeySet();
 
     @Serial
     private static final long serialVersionUID = -4258296679177532986L;
@@ -338,6 +345,32 @@ public class MovePath implements Cloneable,
     }
 
     /**
+     * Logs an exception thrown while compiling a step that lies on the board. Such a step is marked illegal, so
+     * without this line a player sees a unit that cannot move and the log shows nothing (issue #9968). Steps off
+     * the board are skipped: the pathfinders try them on purpose and they fail by design.
+     *
+     * @param step      the step that failed to compile
+     * @param exception what the compile threw
+     */
+    private void logStepCompileFailure(MoveStep step, Exception exception) {
+        Coords position = step.getPosition();
+        Board board = (game == null) ? null : game.getBoard(step.getBoardId());
+        boolean isStepOnBoard = (board != null) && board.contains(position);
+        if (!isStepOnBoard) {
+            return;
+        }
+        StackTraceElement[] stackTrace = exception.getStackTrace();
+        String throwingFrame = (stackTrace.length > 0) ? stackTrace[0].toString() : "unknown";
+        String failureKey = exception.getClass().getName() + '@' + throwingFrame;
+        if (!LOGGED_STEP_COMPILE_FAILURES.add(failureKey)) {
+            LOGGER.trace("Step compile failed again for {} at {}: {}", entity, position, exception.toString());
+            return;
+        }
+        LOGGER.error(exception, "Step {} for {} at {} on board {} threw while compiling and was marked illegal",
+              step.getType(), entity, position, step.getBoardId());
+    }
+
+    /**
      * Initializes a step as part of this movement path. Then adds it to the list.
      *
      */
@@ -355,9 +388,10 @@ public class MovePath implements Cloneable,
         if (compile) {
             try {
                 step.compile(getGame(), getEntity(), prev, getCachedEntityState());
-            } catch (Exception ignored) {
-                // N.B. the pathfinding will try steps off the map.
+            } catch (Exception exception) {
+                // N.B. the pathfinding will try steps off the map, which is expected and not logged.
                 step.setMovementType(EntityMovementType.MOVE_ILLEGAL);
+                logStepCompileFailure(step, exception);
             }
         }
 

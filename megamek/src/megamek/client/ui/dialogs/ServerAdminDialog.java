@@ -32,6 +32,7 @@
  */
 package megamek.client.ui.dialogs;
 
+import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
@@ -56,29 +57,31 @@ import megamek.client.ui.util.UIUtil;
 import megamek.common.net.AdminLoginProof;
 
 /**
- * File > Server Admin: sets up the master password of a server that has none (with the one-time setup code from the
- * server's log), logs in as the server admin with the master password, then sets, changes or removes the server
- * password and resets the game. The master password is never sent: the client answers the server's one-time
- * challenge with it (see {@link Client#requestAdminLogin(char[])}).
+ * File > Server Admin: logs in as the server admin, changes the admin password (which starts as the public default,
+ * {@link AdminLoginProof#DEFAULT_PASSWORD}), sets, changes or removes the server password, and resets the game.
+ * Neither admin password is sent: the client answers the server's one-time challenge with it (see
+ * {@link Client#requestAdminLogin(char[])} and {@link Client#requestAdminPasswordChange(char[], char[])}).
  */
 public class ServerAdminDialog extends JDialog {
     private final Client client;
     private final Runnable statusListener = () -> SwingUtilities.invokeLater(this::refreshState);
 
+    private final JLabel defaultWarning = new JLabel(Messages.getString("ServerAdminDialog.defaultWarning",
+          AdminLoginProof.DEFAULT_PASSWORD));
     private final JLabel statusLabel = new JLabel();
-
-    private final JPanel setupSection = titledSection("ServerAdminDialog.setupSection");
-    private final JPasswordField setupCodeField = new JPasswordField(20);
-    private final JPasswordField setupPasswordField = new JPasswordField(20);
-    private final JPasswordField setupConfirmField = new JPasswordField(20);
-    private final JCheckBox showSetup = new JCheckBox(Messages.getString("ServerAdminDialog.show"));
-    private final JButton setUpButton = new JButton(Messages.getString("ServerAdminDialog.setUp"));
 
     private final JPasswordField masterPasswordField = new JPasswordField(20);
     /** The look-and-feel's character for hidden text, put back when Show is turned off. */
     private final char hiddenCharacter = masterPasswordField.getEchoChar();
     private final JCheckBox showMasterPassword = new JCheckBox(Messages.getString("ServerAdminDialog.show"));
     private final JButton logInButton = new JButton(Messages.getString("ServerAdminDialog.logIn"));
+
+    private final JPasswordField currentAdminPasswordField = new JPasswordField(20);
+    private final JPasswordField newAdminPasswordField = new JPasswordField(20);
+    private final JPasswordField confirmAdminPasswordField = new JPasswordField(20);
+    private final JCheckBox showAdminChange = new JCheckBox(Messages.getString("ServerAdminDialog.show"));
+    private final JButton changeAdminPasswordButton = new JButton(
+          Messages.getString("ServerAdminDialog.changeAdminPassword"));
 
     private final JPasswordField newPasswordField = new JPasswordField(20);
     private final JPasswordField confirmPasswordField = new JPasswordField(20);
@@ -94,8 +97,8 @@ public class ServerAdminDialog extends JDialog {
         content.setLayout(new BoxLayout(content, BoxLayout.PAGE_AXIS));
         int border = UIUtil.scaleForGUI(10);
         content.setBorder(BorderFactory.createEmptyBorder(border, border, border, border));
-        content.add(createSetupSection());
         content.add(createLoginSection());
+        content.add(createAdminPasswordSection());
         content.add(createServerPasswordSection());
         content.add(createGameSection());
 
@@ -118,34 +121,37 @@ public class ServerAdminDialog extends JDialog {
     @Override
     public void dispose() {
         client.removeAdminStatusListener(statusListener);
-        clear(setupCodeField);
-        clear(setupPasswordField);
-        clear(setupConfirmField);
         clear(masterPasswordField);
+        clear(currentAdminPasswordField);
+        clear(newAdminPasswordField);
+        clear(confirmAdminPasswordField);
         clear(newPasswordField);
         clear(confirmPasswordField);
         super.dispose();
     }
 
-    private JPanel createSetupSection() {
-        GridBagConstraints constraints = rowConstraints();
-        JLabel explanation = new JLabel(Messages.getString("ServerAdminDialog.setupExplanation"));
-        setupSection.add(explanation, wide(constraints, 0));
-        addRow(setupSection, constraints, 1, "ServerAdminDialog.setupCode", setupCodeField);
-        addRow(setupSection, constraints, 2, "ServerAdminDialog.setupPassword", setupPasswordField);
-        addRow(setupSection, constraints, 3, "ServerAdminDialog.confirmPassword", setupConfirmField);
-        setupSection.add(showSetup, at(constraints, 1, 4));
-        setupSection.add(setUpButton, at(constraints, 1, 5));
-        return setupSection;
-    }
-
     private JPanel createLoginSection() {
         JPanel section = titledSection("ServerAdminDialog.loginSection");
         GridBagConstraints constraints = rowConstraints();
-        section.add(statusLabel, wide(constraints, 0));
-        addRow(section, constraints, 1, "ServerAdminDialog.masterPassword", masterPasswordField);
-        section.add(showMasterPassword, at(constraints, 1, 2));
-        section.add(logInButton, at(constraints, 1, 3));
+        defaultWarning.setFont(defaultWarning.getFont().deriveFont(Font.BOLD));
+        defaultWarning.setForeground(UIUtil.uiLightRed());
+        section.add(defaultWarning, wide(constraints, 0));
+        section.add(statusLabel, wide(constraints, 1));
+        addRow(section, constraints, 2, "ServerAdminDialog.masterPassword", masterPasswordField);
+        section.add(showMasterPassword, at(constraints, 1, 3));
+        section.add(logInButton, at(constraints, 1, 4));
+        return section;
+    }
+
+    private JPanel createAdminPasswordSection() {
+        JPanel section = titledSection("ServerAdminDialog.adminPasswordSection");
+        GridBagConstraints constraints = rowConstraints();
+        section.add(new JLabel(Messages.getString("ServerAdminDialog.adminPasswordHelp")), wide(constraints, 0));
+        addRow(section, constraints, 1, "ServerAdminDialog.currentAdminPassword", currentAdminPasswordField);
+        addRow(section, constraints, 2, "ServerAdminDialog.newAdminPassword", newAdminPasswordField);
+        addRow(section, constraints, 3, "ServerAdminDialog.confirmPassword", confirmAdminPasswordField);
+        section.add(showAdminChange, at(constraints, 1, 4));
+        section.add(changeAdminPasswordButton, at(constraints, 1, 5));
         return section;
     }
 
@@ -169,14 +175,17 @@ public class ServerAdminDialog extends JDialog {
     }
 
     private void addToolTips() {
-        setupCodeField.setToolTipText(Messages.getString("ServerAdminDialog.setupCode.tooltip"));
-        setupPasswordField.setToolTipText(Messages.getString("ServerAdminDialog.setupPassword.tooltip"));
-        setupConfirmField.setToolTipText(Messages.getString("ServerAdminDialog.confirmPassword.tooltip"));
-        showSetup.setToolTipText(Messages.getString("ServerAdminDialog.show.tooltip"));
-        setUpButton.setToolTipText(Messages.getString("ServerAdminDialog.setUp.tooltip"));
-        masterPasswordField.setToolTipText(Messages.getString("ServerAdminDialog.masterPassword.tooltip"));
+        masterPasswordField.setToolTipText(Messages.getString("ServerAdminDialog.masterPassword.tooltip",
+              AdminLoginProof.DEFAULT_PASSWORD));
         showMasterPassword.setToolTipText(Messages.getString("ServerAdminDialog.show.tooltip"));
         logInButton.setToolTipText(Messages.getString("ServerAdminDialog.logIn.tooltip"));
+        currentAdminPasswordField.setToolTipText(Messages.getString("ServerAdminDialog.currentAdminPassword.tooltip",
+              AdminLoginProof.DEFAULT_PASSWORD));
+        newAdminPasswordField.setToolTipText(Messages.getString("ServerAdminDialog.newAdminPassword.tooltip",
+              AdminLoginProof.MINIMUM_PASSWORD_LENGTH, AdminLoginProof.DEFAULT_PASSWORD));
+        confirmAdminPasswordField.setToolTipText(Messages.getString("ServerAdminDialog.confirmAdminPassword.tooltip"));
+        showAdminChange.setToolTipText(Messages.getString("ServerAdminDialog.show.tooltip"));
+        changeAdminPasswordButton.setToolTipText(Messages.getString("ServerAdminDialog.changeAdminPassword.tooltip"));
         newPasswordField.setToolTipText(Messages.getString("ServerAdminDialog.newPassword.tooltip"));
         confirmPasswordField.setToolTipText(Messages.getString("ServerAdminDialog.confirmPassword.tooltip"));
         showServerPassword.setToolTipText(Messages.getString("ServerAdminDialog.show.tooltip"));
@@ -185,47 +194,16 @@ public class ServerAdminDialog extends JDialog {
     }
 
     private void wireActions() {
-        showSetup.addActionListener(event -> showText(showSetup.isSelected(), setupCodeField, setupPasswordField,
-              setupConfirmField));
-        setUpButton.addActionListener(event -> setUpMasterPassword());
         showMasterPassword.addActionListener(event -> showText(showMasterPassword.isSelected(), masterPasswordField));
+        showAdminChange.addActionListener(event -> showText(showAdminChange.isSelected(), currentAdminPasswordField,
+              newAdminPasswordField, confirmAdminPasswordField));
         showServerPassword.addActionListener(event -> showText(showServerPassword.isSelected(), newPasswordField,
               confirmPasswordField));
         logInButton.addActionListener(event -> logIn());
         masterPasswordField.addActionListener(event -> logIn());
+        changeAdminPasswordButton.addActionListener(event -> changeAdminPassword());
         applyPasswordButton.addActionListener(event -> applyServerPassword());
         resetGameButton.addActionListener(event -> resetGame());
-    }
-
-    private void setUpMasterPassword() {
-        char[] code = setupCodeField.getPassword();
-        char[] password = setupPasswordField.getPassword();
-        char[] confirmation = setupConfirmField.getPassword();
-        try {
-            String warningKey = null;
-            if (code.length == 0) {
-                warningKey = "ServerAdminDialog.setupCodeEmpty";
-            } else if (!Arrays.equals(password, confirmation)) {
-                warningKey = "ServerAdminDialog.mismatch";
-            } else if (password.length < AdminLoginProof.MINIMUM_PASSWORD_LENGTH) {
-                warningKey = "ServerAdminDialog.setupTooShort";
-            }
-            if (warningKey != null) {
-                JOptionPane.showMessageDialog(this,
-                      Messages.getString(warningKey, AdminLoginProof.MINIMUM_PASSWORD_LENGTH), getTitle(),
-                      JOptionPane.WARNING_MESSAGE);
-                return;
-            }
-            statusLabel.setText(Messages.getString("ServerAdminDialog.status.settingUp"));
-            client.requestAdminSetup(code, password);
-            clear(setupCodeField);
-            clear(setupPasswordField);
-            clear(setupConfirmField);
-        } finally {
-            Arrays.fill(code, ' ');
-            Arrays.fill(password, ' ');
-            Arrays.fill(confirmation, ' ');
-        }
     }
 
     private void logIn() {
@@ -241,6 +219,39 @@ public class ServerAdminDialog extends JDialog {
             clear(masterPasswordField);
         } finally {
             Arrays.fill(password, ' ');
+        }
+    }
+
+    private void changeAdminPassword() {
+        char[] currentPassword = currentAdminPasswordField.getPassword();
+        char[] newPassword = newAdminPasswordField.getPassword();
+        char[] confirmation = confirmAdminPasswordField.getPassword();
+        try {
+            String warning = null;
+            if (currentPassword.length == 0) {
+                warning = Messages.getString("ServerAdminDialog.currentAdminPasswordEmpty");
+            } else if (!Arrays.equals(newPassword, confirmation)) {
+                warning = Messages.getString("ServerAdminDialog.mismatch");
+            } else if (newPassword.length < AdminLoginProof.MINIMUM_PASSWORD_LENGTH) {
+                warning = Messages.getString("ServerAdminDialog.adminPasswordTooShort",
+                      AdminLoginProof.MINIMUM_PASSWORD_LENGTH);
+            } else if (AdminLoginProof.isDefaultPassword(newPassword)) {
+                warning = Messages.getString("ServerAdminDialog.adminPasswordIsDefault",
+                      AdminLoginProof.DEFAULT_PASSWORD);
+            }
+            if (warning != null) {
+                JOptionPane.showMessageDialog(this, warning, getTitle(), JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            statusLabel.setText(Messages.getString("ServerAdminDialog.status.changing"));
+            client.requestAdminPasswordChange(currentPassword, newPassword);
+            clear(currentAdminPasswordField);
+            clear(newAdminPasswordField);
+            clear(confirmAdminPasswordField);
+        } finally {
+            Arrays.fill(currentPassword, ' ');
+            Arrays.fill(newPassword, ' ');
+            Arrays.fill(confirmation, ' ');
         }
     }
 
@@ -287,24 +298,26 @@ public class ServerAdminDialog extends JDialog {
     /** Enables what the admin may use, and says where the login stands. */
     private void refreshState() {
         boolean isAdmin = client.isAdmin();
-        boolean hasMasterPassword = client.serverHasMasterPassword();
-        boolean canSetUp = !isAdmin && client.serverAllowsAdminSetup();
+        boolean hasAdminLogin = client.serverHasAdminLogin();
         String statusKey;
         if (isAdmin) {
             statusKey = "ServerAdminDialog.status.admin";
-        } else if (canSetUp) {
-            statusKey = "ServerAdminDialog.status.setup";
-        } else if (hasMasterPassword) {
+        } else if (hasAdminLogin) {
             statusKey = "ServerAdminDialog.status.notAdmin";
         } else {
-            statusKey = "ServerAdminDialog.status.noMasterPassword";
+            statusKey = "ServerAdminDialog.status.noAdminLogin";
         }
         statusLabel.setText(Messages.getString(statusKey));
-        setupSection.setVisible(canSetUp);
-        boolean canLogIn = hasMasterPassword && !isAdmin;
+        defaultWarning.setVisible(hasAdminLogin && client.serverUsesDefaultAdminPassword());
+        boolean canLogIn = hasAdminLogin && !isAdmin;
         masterPasswordField.setEnabled(canLogIn);
         showMasterPassword.setEnabled(canLogIn);
         logInButton.setEnabled(canLogIn);
+        currentAdminPasswordField.setEnabled(isAdmin);
+        newAdminPasswordField.setEnabled(isAdmin);
+        confirmAdminPasswordField.setEnabled(isAdmin);
+        showAdminChange.setEnabled(isAdmin);
+        changeAdminPasswordButton.setEnabled(isAdmin);
         newPasswordField.setEnabled(isAdmin);
         confirmPasswordField.setEnabled(isAdmin);
         showServerPassword.setEnabled(isAdmin);

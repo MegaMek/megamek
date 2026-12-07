@@ -55,6 +55,9 @@ import javax.crypto.spec.SecretKeySpec;
  * answers with an HMAC of the challenge. The server computes the same HMAC from its stored key and compares. Someone
  * reading the network traffic sees only the salt, the challenge and the answer, which cannot be reused because every
  * challenge is used once.</p>
+ *
+ * <p>To change the password, the client sends the new password's key sealed (AES-GCM) with a key made from the current
+ * password's key and a one-time challenge (see {@link #changeSealKey}), so the new password is not sent either.</p>
  */
 public final class AdminLoginProof {
     /** PBKDF2 rounds for a new master password: slow enough to make guessing a stolen key file expensive. */
@@ -66,6 +69,12 @@ public final class AdminLoginProof {
     /** Master passwords shorter than this are refused by the setup command and the Server Admin dialog. */
     public static final int MINIMUM_PASSWORD_LENGTH = 8;
 
+    /**
+     * The server admin password of a dedicated server whose owner has not set one yet. It is public on purpose: until
+     * the owner changes it, anyone who knows it can take control of the server.
+     */
+    public static final String DEFAULT_PASSWORD = "Password";
+
     /** Length of the salt and of the one-time challenge, in bytes. */
     public static final int RANDOM_BYTES = 16;
 
@@ -75,6 +84,14 @@ public final class AdminLoginProof {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private AdminLoginProof() {}
+
+    /**
+     * @return {@code true} if the typed password is the default one, {@link #DEFAULT_PASSWORD}, in any mix of upper and
+     *       lower case. A new master password may not be the default.
+     */
+    public static boolean isDefaultPassword(char[] password) {
+        return DEFAULT_PASSWORD.equalsIgnoreCase(new String(password));
+    }
 
     /**
      * @return {@link #RANDOM_BYTES} bytes from a secure random source, for a salt or a challenge
@@ -117,11 +134,15 @@ public final class AdminLoginProof {
      * @return the answer to the challenge
      */
     public static byte[] answer(byte[] key, byte[] challenge) {
+        return hmac(key, "MegaMek admin login", challenge);
+    }
+
+    private static byte[] hmac(byte[] key, String label, byte[] data) {
         try {
             Mac mac = Mac.getInstance(PROOF_ALGORITHM);
             mac.init(new SecretKeySpec(key, PROOF_ALGORITHM));
-            mac.update("MegaMek admin login".getBytes(StandardCharsets.UTF_8));
-            return mac.doFinal(challenge);
+            mac.update(label.getBytes(StandardCharsets.UTF_8));
+            return mac.doFinal(data);
         } catch (GeneralSecurityException exception) {
             throw new IllegalStateException("HmacSHA256 is not available in this Java runtime", exception);
         }
@@ -148,61 +169,22 @@ public final class AdminLoginProof {
         return MessageDigest.isEqual(expected, given);
     }
 
-    /** Letters and digits a setup code is made of: no 0/O or 1/I, so it can be read off a log without mistakes. */
-    private static final String SETUP_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-
-    /**
-     * Characters in a setup code: 12 from a 32-character alphabet is 60 random bits. Guessing live is stopped by the
-     * lockout, but someone who records the setup traffic can try codes offline against the sealed key, where no
-     * lockout applies; 60 bits keeps that out of reach while the code stays short enough to type.
-     */
-    public static final int SETUP_CODE_LENGTH = 12;
-
     private static final String SEAL_ALGORITHM = "AES/GCM/NoPadding";
     private static final int SEAL_IV_BYTES = 12;
     private static final int SEAL_TAG_BITS = 128;
 
     /**
-     * @return a new one-time setup code, in groups of four such as {@code K7QM-2XRV-9PLA}
+     * Derives the key that seals a new master password key on its way to the server when the admin changes the
+     * password. It is made from the current password's key and the server's one-time challenge, so the server can make
+     * the same key from what it stores, and a sealed change cannot be replayed against another challenge.
+     *
+     * @param currentKey the key derived from the current master password
+     * @param challenge  the server's one-time challenge
+     *
+     * @return the 32-byte sealing key
      */
-    public static String newSetupCode() {
-        StringBuilder code = new StringBuilder();
-        for (int i = 0; i < SETUP_CODE_LENGTH; i++) {
-            if ((i > 0) && ((i % 4) == 0)) {
-                code.append('-');
-            }
-            code.append(SETUP_CODE_ALPHABET.charAt(RANDOM.nextInt(SETUP_CODE_ALPHABET.length())));
-        }
-        return code.toString();
-    }
-
-    /**
-     * Reduces a typed setup code to its letters and digits in upper case, so dashes, spaces and case do not matter.
-     */
-    public static char[] normalizeSetupCode(char[] typed) {
-        StringBuilder normalized = new StringBuilder();
-        for (char character : typed) {
-            if (Character.isLetterOrDigit(character)) {
-                normalized.append(Character.toUpperCase(character));
-            }
-        }
-        char[] result = new char[normalized.length()];
-        normalized.getChars(0, normalized.length(), result, 0);
-        normalized.setLength(0);
-        return result;
-    }
-
-    /**
-     * Derives the key that seals a new master password key during setup, from the setup code and the server's
-     * one-time challenge. The caller should clear the code array afterwards.
-     */
-    public static byte[] deriveSetupKey(char[] setupCode, byte[] challenge) {
-        char[] normalized = normalizeSetupCode(setupCode);
-        try {
-            return deriveKey(normalized, challenge, ITERATIONS);
-        } finally {
-            Arrays.fill(normalized, ' ');
-        }
+    public static byte[] changeSealKey(byte[] currentKey, byte[] challenge) {
+        return hmac(currentKey, "MegaMek admin password change", challenge);
     }
 
     /**

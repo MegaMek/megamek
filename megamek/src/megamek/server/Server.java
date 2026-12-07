@@ -58,7 +58,6 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 import java.util.zip.GZIPInputStream;
 
 import com.thoughtworks.xstream.XStream;
@@ -94,7 +93,6 @@ import megamek.common.util.SerializationHelper;
 import megamek.logging.MMLogger;
 import megamek.server.admin.AdminAccess;
 import megamek.server.admin.AdminLoginHandler;
-import megamek.server.admin.MasterPasswordKey;
 import megamek.server.commands.ServerCommand;
 import megamek.server.status.ServerStatus;
 import megamek.server.status.ServerStatusService;
@@ -108,10 +106,9 @@ public class Server implements Runnable {
     private volatile String password;
 
     /**
-     * Who is the server admin. A server has an admin only when its owner set a master password with
-     * {@code -set_master_password}; see {@link #setMasterPasswordKeySource}.
+     * Who is the server admin. Only a dedicated server has an admin login; see {@link #useAdminLogin}.
      */
-    private volatile AdminAccess adminAccess = new AdminAccess(Optional::empty, System::currentTimeMillis);
+    private volatile AdminAccess adminAccess = AdminAccess.none();
 
     private volatile AdminLoginHandler adminLoginHandler = new AdminLoginHandler(this, adminAccess);
 
@@ -301,8 +298,8 @@ public class Server implements Runnable {
                 case CHAT:
                 case ADMIN_CHALLENGE_REQUEST:
                 case ADMIN_LOGIN:
-                case ADMIN_SETUP_REQUEST:
-                case ADMIN_SETUP:
+                case ADMIN_PASSWORD_CHANGE_REQUEST:
+                case ADMIN_PASSWORD_CHANGE:
                     // Some packets should be handled immediately
                     handle(rp.getConnectionId(), rp.getPacket());
                     break;
@@ -573,33 +570,29 @@ public class Server implements Runnable {
     }
 
     /**
-     * Gives the server an admin login. The key is fetched again at every login, so a master password set or removed
-     * with {@code -set_master_password} applies without a restart.
+     * Gives the server an admin login, as a dedicated server has. Until the owner saves a master password the admin
+     * password is the default one. The saved key is read again at every login, so a master password set with
+     * {@code -set_master_password} applies without a restart.
      *
-     * @param keySource supplies the master password key, or empty when there is none
+     * @param store where the master password key is saved
      */
-    public void setMasterPasswordKeySource(Supplier<Optional<MasterPasswordKey>> keySource) {
-        adminAccess = new AdminAccess(keySource, System::currentTimeMillis);
+    public void useAdminLogin(AdminAccess.KeyStore store) {
+        adminAccess = new AdminAccess(store, System::currentTimeMillis);
         adminLoginHandler = new AdminLoginHandler(this, adminAccess);
     }
 
     /**
-     * Lets the master password be set from the game while the server has none, with a one-time setup code that only
-     * the server's log shows.
-     *
-     * @param writer saves the new master password key
-     *
-     * @return the setup code, or empty when the server already has a master password
+     * @return {@code true} if this server has an admin login (it is a dedicated server)
      */
-    public Optional<String> startAdminSetup(AdminAccess.KeyWriter writer) {
-        return adminAccess.startSetup(writer);
+    public boolean hasAdminLogin() {
+        return adminAccess.hasAdminLogin();
     }
 
     /**
-     * @return {@code true} if the server owner set a master password, so someone can log in as admin
+     * @return {@code true} if the admin password is still the default one, so anyone who knows it can take control
      */
-    public boolean hasMasterPassword() {
-        return adminAccess.hasMasterPassword();
+    public boolean isDefaultAdminPassword() {
+        return adminAccess.isDefaultPassword();
     }
 
     /**
@@ -1571,11 +1564,11 @@ public class Server implements Runnable {
                 case ADMIN_LOGIN:
                     adminLoginHandler.login(connId, addressOf(connId), packet.getObject(0));
                     break;
-                case ADMIN_SETUP_REQUEST:
-                    adminLoginHandler.requestSetup(connId, addressOf(connId));
+                case ADMIN_PASSWORD_CHANGE_REQUEST:
+                    adminLoginHandler.requestChange(connId, addressOf(connId));
                     break;
-                case ADMIN_SETUP:
-                    adminLoginHandler.setup(connId, addressOf(connId), packet.getObject(0));
+                case ADMIN_PASSWORD_CHANGE:
+                    adminLoginHandler.change(connId, addressOf(connId), packet.getObject(0));
                     break;
                 case CHAT:
                     String chat = packet.getStringValue(0);

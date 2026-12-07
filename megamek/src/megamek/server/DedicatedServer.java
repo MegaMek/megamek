@@ -39,7 +39,6 @@ import java.io.FileReader;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
-import java.util.Optional;
 import java.util.Properties;
 
 import jakarta.annotation.Nullable;
@@ -48,11 +47,11 @@ import megamek.common.commandLine.AbstractCommandLineParser;
 import megamek.common.commandLine.ClientServerCommandLineParser;
 import megamek.common.commandLine.MegaMekCommandLineFlag;
 import megamek.common.compute.Compute;
+import megamek.common.net.AdminLoginProof;
 import megamek.common.preference.PreferenceManager;
 import megamek.common.util.EmailService;
 import megamek.logging.MMLogger;
 import megamek.server.admin.MasterPasswordFile;
-import megamek.server.admin.MasterPasswordKey;
 import megamek.server.totalWarfare.TWGameManager;
 
 public class DedicatedServer {
@@ -72,14 +71,11 @@ public class DedicatedServer {
         Path keyFile = (parser.getMasterPasswordFile() == null)
               ? MasterPasswordFile.DEFAULT_PATH
               : Path.of(parser.getMasterPasswordFile());
+        boolean usesDefaultPassword;
         try {
-            boolean hasMasterPassword = MasterPasswordFile.read(keyFile).isPresent();
-            if (hasMasterPassword) {
-                logger.info("[Admin] Admin login is on (master password key file {})",
-                      keyFile.toAbsolutePath());
-            } else {
-                logger.info("[Admin] Admin login is off: there is no master password key file at {}. Set one with "
-                      + "-set_master_password.", keyFile.toAbsolutePath());
+            usesDefaultPassword = MasterPasswordFile.read(keyFile).isEmpty();
+            if (!usesDefaultPassword) {
+                logger.info("[Admin] Admin login is on (master password key file {})", keyFile.toAbsolutePath());
             }
         } catch (IllegalArgumentException | IOException e) {
             logger.error("Could not read the master password key file {}: {}. Set the master password again with "
@@ -126,9 +122,10 @@ public class DedicatedServer {
             logger.error("Error: could not start server at localhost:{}", resolver.port, ex);
             return;
         }
-        server.setMasterPasswordKeySource(() -> readMasterPasswordKey(keyFile));
-        server.startAdminSetup(key -> MasterPasswordFile.write(keyFile, key))
-              .ifPresent(DedicatedServer::announceSetupCode);
+        server.useAdminLogin(MasterPasswordFile.store(keyFile));
+        if (usesDefaultPassword) {
+            announceDefaultPassword(keyFile);
+        }
 
         if (parser.getSaveGameFileName() != null) {
             loadStartupGame(server, resolver.getSaveGameFile(), parser.getSaveGameFileName());
@@ -187,31 +184,17 @@ public class DedicatedServer {
     }
 
     /**
-     * Shows the one-time admin setup code in the server log and on the server's console (so {@code docker logs}
-     * shows it too). Only someone who can read these can set the master password from the game.
+     * Tells the owner, in the server log and on the server's console (so {@code docker logs} shows it too), that the
+     * admin password is still the public default and must be changed before players connect.
      */
-    private static void announceSetupCode(String code) {
-        String message = "[Admin] This server has no master password. To set one from the game, connect, open File > "
-              + "Server Admin and enter this one-time setup code: " + code + " (It stops working once a master "
-              + "password is set. You can also set it on this computer with -set_master_password.)";
+    private static void announceDefaultPassword(Path keyFile) {
+        String message = "[Admin] The server admin password is the default: " + AdminLoginProof.DEFAULT_PASSWORD
+              + ". Anyone who knows it can take control of this server. Server owners: connect, open File > Server "
+              + "Admin, log in with " + AdminLoginProof.DEFAULT_PASSWORD + " and change it before you allow players "
+              + "to connect. (Or set it on this computer with -set_master_password; it is saved in "
+              + keyFile.toAbsolutePath() + ".)";
         logger.warn(message);
         System.out.println(message);
-    }
-
-    /**
-     * Reads the master password key for a login. It is read at every login, so the owner can set or remove the master
-     * password with {@code -set_master_password} while the server runs.
-     *
-     * @return the key, or empty when there is none or the file cannot be read (logged)
-     */
-    private static Optional<MasterPasswordKey> readMasterPasswordKey(Path path) {
-        try {
-            return MasterPasswordFile.read(path);
-        } catch (IllegalArgumentException | IOException e) {
-            logger.error("[Admin] Could not read the master password key file {}: {}", path.toAbsolutePath(),
-                  e.getMessage());
-            return Optional.empty();
-        }
     }
 
     private static void stop(Server server) {

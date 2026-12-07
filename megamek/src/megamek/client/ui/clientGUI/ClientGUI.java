@@ -4351,6 +4351,7 @@ public class ClientGUI extends AbstractClientGUI
     public boolean shouldIgnoreHotKeys() {
         return ignoreHotKeys
               || !isGameWindowActive()
+              || UIUtil.isTypingInOtherWindow(frame)
               || ((gameOptionsDialog != null) && gameOptionsDialog.isVisible())
               || UIUtil.isModalDialogDisplayed()
               || ((help != null) && help.isVisible())

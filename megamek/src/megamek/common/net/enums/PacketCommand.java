@@ -331,8 +331,7 @@ public enum PacketCommand {
     PLAYER_REFUSED_DIFFERENT_VERSION,
     /**
      * A Client to Server packet asking to log in as the server admin. It carries nothing; the server answers with
-     * {@link #ADMIN_CHALLENGE}, or with {@link #ADMIN_STATUS} when it has no master password or the address is locked
-     * out.
+     * {@link #ADMIN_CHALLENGE}, or with {@link #ADMIN_STATUS} when it has no admin login or the address is locked out.
      */
     ADMIN_CHALLENGE_REQUEST,
     /**
@@ -346,25 +345,26 @@ public enum PacketCommand {
      */
     ADMIN_LOGIN,
     /**
-     * A Server to Client packet telling one client whether it is the server admin now, whether the server has a
-     * master password at all, and whether the master password can be set up from the game with a setup code.
+     * A Server to Client packet telling one client whether it is the server admin now, whether the server has an admin
+     * login at all (only a dedicated server does), and whether the admin password is still the default.
      */
     ADMIN_STATUS,
     /**
-     * A Client to Server packet asking to set the master password with the setup code. It carries nothing; the server
-     * answers with {@link #ADMIN_SETUP_CHALLENGE}, or with {@link #ADMIN_STATUS} when setup is not open.
+     * A Client to Server packet from the admin asking to change the admin password. It carries nothing; the server
+     * answers with {@link #ADMIN_PASSWORD_CHANGE_CHALLENGE}, or with {@link #ADMIN_STATUS} and a chat line when the
+     * sender is not the admin.
      */
-    ADMIN_SETUP_REQUEST,
+    ADMIN_PASSWORD_CHANGE_REQUEST,
     /**
-     * A Server to Client packet with a one-time setup challenge: the salt for the new master password key (Base64),
-     * its round count, and the challenge (Base64).
+     * A Server to Client packet with a one-time change challenge: the current key's salt (Base64) and round count, the
+     * new key's salt (Base64) and round count, and the challenge (Base64).
      */
-    ADMIN_SETUP_CHALLENGE,
+    ADMIN_PASSWORD_CHANGE_CHALLENGE,
     /**
-     * A Client to Server packet answering {@link #ADMIN_SETUP_CHALLENGE}: the new master password key sealed with a
-     * key made from the setup code (Base64). Neither the password nor the setup code is sent.
+     * A Client to Server packet answering {@link #ADMIN_PASSWORD_CHANGE_CHALLENGE}: the new master password key sealed
+     * with a key made from the current one (Base64). Neither password is sent.
      */
-    ADMIN_SETUP;
+    ADMIN_PASSWORD_CHANGE;
     //endregion Enum Declarations
 
     //region Boolean Comparison Methods

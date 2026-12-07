@@ -41,6 +41,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import megamek.client.ui.Messages;
+import megamek.server.admin.AdminAccess;
 import megamek.server.admin.MasterPasswordKey;
 import megamek.server.totalWarfare.TWGameManager;
 import org.junit.jupiter.api.AfterEach;
@@ -88,23 +89,35 @@ class ServerPasswordTest {
     }
 
     @Test
-    void withoutAKeyFileThereIsNoAdmin() throws IOException {
+    void aServerThatIsNotDedicatedHasNoAdminLogin() throws IOException {
         startServer("secret");
 
-        assertFalse(server.hasMasterPassword());
+        assertFalse(server.hasAdminLogin());
+        assertFalse(server.isDefaultAdminPassword());
         assertFalse(server.isAdmin(1));
     }
 
     @Test
-    void theKeySourceIsAskedAgainSoASetupAppliesWithoutARestart() throws IOException {
+    void theKeyStoreIsAskedAgainSoASavedPasswordAppliesWithoutARestart() throws IOException {
         startServer("secret");
-        AtomicReference<Optional<MasterPasswordKey>> currentKey = new AtomicReference<>(Optional.empty());
-        server.setMasterPasswordKeySource(currentKey::get);
-        assertFalse(server.hasMasterPassword());
+        AtomicReference<Optional<MasterPasswordKey>> savedKey = new AtomicReference<>(Optional.empty());
+        server.useAdminLogin(new AdminAccess.KeyStore() {
+            @Override
+            public Optional<MasterPasswordKey> read() {
+                return savedKey.get();
+            }
 
-        currentKey.set(Optional.of(MasterPasswordKey.fromPassword("owner-only".toCharArray())));
+            @Override
+            public void write(MasterPasswordKey key) {
+                savedKey.set(Optional.of(key));
+            }
+        });
+        assertTrue(server.hasAdminLogin());
+        assertTrue(server.isDefaultAdminPassword());
 
-        assertTrue(server.hasMasterPassword());
+        savedKey.set(Optional.of(MasterPasswordKey.fromPassword("owner-only".toCharArray())));
+
+        assertFalse(server.isDefaultAdminPassword());
     }
 
     @Test

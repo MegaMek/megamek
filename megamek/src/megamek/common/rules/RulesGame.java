@@ -52,7 +52,6 @@ import megamek.common.equipment.WeaponMounted;
 import megamek.common.equipment.WeaponType;
 import megamek.common.equipment.WeaponTypeFlag;
 import megamek.common.equipment.enums.BombType;
-import megamek.common.units.AbstractBuildingEntity;
 import megamek.common.units.Entity;
 import megamek.common.units.IBomber;
 
@@ -219,15 +218,16 @@ public abstract class RulesGame {
     }
 
     /**
-     * Buildings, such as gun emplacements, cannot move, so they can never walk on from the map edge. They always
-     * deploy in the deployment phase, using their full deployment zone.
+     * Buildings and gun emplacements, both the TO:AR building kind and the older vehicle-based kind, cannot move, so
+     * they can never walk on from the map edge. They always deploy in the deployment phase, using their full deployment
+     * zone.
      *
      * @param entity The unit under consideration
      *
      * @return {@code true} if the unit never walks on, whatever its deployment zone
      */
     public static boolean neverWalksOn(Entity entity) {
-        return entity instanceof AbstractBuildingEntity;
+        return entity.isBuildingEntityOrGunEmplacement();
     }
 
     /**

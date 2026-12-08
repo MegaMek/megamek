@@ -37,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import megamek.common.Player;
 import megamek.common.board.Board;
+import megamek.common.equipment.GunEmplacement;
 import megamek.common.game.Game;
 import megamek.common.rules.core.CoreRulesGame;
 import megamek.common.rules.totalwarfare.TWRulesGame;
@@ -49,7 +50,8 @@ import org.mockito.Mockito;
 
 /**
  * Issue #9960: with walk-on deployment, gun emplacements in an edge zone skipped the deployment phase to walk on, which
- * a building cannot do, so they never reached the board. Buildings must deploy in their full zone instead.
+ * a building cannot do, so they never reached the board. Buildings and both kinds of gun emplacement must deploy in
+ * their full zone instead.
  */
 class WalkOnBuildingDeploymentTest {
 
@@ -71,6 +73,7 @@ class WalkOnBuildingDeploymentTest {
         Mockito.when(unit.isDeployed()).thenReturn(false);
         Mockito.when(unit.getStartingPos()).thenReturn(Board.START_E);
         Mockito.when(unit.getOwner()).thenReturn(Mockito.mock(Player.class));
+        Mockito.when(unit.isBuildingEntityOrGunEmplacement()).thenCallRealMethod();
         return unit;
     }
 
@@ -81,6 +84,15 @@ class WalkOnBuildingDeploymentTest {
 
         assertFalse(walkOnRules(isCoreRules).canWalkOnThisRound(emplacement),
               "a building cannot walk on, so it must take a deployment-phase turn");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void olderGunEmplacementOnAnEdgeDoesNotWalkOn(boolean isCoreRules) {
+        GunEmplacement emplacement = undeployedOnEastEdge(GunEmplacement.class);
+
+        assertFalse(walkOnRules(isCoreRules).canWalkOnThisRound(emplacement),
+              "the older vehicle-based gun emplacement, MekHQ's default, must also take a deployment-phase turn");
     }
 
     @ParameterizedTest

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2024-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -43,17 +43,18 @@ import java.util.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import jakarta.annotation.Nullable;
 import megamek.client.ratgenerator.ForceDescriptor;
 import megamek.client.ui.dialogs.unitSelectorDialogs.AbstractUnitSelectorDialog;
 import megamek.common.SimpleTechLevel;
 import megamek.common.Team;
 import megamek.common.TechAdvancement;
 import megamek.common.TechConstants;
-import megamek.common.annotations.Nullable;
 import megamek.common.compute.Compute;
 import megamek.common.containers.MunitionTree;
 import megamek.common.enums.AvailabilityValue;
 import megamek.common.enums.Faction;
+import megamek.common.enums.TechBase;
 import megamek.common.equipment.AmmoMounted;
 import megamek.common.equipment.AmmoType;
 import megamek.common.equipment.ArmorType;
@@ -87,7 +88,9 @@ public class TeamLoadOutGenerator {
     // region Constants
     // YAML file contains munition weights, override values, prohibited ammo types, and various settings
     public static final String LOAD_OUT_SETTINGS_PATH = "mmconf" + File.separator + "munitionLoadoutSettings.yaml";
-    public static LinkedHashMap<String, Object> weightMap = new LinkedHashMap<String, Object>();
+    // Clan munitions are named "(Clan) Inferno" etc.; the availability map uses the plain munition name
+    private static final String CLAN_MUTATOR_PREFIX = "(Clan) ";
+    public static LinkedHashMap<String, Object> weightMap = new LinkedHashMap<>();
 
     static {
         try (InputStream is = new FileInputStream(LOAD_OUT_SETTINGS_PATH)) {
@@ -202,7 +205,7 @@ public class TeamLoadOutGenerator {
           "FASCAM",
           "Flare",
           "Thunder Vibrabomb-IV"
-          ));
+    ));
 
     // Guided munitions come in two main flavors: TAG, and NARC
     public static final ArrayList<String> GUIDED_MUNITIONS = new ArrayList<>(List.of("Semi-Guided",
@@ -480,7 +483,7 @@ public class TeamLoadOutGenerator {
         boolean clan = techBase.equals("CL");
 
         // Null-type is illegal!
-        if (null == aType) {
+        if (aType == null) {
             return false;
         }
 
@@ -508,8 +511,10 @@ public class TeamLoadOutGenerator {
     /**
      * Simple Map search for new  Yaml-based config file
      *
-     * @param keyPath   Dotted path (e.g. "Overrides.Tandem-Charge.Clan"; max depth of 3.
+     * @param keyPath Dotted path (e.g. "Overrides.Tandem-Charge.Clan"; max depth of 3.
+     *
      * @return entry    at the provided path (should be Map of String, Object or String, Int, Double as Object)
+     *
      * @throws Exception if any part of path is not found.
      */
     public static Object searchMap(String keyPath) throws Exception {
@@ -518,14 +523,15 @@ public class TeamLoadOutGenerator {
 
     /**
      * For sub-Map search and testing purposes
-     * @param keyPath   Dotted path (e.g. "Overrides.Tandem-Charge.Clan"; max depth of 3.
-     * @param map       Root-level map reference; can be passed a lower-level node to restrict searches
+     *
+     * @param keyPath Dotted path (e.g. "Overrides.Tandem-Charge.Clan"; max depth of 3.
+     * @param map     Root-level map reference; can be passed a lower-level node to restrict searches
+     *
      * @return entry    at the provided path (should be Map of String, Object or String, Int, Double as Object)
-     * @throws Exception
      */
     @Nullable
     protected static Object searchMap(String keyPath, Map<String, Object> map) throws Exception {
-        ArrayList<String> keys = new ArrayList<String>(Arrays.asList(keyPath.split("\\.")));
+        ArrayList<String> keys = new ArrayList<>(Arrays.asList(keyPath.split("\\.")));
         Map<String, Object> node = map;
         Object value = null;
         for (String key : keys) {
@@ -545,9 +551,11 @@ public class TeamLoadOutGenerator {
 
     /**
      * Return sub-map from the requested key
-     * @param key   String dotted path of the submap within the larger map, usually only a top-level key
-     * @param map   HashMap within which to search
-     * @return  HashMap (of String, Object) sub-map found at the provided path, or null
+     *
+     * @param key String dotted path of the submap within the larger map, usually only a top-level key
+     * @param map HashMap within which to search
+     *
+     * @return HashMap (of String, Object) sub-map found at the provided path, or null
      */
     @Nullable
     protected static HashMap<String, Object> subMap(String key, HashMap<String, Object> map) {
@@ -562,9 +570,11 @@ public class TeamLoadOutGenerator {
 
     /**
      * Return list from provided key
-     * @param key   List of strings found at the provided dotted path, usually only a top-level key
-     * @param map   HashMap within which to search
-     * @return  List of strings, or null
+     *
+     * @param key List of strings found at the provided dotted path, usually only a top-level key
+     * @param map HashMap within which to search
+     *
+     * @return List of strings, or null
      */
     @Nullable
     protected static List<String> subList(String key, HashMap<String, Object> map) {
@@ -578,11 +588,10 @@ public class TeamLoadOutGenerator {
     }
 
     /**
-     * Use values from the YAML file defined in TeamLoadOutGenerator class if available; else use provided
-     * default
+     * Use values from the YAML file defined in TeamLoadOutGenerator class if available; else use provided default
      *
-     * @param keyPath   dotted path to desired value, e.g. "Defaults.Munitions.Dead-Fire.IS"
-     * @param defValue  Default value to use
+     * @param keyPath  dotted path to desired value, e.g. "Defaults.Munitions.Dead-Fire.IS"
+     * @param defValue Default value to use
      *
      * @return Double read value or default
      */
@@ -595,11 +604,10 @@ public class TeamLoadOutGenerator {
     }
 
     /**
-     * Use values from the YAML file defined in TeamLoadOutGenerator class if available; else use provided
-     * default
+     * Use values from the YAML file defined in TeamLoadOutGenerator class if available; else use provided default
      *
-     * @param keyPath   dotted path to desired value, e.g. "Defaults.Factors.pirateMaxAllowedBinFillRatio"
-     * @param defValue  Default value to use
+     * @param keyPath  dotted path to desired value, e.g. "Defaults.Factors.pirateMaxAllowedBinFillRatio"
+     * @param defValue Default value to use
      *
      * @return Int read value or default
      */
@@ -724,12 +732,13 @@ public class TeamLoadOutGenerator {
     // endregion Check for various unit types, armor types, etc.
 
     // region generateValidMunitionsForFactionAndEra
+
     /**
-     * Creates a lookup table of weapon system type -> munition type -> available bins, for the average force
-     * This method requires configuring a TeamLoadOutGenerator instance; for other uses, see the static
-     * class method below this one.
+     * Creates a lookup table of weapon system type -> munition type -> available bins, for the average force This
+     * method requires configuring a TeamLoadOutGenerator instance; for other uses, see the static class method below
+     * this one.
      *
-     * @param faction     Two-letter (MM) faction code of the force we are checking
+     * @param faction Two-letter (MM) faction code of the force we are checking
      *
      * @return HashMap containing per-weapon entries, that contain per-munition entries of "bin counts"
      */
@@ -739,6 +748,72 @@ public class TeamLoadOutGenerator {
         return generateValidMunitionsForFactionAndEra(
               EquipmentType.allTypes(), faction, allowedYear,
               legalLevel, allowMixed, eraBasedTechLevel, showExtinct, allowNukes);
+    }
+
+    /**
+     * Create an availability map with all munition bin counts set to "Unlimited", that is, Integer.MAX_VALUE
+     *
+     * @return HashMap  Availability map set to expected values
+     */
+    public static HashMap<String, Object> createUnlimitedAllMunitionsMap() {
+        return createAllMunitionsMap(Integer.MAX_VALUE);
+    }
+
+    /**
+     * Create a map with all munitions set to a specific value, not restricted by faction/year/tech level
+     *
+     * @param count Count of bins to assign to each munition entry
+     *
+     * @return HashMap  containing per-weapon entries, that contain per-munition entries of "bin counts"
+     */
+    public static HashMap<String, Object> createAllMunitionsMap(int count) {
+        List<EquipmentType> types = EquipmentType.allTypes();
+        HashMap<String, Object> allMunitions = new HashMap<>();
+
+        for (String weaponName : TYPE_LIST) {
+            HashMap<String, Integer> newEntry = new HashMap<>();
+
+            // Grab all AmmoTypes that contain the weapon type name but are not Small Weapon AmmoType
+            List<AmmoType> ammoTypes = types.stream()
+                  .filter(AmmoType.class::isInstance)
+                  .filter(eq -> eq.getName().contains(weaponName) && !(eq instanceof SmallWeaponAmmoType))
+                  .map(AmmoType.class::cast)
+                  .toList();
+
+            // "Standard" munitions usually don't include "Standard" in the name but we know they _are_ the base
+            // ammo type because they don't have a `base` ammo type set!
+            AmmoType standard = ammoTypes.stream()
+                  .filter(munition -> munition.getBaseAmmo() == null)
+                  .findFirst()
+                  .orElse(null);
+            if (standard != null) {
+                newEntry.put("Standard", count);
+            }
+
+            // Munitions must be named in one of the TYPE_MAP sub-maps to be utilized!
+            for (String munitionName : TYPE_MAP.get(weaponName)) {
+                // Get the first munition that matches; tube count or barrel size shouldn't matter for validity checks
+                // Munitions without a base ammo _are_ the base munition and will be marked as "Standard"
+                AmmoType exemplar = ammoTypes.stream()
+                      .filter(munition -> munition.matchesName(munitionName))
+                      .findFirst()
+                      .orElse(null);
+
+                if (exemplar != null) {
+                    // If we found a matching munition in the AmmoTypes, set to passed-in count value
+                    newEntry.put(munitionName, count);
+                }
+            }
+
+            // Ensure "Standard" ammo is set to count if not already set
+            if (newEntry.get("Standard") != count) {
+                newEntry.put("Standard", count);
+            }
+
+            allMunitions.put(weaponName, newEntry);
+        }
+
+        return allMunitions;
     }
 
     /**
@@ -764,11 +839,11 @@ public class TeamLoadOutGenerator {
           boolean eraBased,
           boolean showExtinct,
           boolean allowNukes
-    ){
+    ) {
         Faction factionEnum = Faction.fromMMAbbr(faction);
         HashMap<String, Object> legalMunitions = new HashMap<>();
         for (String weaponName : TYPE_LIST) {
-            int count = 0;
+            int count;
             HashMap<String, Integer> newEntry = new HashMap<>();
 
             // Grab all AmmoTypes that contain the weapon type name but are not Small Weapon AmmoType
@@ -798,7 +873,7 @@ public class TeamLoadOutGenerator {
             }
 
             // Munitions must be named in one of the TYPE_MAP sub-maps to be utilized!
-            for (String munitionName: TYPE_MAP.get(weaponName)) {
+            for (String munitionName : TYPE_MAP.get(weaponName)) {
                 // Get the first munition that matches; tube count or barrel size shouldn't matter for validity checks
                 // Munitions without a base ammo _are_ the base munition and will be marked as "Standard"
                 AmmoType exemplar = ammoTypes.stream()
@@ -834,24 +909,29 @@ public class TeamLoadOutGenerator {
     }
 
     /**
-     * Decides the number of bins a "typical force" would get, for a specific type of ammo.
-     * (This count will later be scaled by several factors to fit the actual forces provided)
-     * @param exemplar      AmmoType to check
-     * @param faction       Faction instance representing the force using this ammo
-     * @param year          int, year of the game / game options, for legality / availability checks
-     * @param legalLevel    SimpleTechLevel of the game; max tech level allowed.
-     * @param allowMixed    boolean, treat all ammo as mixed tech, so Clans can use IS ammo and vice-versa?
-     * @param eraBased      boolean, allow adjusting availability for year/faction/era/prototype period?
-     * @param showExtinct   boolean, allow extinct ammo?
-     * @param allowNukes    boolean, allow nukes for this specific player/bot/force?
-     * @return  int count of bins available for this ammo.
+     * Decides the number of bins a "typical force" would get, for a specific type of ammo. (This count will later be
+     * scaled by several factors to fit the actual forces provided)
+     *
+     * @param exemplar    AmmoType to check
+     * @param faction     Faction instance representing the force using this ammo
+     * @param year        int, year of the game / game options, for legality / availability checks
+     * @param legalLevel  SimpleTechLevel of the game; max tech level allowed.
+     * @param allowMixed  boolean, treat all ammo as mixed tech, so Clans can use IS ammo and vice-versa?
+     * @param eraBased    boolean, allow adjusting availability for year/faction/era/prototype period?
+     * @param showExtinct boolean, allow extinct ammo?
+     * @param allowNukes  boolean, allow nukes for this specific player/bot/force?
+     *
+     * @return int count of bins available for this ammo.
      */
     protected static int determineBinCount(AmmoType exemplar, Faction faction, int year,
           SimpleTechLevel legalLevel, boolean allowMixed, boolean eraBased, boolean showExtinct,
           boolean allowNukes) {
         int count = 0;
 
-        String techBase = faction.isClan() ? "CL" : "IS";
+        // Judge the ammo on its own tech base: a bin only ever takes rounds of its own tech base, so a faction that
+        // fields a Clan launcher (e.g. the Rasalhague Dominion) has access to that launcher's Clan rounds.
+        boolean isClanAmmo = (exemplar.getTechBase() == TechBase.ALL) ? faction.isClan() : exemplar.isClan();
+        String techBase = isClanAmmo ? "CL" : "IS";
         // Is the ammo even legal for this combination of faction, era, tech level?
         if (checkLegality(exemplar, faction.getCodeMM(), techBase, allowMixed, year, legalLevel, eraBased,
               showExtinct, allowNukes)) {
@@ -859,9 +939,10 @@ public class TeamLoadOutGenerator {
 
             // Simpler tech is more common; give more bins for common munitions than for rare
             TechAdvancement techAdvancement = exemplar.getTechAdvancement();
-            AvailabilityValue techAvailability = exemplar.calcYearAvailability(year, faction.isClan(), faction);
+            AvailabilityValue techAvailability = exemplar.calcYearAvailability(year, isClanAmmo, faction);
             int taMultiplier =
-                  castPropertyInt("Defaults.Factors.techRatingFactor", 1) * (6 - techAdvancement.getTechRating().getIndex());
+                  castPropertyInt("Defaults.Factors.techRatingFactor", 1) * (6 - techAdvancement.getTechRating()
+                        .getIndex());
             // More available tech is also more common
             taMultiplier *= castPropertyInt("Defaults.Factors.techAvailFactor", 1) * (8 - techAvailability.getIndex());
             count = count * taMultiplier;
@@ -872,10 +953,11 @@ public class TeamLoadOutGenerator {
 
     /**
      * Scale all bins in a munitions availability map by a factor
-     * @param availMap      An already-constructed munitions availability map
-     * @param factor        The value to multiply the existing bin counts by.
+     *
+     * @param availMap An already-constructed munitions availability map
+     * @param factor   The value to multiply the existing bin counts by.
      */
-    protected static void scaleAvailabilityMap(HashMap<String, Object> availMap, double factor) {
+    public static void scaleAvailabilityMap(HashMap<String, Object> availMap, double factor) {
         // Traverse all listed weapon types
         for (Map.Entry<String, Object> entry : availMap.entrySet()) {
             // Get the munition name : bin count sub-map for each
@@ -959,7 +1041,7 @@ public class TeamLoadOutGenerator {
             enemyEntities.clear();
         }
 
-        return generateParameters(ownEntities,
+        ReconfigurationParameters rp = generateParameters(ownEntities,
               enemyEntities,
               friendlyFaction,
               enemyFactions,
@@ -969,6 +1051,9 @@ public class TeamLoadOutGenerator {
               spaceEnvironment,
               rating,
               fillRatio);
+        // Propagate the game's allowed year so munition selection respects campaign era
+        rp.allowedYear = gOpts.intOption(OptionsConstants.ALLOWED_YEAR);
+        return rp;
     }
 
     public static ReconfigurationParameters generateParameters(ArrayList<Entity> ownTeamEntities,
@@ -1183,7 +1268,9 @@ public class TeamLoadOutGenerator {
             }
 
             // Flak: bump for any bombers, or fliers > 1/4th of enemy force
-            if (reconfigurationParameters.enemyBombers > castPropertyDouble("Defaults.Factors.mtFlakMinBombersExceedThreshold", 0.0)) {
+            if (reconfigurationParameters.enemyBombers > castPropertyDouble(
+                  "Defaults.Factors.mtFlakMinBombersExceedThreshold",
+                  0.0)) {
                 munitionWeightCollection.increaseFlakMunitions();
             }
             if (reconfigurationParameters.enemyFliers >=
@@ -1271,7 +1358,7 @@ public class TeamLoadOutGenerator {
                 munitionWeightCollection.decreaseGuidedMunitions();
                 munitionWeightCollection.increaseSeekingMunitions();
 
-                for (int i=0; i<Compute.log2(Math.max(2, (int) reconfigurationParameters.enemyECMCount)); i++) {
+                for (int i = 0; i < Compute.log2(Math.max(2, (int) reconfigurationParameters.enemyECMCount)); i++) {
                     munitionWeightCollection.increaseMunitions(new ArrayList<>(List.of("Anti-Radiation")));
                 }
             }
@@ -1291,7 +1378,9 @@ public class TeamLoadOutGenerator {
         // Section: Friendly capabilities
 
         // Guided munitions are worth exponentially more with guidance and supporting missile units
-        if (reconfigurationParameters.friendlyTAGs >= castPropertyDouble("Defaults.Factors.mtGuidedAmmoFriendlyTAGThreshold", 1.0) ||
+        if (reconfigurationParameters.friendlyTAGs >= castPropertyDouble(
+              "Defaults.Factors.mtGuidedAmmoFriendlyTAGThreshold",
+              1.0) ||
               reconfigurationParameters.friendlyNARCs >=
                     castPropertyDouble("Defaults.Factors.mtGuidedAmmoFriendlyNARCThreshold", 1.0)) {
 
@@ -1364,13 +1453,13 @@ public class TeamLoadOutGenerator {
     }
 
     public static void modifyIncendiaryLRMWeights(MunitionWeightCollection munitionWeightCollection) {
-        HashMap<String, Double> originalWeights = new HashMap(munitionWeightCollection.getLrmWeights());
+        HashMap<String, Double> originalWeights = new HashMap<>(munitionWeightCollection.getLrmWeights());
         double cutoff = castPropertyDouble("Defaults.Factors.mtMunitionWeightThreshold", 0.0);
         double incendiaryWeight = originalWeights.getOrDefault("Incendiary", 0.0);
 
         // If the weight for Incendiary, as a class, is above the cutoff, we should modify the Incendiary versions
         // of all LRM munitions (including Standard).
-        if ( incendiaryWeight > cutoff) {
+        if (incendiaryWeight > cutoff) {
             double oldWeight;
             double newWeight;
             String incendiaryType;
@@ -1386,14 +1475,15 @@ public class TeamLoadOutGenerator {
             }
         }
     }
+
     /**
-     * Apply global and specific modifiers to the generated weight values.
-     * This is where Overrides and Prohibitions are applied.
+     * Apply global and specific modifiers to the generated weight values. This is where Overrides and Prohibitions are
+     * applied.
      *
-     * @param reconfigurationParameters  Already Created ReconfigurationParameters instance
-     * @param munitionWeightCollection   Already Adjusted MunitionWeightCollection instance
-     * @param overrides                  From "Overides" section of YAML configuration file
-     * @param prohibited                 From "Prohibited" section of YAML configuration file
+     * @param reconfigurationParameters Already Created ReconfigurationParameters instance
+     * @param munitionWeightCollection  Already Adjusted MunitionWeightCollection instance
+     * @param overrides                 From "Overides" section of YAML configuration file
+     * @param prohibited                From "Prohibited" section of YAML configuration file
      */
     public static void applyModifiersToWeights(ReconfigurationParameters reconfigurationParameters,
           MunitionWeightCollection munitionWeightCollection, HashMap<String, Object> overrides,
@@ -1418,10 +1508,10 @@ public class TeamLoadOutGenerator {
 
         // Apply overrides and prohibitions now
         boolean clan = Faction.fromMMAbbr(reconfigurationParameters.friendlyFaction).isClan();
-        for (String weaponType: TeamLoadOutGenerator.TYPE_MAP.keySet()) {
+        for (String weaponType : TeamLoadOutGenerator.TYPE_MAP.keySet()) {
             HashMap<String, Double> weights = munitionWeightCollection.getMunitionWeights(weaponType);
-            for (String munition: weights.keySet()) {
-                String basePath = String.format("%s.%s.%s", weaponType, munition, (clan)? "Clan" : "IS");
+            for (String munition : weights.keySet()) {
+                String basePath = String.format("%s.%s.%s", weaponType, munition, (clan) ? "Clan" : "IS");
                 String factionPath = String.format("%s.%s", basePath, reconfigurationParameters.friendlyFaction);
                 if (prohibited != null && prohibited.contains(munition)) {
                     // Impossible to use
@@ -1515,63 +1605,66 @@ public class TeamLoadOutGenerator {
           ReconfigurationParameters reconfigurationParameters, @Nullable HashMap<String, Object> availMap) {
 
         // AvailMap lists how many bins of various munition types would be available to a given faction force at any
-        // given time.  If not provided, one will be generated.
+        // given time.
+        // If not provided, one will be generated.
+        // Generated availMap will also be scaled to account for unit size, availability, and load-out settings.
         // Pre-generating an availMap allows for modifying munition availability for one team/faction, e.g. for special
         // missions.
+        // Note: caller is responsible for calling scaleAvailabilityMap() on a pre-generated availMap, if desired.
         if (availMap == null) {
             availMap = generateValidMunitionsForFactionAndEra(faction);
-        }
 
-        // Increase or reduce availability of limited munitions depending on the total force count and faction quality
-        // Min and max factor are restricted by Defaults.Factors values from YAML.
-        double factor = Math.min(
-              castPropertyDouble("Defaults.Factors.maximumAvailFactor", 2.0),
-              Math.max(
-                    castPropertyDouble("Defaults.Factors.minimumAvailFactor", 0.25),
-                    (entities.size() / castPropertyDouble("Defaults.Factors.defaultForceSize", 36.0)) *
-                        (
-                              castPropertyDouble("Defaults.Factors.qualityRatingMultiplier", 1.0) *
-                              (reconfigurationParameters.friendlyQuality + 1.0) / 6.0
-                        )
-              )
-        );
-        scaleAvailabilityMap(availMap, factor);
+            // Increase or reduce availability of limited munitions depending on the total force count and faction quality
+            // Min and max factor are restricted by Defaults.Factors values from YAML.
+            double factor = Math.min(
+                  castPropertyDouble("Defaults.Factors.maximumAvailFactor", 2.0),
+                  Math.max(
+                        castPropertyDouble("Defaults.Factors.minimumAvailFactor", 0.25),
+                        (entities.size() / castPropertyDouble("Defaults.Factors.defaultForceSize", 36.0)) *
+                              (
+                                    castPropertyDouble("Defaults.Factors.qualityRatingMultiplier", 1.0) *
+                                          (reconfigurationParameters.friendlyQuality + 1.0) / 6.0
+                              )
+                  )
+            );
+            scaleAvailabilityMap(availMap, factor);
 
-        // For Pirate forces, assume fewer rounds per bin at lower quality levels, minimum 20%. If fill ratio is
-        // already set, leave it.
-        if (reconfigurationParameters.binFillPercent == UNSET_FILL_RATIO) {
-            if (reconfigurationParameters.isPirate) {
-                reconfigurationParameters.binFillPercent = (float) (Math.min(castPropertyDouble(
-                            "Defaults.Factors.pirateMaxAllowedBinFillRatio",
-                            1.0),
-                      Math.max(castPropertyDouble("Defaults.Factors.pirateMinAllowedBinFillRatio", 0.2),
-                            Math.random() / castPropertyDouble("Defaults.Factors.pirateRandomRangeDivisor", 4.0) +
-                                  (reconfigurationParameters.friendlyQuality /
-                                        castPropertyDouble("Defaults.Factors.pirateQualityDivisor", 8.0)))));
-            } else {
-                // If we get this far without setting the ratio, but are not pirates, reset to fill
-                reconfigurationParameters.binFillPercent = 1.0f;
+            // For Pirate forces, assume fewer rounds per bin at lower quality levels, minimum 20%. If fill ratio is
+            // already set, leave it.
+            if (reconfigurationParameters.binFillPercent == UNSET_FILL_RATIO) {
+                if (reconfigurationParameters.isPirate) {
+                    reconfigurationParameters.binFillPercent = (float) (Math.min(castPropertyDouble(
+                                "Defaults.Factors.pirateMaxAllowedBinFillRatio",
+                                1.0),
+                          Math.max(castPropertyDouble("Defaults.Factors.pirateMinAllowedBinFillRatio", 0.2),
+                                Math.random() / castPropertyDouble("Defaults.Factors.pirateRandomRangeDivisor", 4.0) +
+                                      (reconfigurationParameters.friendlyQuality /
+                                            castPropertyDouble("Defaults.Factors.pirateQualityDivisor", 8.0)))));
+                } else {
+                    // If we get this far without setting the ratio, but are not pirates, reset to fill
+                    reconfigurationParameters.binFillPercent = 1.0f;
+                }
             }
-        }
 
-        // Commented out until A2G Attack Errata are implemented. No need to allocate memory for something not in use.
-        // ArrayList<Entity> aeroSpaceUnits = new ArrayList<>();
-        for (Entity entity : entities) {
-            if (!entity.isAero()) {
-                // TODO: Will be used when A2G attack errata are implemented
-                //                aeroSpaceUnits.add(entity);
-                //           } else {
-                reconfigureEntity(entity, mt, availMap, reconfigurationParameters.binFillPercent);
+            // Commented out until A2G Attack Errata are implemented. No need to allocate memory for something not in use.
+            // ArrayList<Entity> aeroSpaceUnits = new ArrayList<>();
+            for (Entity entity : entities) {
+                if (!entity.isAero()) {
+                    // TODO: Will be used when A2G attack errata are implemented
+                    //                aeroSpaceUnits.add(entity);
+                    //           } else {
+                    reconfigureEntity(entity, mt, availMap, reconfigurationParameters.binFillPercent);
+                }
             }
-        }
 
-        populateAeroBombs(entities,
-              this.allowedYear,
-              reconfigurationParameters.groundMap ||
-                    reconfigurationParameters.enemyCount > reconfigurationParameters.enemyFliers,
-              reconfigurationParameters.friendlyQuality,
-              reconfigurationParameters.isPirate,
-              faction);
+            populateAeroBombs(entities,
+                  this.allowedYear,
+                  reconfigurationParameters.groundMap ||
+                        reconfigurationParameters.enemyCount > reconfigurationParameters.enemyFliers,
+                  reconfigurationParameters.friendlyQuality,
+                  reconfigurationParameters.isPirate,
+                  faction);
+        }
     }
 
     /**
@@ -1621,24 +1714,28 @@ public class TeamLoadOutGenerator {
           float binFillRatio) {
         // Create map of bin counts in unit by type
         HashMap<String, List<AmmoMounted>> binLists = new HashMap<>();
-        String techBase = (entity.isClan()) ? "CL" : "IS";
 
         // Populate map with _valid_, _available_ ammo
         for (AmmoMounted ammoBin : entity.getAmmo()) {
-            AmmoType aType = ammoBin.getType();
-            String sName = ("".equals(aType.getBaseName())) ? ammoBin.getType().getShortName() : aType.getBaseName();
+            // Group by the launcher's standard round, so an ATM HE bin is still an "ATM 6" bin
+            Vector<AmmoType> sameAmmoTypes = AmmoType.getMunitionsFor(ammoBin.getType().getAmmoType());
+            AmmoType standardRound = getStandardRound(ammoBin.getType(),
+                  (sameAmmoTypes == null) ? List.of() : sameAmmoTypes);
+            String standardRoundName = standardRound.getBaseName().isEmpty() ?
+                  standardRound.getShortName() :
+                  standardRound.getBaseName();
 
             // Store the actual bins under their types
             // This should probably allow for clan munitions, and use lowercasing
-            if (!binLists.containsKey(sName)) {
-                binLists.put(sName, new ArrayList<>());
+            if (!binLists.containsKey(standardRoundName)) {
+                binLists.put(standardRoundName, new ArrayList<>());
             }
-            binLists.get(sName).add(ammoBin);
+            binLists.get(standardRoundName).add(ammoBin);
         }
 
         // Iterate over each type and fill it with the requested ammo (as much as possible)
         for (String binName : binLists.keySet()) {
-            iterativelyLoadAmmo(entity, mt, availMap, binLists.get(binName), binName, techBase);
+            iterativelyLoadAmmo(entity, mt, availMap, binLists.get(binName), binName);
         }
 
         // Apply requested fill ratio to all final bin loadouts (between max fill and 0)
@@ -1654,7 +1751,7 @@ public class TeamLoadOutGenerator {
     protected void clampAmmoShots(Entity entity, float binFillRatio) {
         if (binFillRatio < 1.0f) {
             for (Mounted<AmmoType> ammo : entity.getAmmo()) {
-                int maxShots = ammo.getType().getShots();
+                int maxShots = hasConstructionShots(entity) ? ammo.getOriginalShots() : ammo.getType().getShots();
                 ammo.setShotsLeft(Math.min(maxShots, (int) Math.max(0, Math.ceil(binFillRatio * maxShots))));
             }
         }
@@ -1672,12 +1769,14 @@ public class TeamLoadOutGenerator {
      * @param munitionTree {@link MunitionTree} Ammo Tree
      * @param faction      Related Faction
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public void reconfigureAero(Entity entity, MunitionTree munitionTree, String faction) {
 
     }
     // endregion reconfigureAero
 
     // region iterativelyLoadAmmo
+
     /**
      * Manage loading ammo bins for a given type. Type can be designated by size (LRM-5) or generic (AC) Logic: Iterate
      * over list of priorities and fill the first as many times as requested. Repeat for 2nd...Nth ammo types. If more
@@ -1691,22 +1790,22 @@ public class TeamLoadOutGenerator {
      *                 tech level, advancement, etc.
      * @param binList  List of actual mounted ammo bins matching this type
      * @param binName  String bin type we are loading now
-     * @param techBase "CL" or "IS"
      */
     private void iterativelyLoadAmmo(Entity e, MunitionTree mt, HashMap<String, Object> availMap,
-          List<AmmoMounted> binList, String binName, String techBase) {
+          List<AmmoMounted> binList, String binName) {
         // Copy counts that we will update, otherwise mt entry gets edited permanently.
         HashMap<String, Integer> counts = new HashMap<>(mt.getCountsOfAmmunitionForKey(e.getFullChassis(),
               e.getModel(),
               e.getCrew().getName(0),
               binName));
         List<String> priorities = mt.getPriorityList(e.getFullChassis(), e.getModel(), e.getCrew().getName(0), binName);
+        logger.info("Munition autoconfig: {} {} bins, requested in order: {}", e.getDisplayName(), binName, priorities);
         // Track default type for filling in unfilled bins
         AmmoType defaultType = null;
         int defaultIdx = 0;
 
         // If the imperative is to use Random for every bin, we need a different Random for each bin
-        if (priorities.size() == 1 && priorities.get(0).contains("Random")) {
+        if (priorities.size() == 1 && priorities.getFirst().contains("Random")) {
             priorities = new ArrayList<>(Collections.nCopies(binList.size(), "Random"));
         }
 
@@ -1717,58 +1816,34 @@ public class TeamLoadOutGenerator {
             // If "Random", choose a random ammo type. Availability will be checked later.
             // If not trueRandom, only select from munitions that deal damage
 
-            String lookup = "";
-            boolean random = priorities.get(i).contains("Random");
-            String binType = (random) ? getRandomBin(binName, trueRandom) : priorities.get(i);
-            String subType = (binType.contains(" w/")) ? binType.substring(0, binType.indexOf(" w/")) : null;
-            Mounted<AmmoType> bin = binList.get(0);
-            AmmoType desired;
-            boolean available = false;
+            Mounted<AmmoType> bin = binList.getFirst();
 
-            // Load matching AmmoType
-            if (binType.toLowerCase().contains("standard")) {
-                lookup = "Standard";
-                desired = (AmmoType) EquipmentType.get(techBase + " " + binName + " " + "Ammo");
-                if (desired == null) {
-                    // Some ammo, like AC/XX ammo, is named funny
-                    desired = (AmmoType) EquipmentType.get(techBase + " Ammo " + binName);
-                }
-                if (desired == null) {
-                    // Incendiary ammo contains an additional sub-type string
-                    desired = (AmmoType) EquipmentType.get(techBase + " Ammo " + binName + subType);
-                }
-
-            } else {
-                // Get available munitions
-                Vector<AmmoType> vAllTypes = AmmoType.getMunitionsFor(bin.getType().getAmmoType());
-                if (vAllTypes == null) {
-                    continue;
-                }
-
-                // Make sure the desired munition type is available and valid
-                desired = vAllTypes.stream()
-                      .filter(m -> m.getInternalName().startsWith(techBase) &&
-                            m.getBaseName().contains(binName) &&
-                            m.getName().contains(binType) &&
-                            (subType == null || m.getName().contains(subType)))
-                      .findFirst()
-                      .orElse(null);
-                lookup = binType;
+            // Get available munitions
+            Vector<AmmoType> allRounds = AmmoType.getMunitionsFor(bin.getType().getAmmoType());
+            if (allRounds == null) {
+                continue;
             }
+
+            boolean random = priorities.get(i).contains("Random");
+            String binType = (random) ?
+                  getRandomLoadableMunition(e, binName, bin.getType(), allRounds, availMap) :
+                  priorities.get(i);
+
+            // Load matching AmmoType. Rounds are found from the bin's own standard round rather than built names, so
+            // a battle armor bin only takes battle armor rounds (TW p.229) and Clan bins find Clan rounds.
+            AmmoType desired = resolveRequestedRound(e, binType, bin.getType(), allRounds);
+            String lookup = getAvailabilityKey(desired, binType);
 
             // Does the lookup to see how many bins of the munition are available, and _if_
             // bins are available, remove one.
-            for (String key: availMap.keySet()) {
-                if (binName.contains(key)) {
-                    HashMap<String, Integer> availInts = (HashMap<String, Integer>) availMap.getOrDefault(key, null);
-                    available = (desired != null) && (availInts != null) && availInts.containsKey(lookup) &&
-                          availInts.get(lookup) > 0;
-                    if (available) {
-                        availInts.put(lookup, availInts.get(lookup) - 1);
-                    }
-                    break;
-                }
-            }
+            HashMap<String, Integer> availableCounts = getAvailabilityFor(binName, availMap);
+            boolean available = (desired != null)
+                  && (availableCounts != null)
+                  && (availableCounts.getOrDefault(lookup, 0) > 0);
+
+            logger.debug("Munition autoconfig: {} {} bin: {} requested -> {}", e.getDisplayName(), binName, binType,
+                  (desired == null) ? "no round this bin can load" :
+                        desired.getInternalName() + (available ? "" : " (not available)"));
 
             if (desired == null || !available) {
                 // Couldn't find a bin, move on to the next priority.
@@ -1788,7 +1863,7 @@ public class TeamLoadOutGenerator {
             }
 
             // Continue filling with this munition type until count is fulfilled or there are no more bins
-            while (counts.getOrDefault(binType, 0) > 0 && !binList.isEmpty()) {
+            while (available && counts.getOrDefault(binType, 0) > 0 && !binList.isEmpty()) {
                 try {
                     // fill one ammo bin with the requested ammo type
 
@@ -1803,11 +1878,15 @@ public class TeamLoadOutGenerator {
                         break;
                     }
                     // Apply ammo change
-                    binList.get(0).changeAmmoType(desired);
+                    loadBin(e, binList.getFirst(), desired);
+
+                    // Decrement available ammo bins and update availability
+                    availableCounts.put(lookup, availableCounts.get(lookup) - 1);
+                    available = availableCounts.get(lookup) > 0;
 
                     // Decrement count and remove bin from list
                     counts.put(binType, counts.get(binType) - 1);
-                    binList.remove(0);
+                    binList.removeFirst();
 
                 } catch (Exception ex) {
                     logger.debug("Error loading ammo bin!", ex);
@@ -1818,32 +1897,245 @@ public class TeamLoadOutGenerator {
 
         if (!(defaultType == null || binList.isEmpty())) {
             for (AmmoMounted bin : binList) {
-                bin.changeAmmoType(defaultType);
+                loadBin(e, bin, defaultType);
             }
         }
     }
 
     /**
-     * Select a random munition type that is a valid damaging ammo (for "random") or truly random valid ammo (for true
-     * random) for the bin type. IE "fléchette" is
+     * @param entity a unit carrying ammo
      *
-     * @param binName    Name of the Bin
-     * @param trueRandom If it needs to be a random type of ammo.
-     *
-     * @return A random munition type.
+     * @return {@code true} if the unit's bins hold a set number of shots chosen at construction rather than a full ton
      */
-    private static String getRandomBin(String binName, boolean trueRandom) {
-        String result = "";
-        for (String typeName : TYPE_LIST) {
-            if ((trueRandom || !UTILITY_MUNITIONS.contains(typeName)) &&
-                  (binName.toLowerCase().contains(typeName.toLowerCase()) ||
-                        typeName.toLowerCase().contains(binName.toLowerCase()))) {
-                List<String> tList = TYPE_MAP.get(typeName);
-                result = tList.get(new Random().nextInt(tList.size()));
-                break;
+    private static boolean hasConstructionShots(Entity entity) {
+        return entity.isBattleArmor() || entity.isProtoMek();
+    }
+
+    /**
+     * Loads a munition into an ammo bin. Battle armor and ProtoMeks carry a set number of shots chosen at
+     * construction, so their bins keep that count instead of taking the new munition's shots per ton (as the lobby's
+     * munition dialog does).
+     *
+     * @param entity   the unit that owns the bin
+     * @param bin      the ammo bin to load
+     * @param munition the munition to load into it
+     */
+    private static void loadBin(Entity entity, AmmoMounted bin, AmmoType munition) {
+        bin.changeAmmoType(munition);
+        if (hasConstructionShots(entity) && (bin.getOriginalShots() > 0)) {
+            bin.setShotsLeft(bin.getOriginalShots());
+        }
+        logger.info("Munition autoconfig: {} loaded {} ({} shots)", entity.getDisplayName(), munition.getName(),
+              bin.getBaseShotsLeft());
+    }
+
+    /**
+     * @param ammoType   a standard round, one of its munitions, or a sibling round such as ATM HE
+     * @param candidates all ammo of the same ammo type
+     *
+     * @return the standard round for the launcher the given ammo is loaded in
+     */
+    private static AmmoType getStandardRound(AmmoType ammoType, List<AmmoType> candidates) {
+        if (ammoType.getBaseAmmo() != null) {
+            return ammoType.getBaseAmmo();
+        }
+        if (ammoType.getMunitionType().contains(AmmoType.Munitions.M_STANDARD)) {
+            return ammoType;
+        }
+        for (AmmoType candidate : candidates) {
+            if (isSiblingRound(candidate, ammoType)
+                  && candidate.getMunitionType().contains(AmmoType.Munitions.M_STANDARD)) {
+                return candidate;
             }
         }
-        return result;
+        return ammoType;
+    }
+
+    /**
+     * ATM and iATM rounds such as HE and ER are separate rounds rather than munitions built on the standard round.
+     *
+     * @param candidate a possible round for the launcher
+     * @param round     a round the launcher already takes
+     *
+     * @return {@code true} if both are rounds of their own for the same launcher and size
+     */
+    private static boolean isSiblingRound(AmmoType candidate, AmmoType round) {
+        return (candidate.getBaseAmmo() == null)
+              && (candidate.getAmmoType() == round.getAmmoType())
+              && (candidate.getRackSize() == round.getRackSize())
+              && (candidate.hasFlag(AmmoType.F_BATTLEARMOR) == round.hasFlag(AmmoType.F_BATTLEARMOR))
+              && (candidate.getTechBase() == round.getTechBase());
+    }
+
+    /**
+     * Finds the munition matching a requested munition name. Only munitions built on the bin's own standard round, or
+     * sibling rounds such as ATM HE, qualify, so a battle armor SRM 4 bin never picks up a BattleMek SRM 4 munition and
+     * a Clan SRM 6 bin finds the Clan SRM 6 munitions.
+     *
+     * @param entity       the unit that owns the bin
+     * @param candidates   all ammo of the bin's ammo type
+     * @param binAmmoType  the ammo currently in the bin
+     * @param munitionName the requested munition name, e.g. "Inferno"
+     * @param subType      the munition name before " w/", or {@code null}
+     *
+     * @return the matching munition, or {@code null} if there is none
+     */
+    private @Nullable AmmoType findMunition(Entity entity, List<AmmoType> candidates, AmmoType binAmmoType,
+          String munitionName, @Nullable String subType) {
+        // Battle armor and ProtoMeks may only fire the missile munitions Total Warfare lists for them
+        boolean isBattleArmorOrProtoMek = entity.isBattleArmor() || entity.isProtoMek();
+        AmmoType standardRound = getStandardRound(binAmmoType, candidates);
+        TechBase binTechBase = standardRound.getTechBase();
+        if (binTechBase == TechBase.ALL) {
+            // Battle armor SRM rounds serve both tech bases and carry an IS and a Clan version of each munition
+            binTechBase = entity.isClan() ? TechBase.CLAN : TechBase.IS;
+        }
+        for (AmmoType candidate : candidates) {
+            // The round itself must be allowed in this game, as the lobby's munition dialog checks it; e.g. the
+            // unofficial Clan Tandem-Charge round is not allowed at Experimental
+            if (!isLegalInThisGame(candidate, entity)) {
+                continue;
+            }
+            boolean matchesTechBase = (candidate.getTechBase() == TechBase.ALL)
+                  || (candidate.getTechBase() == binTechBase);
+            boolean isMunition = (candidate.getBaseAmmo() == standardRound)
+                  && candidate.getName().contains(munitionName)
+                  && ((subType == null) || candidate.getName().contains(subType));
+            // Sibling round names put the munition first ("High-Explosive ATM/6 Ammo"); the short name ends with it
+            boolean isSibling = (candidate != standardRound)
+                  && isSiblingRound(candidate, standardRound)
+                  && candidate.getShortName().endsWith(" " + munitionName);
+            boolean isAllowedForUnit = !isBattleArmorOrProtoMek
+                  || AmmoType.isAllowedForBattleArmorAndProtoMeks(candidate);
+            if (matchesTechBase && isAllowedForUnit && (isMunition || isSibling)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Applies the same tech level, year and tech base test the lobby's munition dialog uses, so autoconfig never loads
+     * a round the player could not choose by hand.
+     *
+     * @param round  the round to check
+     * @param entity the unit that would load it
+     *
+     * @return {@code true} if the round is allowed in this game for this unit
+     */
+    private boolean isLegalInThisGame(AmmoType round, Entity entity) {
+        if (eraBasedTechLevel) {
+            return round.isLegal(allowedYear, legalLevel, entity.isClan(), entity.isMixedTech(), showExtinct);
+        }
+        boolean allowMixedAmmo = entity.isMixedTech()
+              || gameOptions.booleanOption(OptionsConstants.ALLOWED_ALL_AMMO_MIXED_TECH);
+        boolean canUseInnerSphereAmmo = allowMixedAmmo || !entity.isClan();
+        boolean canUseClanAmmo = allowMixedAmmo || entity.isClan();
+        boolean isClanAccessible = round.isClan() || round.isMixedTech();
+        boolean isInnerSphereAccessible = !round.isClan() || round.isMixedTech();
+        boolean canUseRound = (canUseInnerSphereAmmo && isInnerSphereAccessible)
+              || (canUseClanAmmo && isClanAccessible);
+        return (round.getStaticTechLevel().ordinal() <= legalLevel.ordinal()) && canUseRound;
+    }
+
+    /**
+     * @param binName a bin name such as "SRM 4" or "iATM 6"
+     *
+     * @return the {@link #TYPE_LIST} entry for the bin; the longest match wins, so "iATM 6" is iATM rather than ATM
+     */
+    private static @Nullable String getWeaponTypeName(String binName) {
+        String lowerBinName = binName.toLowerCase();
+        String bestMatch = null;
+        for (String typeName : TYPE_LIST) {
+            String lowerTypeName = typeName.toLowerCase();
+            boolean matches = lowerBinName.contains(lowerTypeName) || lowerTypeName.contains(lowerBinName);
+            if (matches && ((bestMatch == null) || (typeName.length() > bestMatch.length()))) {
+                bestMatch = typeName;
+            }
+        }
+        return bestMatch;
+    }
+
+    /**
+     * @param binName  a bin name such as "SRM 4"
+     * @param availMap munition availability by weapon type
+     *
+     * @return the munition availability counts for the bin's weapon type, or {@code null} if there are none
+     */
+    @SuppressWarnings("unchecked")
+    private static @Nullable HashMap<String, Integer> getAvailabilityFor(String binName,
+          HashMap<String, Object> availMap) {
+        String typeName = getWeaponTypeName(binName);
+        return (typeName == null) ? null : (HashMap<String, Integer>) availMap.get(typeName);
+    }
+
+    /**
+     * Finds the round a bin should load for a requested munition name.
+     *
+     * @param entity       the unit that owns the bin
+     * @param munitionName the requested munition name, e.g. "Standard", "Inferno" or "Semi-Guided w/ Incendiary"
+     * @param binAmmoType  the ammo currently in the bin
+     * @param candidates   all ammo of the bin's ammo type
+     *
+     * @return the round to load, or {@code null} if the bin cannot load the requested munition
+     */
+    private @Nullable AmmoType resolveRequestedRound(Entity entity, String munitionName, AmmoType binAmmoType,
+          List<AmmoType> candidates) {
+        if (munitionName.toLowerCase().contains("standard")) {
+            return getStandardRound(binAmmoType, candidates);
+        }
+        String subType = munitionName.contains(" w/") ? munitionName.substring(0, munitionName.indexOf(" w/")) : null;
+        return findMunition(entity, candidates, binAmmoType, munitionName, subType);
+    }
+
+    /**
+     * The availability list uses mutator names without weapon type / rack size values or the "(Clan) " prefix.
+     *
+     * @param round        the round found for the request, or {@code null}
+     * @param munitionName the requested munition name
+     *
+     * @return the availability list key for the round
+     */
+    private static String getAvailabilityKey(@Nullable AmmoType round, String munitionName) {
+        if (munitionName.toLowerCase().contains("standard")) {
+            return "Standard";
+        }
+        if ((round != null) && (round.getMutatorName() != null) && !round.getMutatorName().isEmpty()) {
+            return round.getMutatorName().replace(CLAN_MUTATOR_PREFIX, "");
+        }
+        return munitionName;
+    }
+
+    /**
+     * Picks a random munition the bin can actually load and that is still available. Unless "Truly Random" is set,
+     * only damaging munitions are considered (utility rounds such as Smoke are skipped).
+     *
+     * @param entity      the unit that owns the bin
+     * @param binName     the bin name, e.g. "SRM 4"
+     * @param binAmmoType the ammo currently in the bin
+     * @param candidates  all ammo of the bin's ammo type
+     * @param availMap    munition availability by weapon type
+     *
+     * @return a munition name to request; "Standard" if nothing else can be loaded
+     */
+    private String getRandomLoadableMunition(Entity entity, String binName, AmmoType binAmmoType,
+          List<AmmoType> candidates, HashMap<String, Object> availMap) {
+        String typeName = getWeaponTypeName(binName);
+        HashMap<String, Integer> availableCounts = getAvailabilityFor(binName, availMap);
+        if ((typeName == null) || (availableCounts == null)) {
+            return "Standard";
+        }
+        List<String> loadable = new ArrayList<>();
+        for (String munitionName : TYPE_MAP.get(typeName)) {
+            if (!trueRandom && UTILITY_MUNITIONS.contains(munitionName)) {
+                continue;
+            }
+            AmmoType round = resolveRequestedRound(entity, munitionName, binAmmoType, candidates);
+            if ((round != null) && (availableCounts.getOrDefault(getAvailabilityKey(round, munitionName), 0) > 0)) {
+                loadable.add(munitionName);
+            }
+        }
+        return loadable.isEmpty() ? "Standard" : loadable.get(Compute.randomInt(loadable.size()));
     }
     // endregion iterativelyLoadAmmo
 
@@ -1868,7 +2160,7 @@ public class TeamLoadOutGenerator {
                 if (!curEntity.getIndividualWeaponList().isEmpty()) {
                     bomberList.add(curEntity);
                 } else {
-                    bomberList.add(0, curEntity);
+                    bomberList.addFirst(curEntity);
                 }
             }
         }
@@ -1879,9 +2171,9 @@ public class TeamLoadOutGenerator {
 
         // Some bombers may not be loaded; calculate percentage of total to equip
         int maxBombers = Math.min((int) Math.ceil(((castPropertyInt(
-              "Defaults.Bombs.percentBombersToEquipMin", 40) +
+              "Defaults.Bombs.percentBombersToEquipMin", 10) +
               Compute.randomInt(castPropertyInt("Defaults.Bombs.percentBombersToEquipRange",
-                    60))) / 100.0) * bomberList.size()), bomberList.size());
+                    20))) / 100.0) * bomberList.size()), bomberList.size());
         int numBombers = 0;
 
         Map<Integer, BombLoadout> bombsByCarrier = new HashMap<>();
@@ -1924,7 +2216,8 @@ public class TeamLoadOutGenerator {
             }
             maxLoad = Math.min((int) Math.floor(curBomber.getWeight() /
                         castPropertyDouble("Defaults.Bombs.maxBomberLoadFactorDivisor", 5.0)),
-                  (curBomber.getWalkMP() - minThrust) * castPropertyInt("Defaults.Bombs.maxBomberLoadThrustDiffFactor", 5));
+                  (curBomber.getWalkMP() - minThrust) * castPropertyInt("Defaults.Bombs.maxBomberLoadThrustDiffFactor",
+                        5));
 
             // Get a random percentage (default 40 ~ 90) of the maximum bomb load for armed entities
             if (!isUnarmed) {
@@ -1971,7 +2264,8 @@ public class TeamLoadOutGenerator {
           boolean forceHasGuided) {
         // Load ordnance onto units. If there is guided ordnance present then randomly add some TAG pods to those
         // without the guided ordnance.
-        int tagCount = Math.min(bomberList.size(), Compute.randomInt(castPropertyInt("Defaults.Bombs.bombersToAddTagMaxCount", 3)));
+        int tagCount = Math.min(bomberList.size(),
+              Compute.randomInt(castPropertyInt("Defaults.Bombs.bombersToAddTagMaxCount", 3)));
         for (int i = 0; i < bomberList.size(); i++) {
             Entity curBomber = bomberList.get(i);
 
@@ -2143,8 +2437,8 @@ public class TeamLoadOutGenerator {
                       BombTypeEnum.RL :
                       Compute.randomInt(castPropertyInt("Defaults.Bombs.ReplacementIntRange", 2)) <=
                             castPropertyInt("Defaults.Bombs.ReplacementRLThreshold", 0) ?
-                            BombTypeEnum.RL :
-                            BombTypeEnum.HE;
+                      BombTypeEnum.RL :
+                      BombTypeEnum.HE;
                 if (workingBombMap.containsKey(replacementBomb)) {
                     workingBombMap.put(replacementBomb, bombMap.get(curBombType) + workingBombMap.get(replacementBomb));
                 } else {
@@ -2172,7 +2466,8 @@ public class TeamLoadOutGenerator {
 
         if (!ordnanceIDs.isEmpty() && !ordnanceRandomWeights.isEmpty() && completeWeight != 0) {
             for (int curLoad = 0;
-                  curLoad < bombUnits && loopSafety < castPropertyInt("Defaults.Bombs.maxBombApplicationLoopCount", 10); ) {
+                  curLoad < bombUnits && loopSafety < castPropertyInt("Defaults.Bombs.maxBombApplicationLoopCount",
+                        10); ) {
 
                 // Randomly get the ordnance type
                 randomThreshold = (Compute.randomInt(
@@ -2244,7 +2539,9 @@ public class TeamLoadOutGenerator {
                     if (airOnly) {
                         bombLoad.addBombs(BombTypeEnum.RL, 1);
                     } else {
-                        BombTypeEnum replacementBomb = Compute.randomInt(castPropertyInt("Defaults.Bombs.ReplacementIntRange", 2))
+                        BombTypeEnum replacementBomb = Compute.randomInt(castPropertyInt(
+                              "Defaults.Bombs.ReplacementIntRange",
+                              2))
                               <=
                               castPropertyInt("Defaults.Bombs.ReplacementRLThreshold", 0) ?
                               BombTypeEnum.RL :

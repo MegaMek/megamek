@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2016-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2016-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -45,6 +45,7 @@ import megamek.client.ui.widget.IndexedRadioButton;
 import megamek.common.LosEffects;
 import megamek.common.ToHitData;
 import megamek.common.battleArmor.BattleArmor;
+import megamek.common.compute.AimedShotLocations;
 import megamek.common.compute.Compute;
 import megamek.common.compute.ComputeSideTable;
 import megamek.common.enums.AimingMode;
@@ -53,9 +54,9 @@ import megamek.common.equipment.WeaponMounted;
 import megamek.common.units.Entity;
 import megamek.common.units.LargeSupportTank;
 import megamek.common.units.Mek;
-import megamek.common.units.ProtoMek;
 import megamek.common.units.SuperHeavyTank;
 import megamek.common.units.Tank;
+import megamek.common.units.Targetable;
 
 public class AimedShotHandler implements ActionListener, ItemListener {
     private final FiringDisplay firingDisplay;
@@ -126,8 +127,6 @@ public class AimedShotHandler implements ActionListener, ItemListener {
                 if (side == ToHitData.SIDE_FRONT) {
                     aimingAt = Tank.LOC_FRONT;
                 }
-            } else if (this.firingDisplay.getTarget() instanceof ProtoMek) {
-                aimingAt = ProtoMek.LOC_TORSO;
             } else if (this.firingDisplay.getTarget() instanceof BattleArmor) {
                 aimingAt = BattleArmor.LOC_TROOPER_1;
             } else {
@@ -148,7 +147,7 @@ public class AimedShotHandler implements ActionListener, ItemListener {
         }
     }
 
-    private boolean[] createEnabledMask(int length) {
+    boolean[] createEnabledMask(int length) {
         boolean[] mask = new boolean[length];
 
         Arrays.fill(mask, true);
@@ -255,58 +254,56 @@ public class AimedShotHandler implements ActionListener, ItemListener {
             }
         }
 
-        // remove main gun on protos that don't have one
-        if (this.firingDisplay.getTarget() instanceof ProtoMek) {
-            if (!((ProtoMek) this.firingDisplay.getTarget()).hasMainGun()) {
-                mask[ProtoMek.LOC_MAIN_GUN] = false;
-            }
-        }
-
         // remove squad location on BAs
         // also remove dead troopers
         if (this.firingDisplay.getTarget() instanceof BattleArmor) {
             mask[BattleArmor.LOC_SQUAD] = false;
         }
 
-        // remove locations hidden by partial cover
-        if ((partialCover & LosEffects.COVER_HORIZONTAL) != 0) {
-            mask[Mek.LOC_LEFT_LEG] = false;
-            mask[Mek.LOC_RIGHT_LEG] = false;
-        }
-        if (side == ToHitData.SIDE_FRONT) {
-            if ((partialCover & LosEffects.COVER_LOW_LEFT) != 0) {
+        // Partial cover hides a Mek's legs, arms and torsos, and the indexes below are Mek locations. A tank or a
+        // battle armor squad in cover (a short building, partial water) has fewer locations and none of them are
+        // hidden, so the cover rules apply to Meks only.
+        if (this.firingDisplay.getTarget() instanceof Mek) {
+            if ((partialCover & LosEffects.COVER_HORIZONTAL) != 0) {
+                mask[Mek.LOC_LEFT_LEG] = false;
                 mask[Mek.LOC_RIGHT_LEG] = false;
             }
-            if ((partialCover & LosEffects.COVER_LOW_RIGHT) != 0) {
-                mask[Mek.LOC_LEFT_LEG] = false;
+            if (side == ToHitData.SIDE_FRONT) {
+                if ((partialCover & LosEffects.COVER_LOW_LEFT) != 0) {
+                    mask[Mek.LOC_RIGHT_LEG] = false;
+                }
+                if ((partialCover & LosEffects.COVER_LOW_RIGHT) != 0) {
+                    mask[Mek.LOC_LEFT_LEG] = false;
+                }
+                if ((partialCover & LosEffects.COVER_LEFT) != 0) {
+                    mask[Mek.LOC_RIGHT_ARM] = false;
+                    mask[Mek.LOC_RIGHT_TORSO] = false;
+                }
+                if ((partialCover & LosEffects.COVER_RIGHT) != 0) {
+                    mask[Mek.LOC_LEFT_ARM] = false;
+                    mask[Mek.LOC_LEFT_TORSO] = false;
+                }
+            } else {
+                if ((partialCover & LosEffects.COVER_LOW_LEFT) != 0) {
+                    mask[Mek.LOC_LEFT_LEG] = false;
+                }
+                if ((partialCover & LosEffects.COVER_LOW_RIGHT) != 0) {
+                    mask[Mek.LOC_RIGHT_LEG] = false;
+                }
+                if ((partialCover & LosEffects.COVER_LEFT) != 0) {
+                    mask[Mek.LOC_LEFT_ARM] = false;
+                    mask[Mek.LOC_LEFT_TORSO] = false;
+                }
+                if ((partialCover & LosEffects.COVER_RIGHT) != 0) {
+                    mask[Mek.LOC_RIGHT_ARM] = false;
+                    mask[Mek.LOC_RIGHT_TORSO] = false;
+                }
             }
-            if ((partialCover & LosEffects.COVER_LEFT) != 0) {
-                mask[Mek.LOC_RIGHT_ARM] = false;
-                mask[Mek.LOC_RIGHT_TORSO] = false;
-            }
-            if ((partialCover & LosEffects.COVER_RIGHT) != 0) {
-                mask[Mek.LOC_LEFT_ARM] = false;
-                mask[Mek.LOC_LEFT_TORSO] = false;
-            }
-        } else {
-            if ((partialCover & LosEffects.COVER_LOW_LEFT) != 0) {
-                mask[Mek.LOC_LEFT_LEG] = false;
-            }
-            if ((partialCover & LosEffects.COVER_LOW_RIGHT) != 0) {
-                mask[Mek.LOC_RIGHT_LEG] = false;
-            }
-            if ((partialCover & LosEffects.COVER_LEFT) != 0) {
-                mask[Mek.LOC_LEFT_ARM] = false;
-                mask[Mek.LOC_LEFT_TORSO] = false;
-            }
-            if ((partialCover & LosEffects.COVER_RIGHT) != 0) {
-                mask[Mek.LOC_RIGHT_ARM] = false;
-                mask[Mek.LOC_RIGHT_TORSO] = false;
-            }
+
         }
 
-        if (aimingMode.isTargetingComputer()) {
-            // Can't target head with targeting computer.
+        if (aimingMode.isTargetingComputer() && (firingDisplay.getTarget() instanceof Mek)) {
+            // Can't target head with targeting computer (TW p.143).
             mask[Mek.LOC_HEAD] = false;
         }
         return mask;
@@ -367,21 +364,16 @@ public class AimedShotHandler implements ActionListener, ItemListener {
     public void setAimingMode() {
         boolean allowAim;
 
-        // BA cannot use aimed shots - their anti-mek attacks (swarm/leg) don't support
-        // aimed shots, and EI's +2 aimed shot penalty makes it impractical for ranged weapons.
-        // This prevents the confusing aimed shot dialog from appearing for BA.
+        // Any unit type may aim at an immobile target, battle armor included (TW p.110). Which weapons may aim is
+        // decided per weapon in Compute.allowAimedShotWith().
         Entity attacker = this.firingDisplay.currentEntity();
-        if (attacker instanceof BattleArmor) {
-            aimingMode = AimingMode.NONE;
-            return;
-        }
 
-        // TC against a mek
+        // TC against a mek, tank or battle armor. Not against a ProtoMek: they are too small for a targeting
+        // computer to pick a hit location, though the TC's usual -1 still applies (TW p.185).
         allowAim = ((this.firingDisplay.getTarget() != null) && (attacker != null)
               && attacker.hasAimModeTargComp() && ((this.firingDisplay.getTarget() instanceof Mek)
               || (this.firingDisplay.getTarget() instanceof Tank)
-              || (this.firingDisplay.getTarget() instanceof BattleArmor)
-              || (this.firingDisplay.getTarget() instanceof ProtoMek)));
+              || (this.firingDisplay.getTarget() instanceof BattleArmor)));
         if (allowAim) {
             aimingMode = AimingMode.TARGETING_COMPUTER;
             return;
@@ -405,6 +397,35 @@ public class AimedShotHandler implements ActionListener, ItemListener {
      */
     public boolean isAimingAtLocation() {
         return aimingAt != Entity.LOC_NONE;
+    }
+
+    /**
+     * @param weapon the weapon about to fire
+     *
+     * @return {@code true} if a location is selected and the weapon can reach it (a leg attack only reaches legs)
+     */
+    public boolean isAimingAtLocationFor(WeaponMounted weapon) {
+        return isAimingAtLocation()
+              && AimedShotLocations.canAimAt(weapon.getEntity(), weapon.getType(), firingDisplay.getTarget(), aimingAt);
+    }
+
+    /**
+     * Enables the dialog's locations that the weapon can aim at, or none if no location is selected or the weapon
+     * cannot make an aimed shot.
+     *
+     * @param weapon the selected weapon
+     */
+    public void setEnableFor(WeaponMounted weapon) {
+        if (asd == null) {
+            return;
+        }
+        if (!isAimingAtLocation() || !allowAimedShotWith(weapon)) {
+            asd.setEnableAll(false);
+            return;
+        }
+        Targetable target = firingDisplay.getTarget();
+        asd.setEnableWhere(location -> AimedShotLocations.canAimAt(weapon.getEntity(), weapon.getType(), target,
+              location));
     }
 
     /**

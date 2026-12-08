@@ -34,8 +34,6 @@
 
 package megamek.common.weapons.handlers;
 
-import static java.lang.Math.floor;
-
 import java.io.Serial;
 
 import megamek.common.RangeType;
@@ -86,15 +84,15 @@ public class AmmoBayWeaponHandler extends BayWeaponHandler {
         for (WeaponMounted bayW : weapon.getBayWeapons()) {
             // check the currently loaded ammo
             AmmoMounted bayWAmmo = bayW.getLinkedAmmo();
-            if (null == bayWAmmo || bayWAmmo.getUsableShotsLeft() < 1) {
+            if (bayWAmmo == null || bayWAmmo.getUsableShotsLeft() < 1) {
                 // try loading something else
                 weaponEntity.loadWeaponWithSameAmmo(bayW);
                 bayWAmmo = bayW.getLinkedAmmo();
             }
-            if (!bayW.isBreached()
-                  && !bayW.isDestroyed()
+            if (bayW.isOperable()
                   && !bayW.isJammed()
                   && bayWAmmo != null
+                  && bayWAmmo.getUsableShotsLeft() > 0
                   && weaponEntity.getTotalAmmoOfType(bayWAmmo.getType()) >= bayW.getCurrentShots()) {
                 WeaponType bayWType = bayW.getType();
                 // need to cycle through weapons and add av
@@ -112,30 +110,30 @@ public class AmmoBayWeaponHandler extends BayWeaponHandler {
                 }
                 current_av = updateAVForAmmo(current_av, ammoType, bayWType,
                       range, bayW.getEquipmentNum());
-                av = av + current_av;
                 // now use the ammo that we had loaded
                 if (current_av > 0) {
                     int shots = bayW.getCurrentShots();
                     for (int i = 0; i < shots; i++) {
-                        if (null == bayWAmmo
-                              || bayWAmmo.getUsableShotsLeft() < 1) {
+                        if (bayWAmmo == null
+                            || bayWAmmo.getUsableShotsLeft() < 1) {
                             // try loading something else
                             weaponEntity.loadWeaponWithSameAmmo(bayW);
                             bayWAmmo = bayW.getLinkedAmmo();
                         }
-                        if (null != bayWAmmo) {
+                        if (bayWAmmo != null && bayWAmmo.getUsableShotsLeft() > 0) {
                             bayWAmmo.setShotsLeft(bayWAmmo.getBaseShotsLeft() - 1);
                         }
                     }
+                    av += firedWeaponAttackValue(bayW, current_av);
                 }
             }
         }
-        if (bDirect) {
-            av = Math.min(av + (int) floor(toHit.getMoS() / 3.0), av * 2);
-        }
-        av = applyGlancingBlowModifier(av, false);
-        av = (int) Math.floor(getBracketingMultiplier() * av);
-        return (int) Math.ceil(av);
+        return bayAttackValue(av);
+    }
+
+    /** Physical attack value contributed by a member that fired at this range. */
+    protected double firedWeaponAttackValue(WeaponMounted member, double ammoAV) {
+        return ammoAV;
     }
 
     /*

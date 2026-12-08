@@ -40,10 +40,10 @@ import static megamek.common.units.Terrains.ROUGH;
 import static megamek.common.units.Terrains.RUBBLE;
 import static megamek.common.units.Terrains.SWAMP;
 
+import jakarta.annotation.Nullable;
 import megamek.client.ui.Messages;
 import megamek.common.Hex;
 import megamek.common.ToHitData;
-import megamek.common.annotations.Nullable;
 import megamek.common.equipment.Mounted;
 import megamek.common.equipment.WeaponMounted;
 import megamek.common.equipment.WeaponType;
@@ -73,7 +73,7 @@ class ComputeAbilityMods {
             toHit.addModifier(+1, Messages.getString("WeaponAttackAction.SensorGhosts"));
         }
 
-        if (null != weapon) {
+        if (weapon != null) {
 
             // Flat -1 for Accurate Weapon
             if (weapon.hasQuirk(OptionsConstants.QUIRK_WEAPON_POS_ACCURATE)) {
@@ -116,22 +116,6 @@ class ComputeAbilityMods {
 
         if (weapon != null) {
             WeaponType weaponType = weapon.getType();
-
-            // Unofficial weapon class specialist - Does not have an unspecialized penalty
-            if (attacker.hasAbility(OptionsConstants.UNOFFICIAL_GUNNERY_LASER)
-                  && weaponType.hasFlag(WeaponType.F_ENERGY)) {
-                toHit.addModifier(-1, Messages.getString("WeaponAttackAction.GunLSkill"));
-            }
-
-            if (attacker.hasAbility(OptionsConstants.UNOFFICIAL_GUNNERY_BALLISTIC)
-                  && weaponType.hasFlag(WeaponType.F_BALLISTIC)) {
-                toHit.addModifier(-1, Messages.getString("WeaponAttackAction.GunBSkill"));
-            }
-
-            if (attacker.hasAbility(OptionsConstants.UNOFFICIAL_GUNNERY_MISSILE)
-                  && weaponType.hasFlag(WeaponType.F_MISSILE)) {
-                toHit.addModifier(-1, Messages.getString("WeaponAttackAction.GunMSkill"));
-            }
 
             // Is the pilot a weapon specialist?
             if ((weaponType instanceof BayWeapon) && isSpecialistForAllBayWeapons(attacker, weapon)) {
@@ -258,7 +242,7 @@ class ComputeAbilityMods {
 
     static void processDefenderSPAs(ToHitData toHit, Entity attacker, Entity target, Game game) {
 
-        if (null == target) {
+        if (target == null) {
             return;
         }
 

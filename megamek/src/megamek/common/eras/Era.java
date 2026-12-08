@@ -48,9 +48,9 @@ import java.util.Set;
 import java.util.stream.Stream;
 import javax.swing.ImageIcon;
 
+import jakarta.annotation.Nullable;
 import megamek.codeUtilities.StringUtility;
 import megamek.common.Configuration;
-import megamek.common.annotations.Nullable;
 import megamek.common.util.ImageUtil;
 import megamek.common.util.fileUtils.MegaMekFile;
 import megamek.logging.MMLogger;
@@ -121,6 +121,7 @@ public final class Era {
     }
 
     /** @return True when this Era is part of the Succession Wars. */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public boolean isSuccessionWars() {
         return hasAnyFlagOf(EARLY_SUCCESSION_WARS, LATE_SUCCESSION_WARS_LOSTECH, LATE_SUCCESSION_WARS_RENAISSANCE);
     }
@@ -131,6 +132,7 @@ public final class Era {
     }
 
     /** @return True when the given date is part of this era. */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public boolean isThisEra(LocalDate date) {
         return Eras.isThisEra(date, this);
     }
@@ -145,6 +147,7 @@ public final class Era {
     /**
      * @return True when this is the last Era (it has no end date in the xml file).
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public boolean isFirstEra() {
         return Eras.isFirstEra(this);
     }

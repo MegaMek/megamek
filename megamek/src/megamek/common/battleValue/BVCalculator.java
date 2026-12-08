@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2022-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -35,24 +35,23 @@ package megamek.common.battleValue;
 import static megamek.client.ui.clientGUI.calculationReport.CalculationReport.formatForReport;
 
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.Objects;
 import java.util.function.Predicate;
 
 import megamek.client.ui.clientGUI.calculationReport.CalculationReport;
 import megamek.client.ui.clientGUI.calculationReport.DummyCalculationReport;
-import megamek.codeUtilities.MathUtility;
 import megamek.common.MPCalculationSetting;
 import megamek.common.battleArmor.BattleArmor;
+import megamek.common.battlefieldSupport.BattlefieldSupportAsset;
 import megamek.common.compute.Compute;
 import megamek.common.equipment.*;
 import megamek.common.equipment.AmmoType.AmmoTypeEnum;
 import megamek.common.equipment.enums.BombType;
 import megamek.common.equipment.enums.BombType.BombTypeEnum;
+import megamek.common.game.Game;
 import megamek.common.options.OptionsConstants;
 import megamek.common.units.*;
 import megamek.common.weapons.bayWeapons.BayWeapon;
@@ -74,6 +73,7 @@ public abstract class BVCalculator {
     protected CalculationReport bvReport;
     protected boolean ignoreC3;
     protected boolean ignoreSkill;
+    protected boolean ignoreTAG;
 
     protected int runMP;
     protected int jumpMP;
@@ -100,31 +100,22 @@ public abstract class BVCalculator {
     }
 
     public static BVCalculator getBVCalculator(Entity entity) {
-        if (entity instanceof Mek) {
-            return new MekBVCalculator(entity);
-        } else if (entity instanceof ProtoMek) {
-            return new ProtoMekBVCalculator(entity);
-        } else if (entity instanceof BattleArmor) {
-            return new BattleArmorBVCalculator(entity);
-        } else if (entity instanceof Infantry) {
-            return new InfantryBVCalculator(entity);
-        } else if (entity instanceof Warship) {
-            return new WarShipBVCalculator(entity);
-        } else if (entity instanceof Jumpship) {
-            return new JumpShipBVCalculator(entity);
-        } else if (entity instanceof Dropship) {
-            return new DropShipBVCalculator(entity);
-        } else if (entity instanceof Aero) {
-            return new AeroBVCalculator(entity);
-        } else if (entity instanceof GunEmplacement) {
-            return new GunEmplacementBVCalculator(entity);
-        } else if (entity instanceof HandheldWeapon) {
-            return new HandheldWeaponBVCalculator(entity);
-        } else if (entity instanceof AbstractBuildingEntity) {
-            return new AbstractBuildingEntityBVCalculator(entity);
-        } else { // Tank
-            return new CombatVehicleBVCalculator(entity);
-        }
+        return switch (entity) {
+            case Mek ignored -> new MekBVCalculator(entity);
+            case ProtoMek ignored -> new ProtoMekBVCalculator(entity);
+            case BattleArmor ignored -> new BattleArmorBVCalculator(entity);
+            case Infantry ignored -> new InfantryBVCalculator(entity);
+            case Warship ignored -> new WarShipBVCalculator(entity);
+            case Jumpship ignored -> new JumpShipBVCalculator(entity);
+            case Dropship ignored -> new DropShipBVCalculator(entity);
+            case Aero ignored -> new AeroBVCalculator(entity);
+            case GunEmplacement ignored -> new GunEmplacementBVCalculator(entity);
+            case HandheldWeapon ignored -> new HandheldWeaponBVCalculator(entity);
+            case AbstractBuildingEntity ignored -> new AbstractBuildingEntityBVCalculator(entity);
+            case BattlefieldSupportAsset ignored -> new BattlefieldSupportAssetBVCalculator(entity);
+            case null, default ->  // Tank
+                  new CombatVehicleBVCalculator(entity);
+        };
     }
 
     /**
@@ -137,7 +128,7 @@ public abstract class BVCalculator {
      * @return The newly calculated battle value.
      */
     public int calculateBV(boolean ignoreC3, boolean ignoreSkill) {
-        return calculateBV(ignoreC3, ignoreSkill, new DummyCalculationReport());
+        return calculateBV(ignoreC3, ignoreSkill, false, new DummyCalculationReport());
     }
 
     /**
@@ -151,8 +142,25 @@ public abstract class BVCalculator {
      * @return The newly calculated battle value.
      */
     public int calculateBV(boolean ignoreC3, boolean ignoreSkill, CalculationReport bvReport) {
+        return calculateBV(ignoreC3, ignoreSkill, false, bvReport);
+    }
+
+    /**
+     * Calculate and return the current battle value of the entity of this calculator. Depending on the parameters C3
+     * bonuses, pilot skill and/or the TAG force bonus may be removed from the calculation. The given report is filled
+     * in.
+     *
+     * @param ignoreC3    When true, the force bonus for C3 connections is not added.
+     * @param ignoreSkill When true, the pilot skill (including MD) is not factored in.
+     * @param ignoreTAG   When true, the force bonus for friendly guided munitions (TAG/homing) is not added.
+     * @param bvReport    The report to fill in with the calculation.
+     *
+     * @return The newly calculated battle value.
+     */
+    public int calculateBV(boolean ignoreC3, boolean ignoreSkill, boolean ignoreTAG, CalculationReport bvReport) {
         this.ignoreC3 = ignoreC3;
         this.ignoreSkill = ignoreSkill;
+        this.ignoreTAG = ignoreTAG;
         calculateBaseBV(bvReport);
         adjustBV();
         return (int) Math.round(adjustedBV);
@@ -164,6 +172,7 @@ public abstract class BVCalculator {
      *
      * @return The newly calculated base unit battle value.
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public int calculateBaseBV() {
         return calculateBaseBV(new DummyCalculationReport());
     }
@@ -190,6 +199,7 @@ public abstract class BVCalculator {
      *
      * @return The stored base unit battle value.
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public int retrieveBaseBV() {
         return (int) Math.round(baseBV);
     }
@@ -201,6 +211,7 @@ public abstract class BVCalculator {
      *
      * @return The stored unit battle value including Tag bonus.
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public int retrieveBVWithTag() {
         return (int) Math.round(tagBV);
     }
@@ -358,7 +369,7 @@ public abstract class BVCalculator {
                 }
 
                 double armorMultiplier = armorMultiplier(location);
-                double torsoMountedCockpit = addTorsoMountedCockpit();
+                double torsoMountedCockpit = (entity instanceof Mek && location == Mek.LOC_CENTER_TORSO) ? addTorsoMountedCockpit() : 0;
 
                 // Front and Rear Armor
                 int locationArmor = Math.max(0, entity.getArmor(location));
@@ -433,9 +444,9 @@ public abstract class BVCalculator {
             calculation += (armorMultiplier != 1) ?
                   " x " +
                         formatForReport(armorMultiplier) +
-                        " (" +
+                  " (" +
                         ArmorType.forEntity(entity).getName() +
-                        ")" :
+                  ")" :
                   "";
             calculation += (barRating != 1) ? " x " + formatForReport(barRating) + " (BAR)" : "";
             defensiveValue += totalArmorBV * armorFactor();
@@ -528,7 +539,7 @@ public abstract class BVCalculator {
                   eType.hasFlag(MiscType.F_HARJEL_III) ||
                   eType.hasFlag(MiscType.F_SPIKES) ||
                   eType.hasFlag(MiscType.F_MINESWEEPER) ||
-                  ((MiscType) eType).isShield();
+                  eType.hasFlag(MiscType.F_SHIELD);
         } else {
             return false;
         }
@@ -846,23 +857,21 @@ public abstract class BVCalculator {
             }
 
             // artemis bumps up the value
-            if ((weapon.getLinkedBy() != null) && (weapon.getLinkedBy().getType() instanceof MiscType)) {
-                Mounted<?> linkedBy = weapon.getLinkedBy();
-                if (linkedBy.getType().hasFlag(MiscType.F_ARTEMIS)) {
-                    weaponBV *= 1.2;
-                    calculation += " x 1.2 (Art-IV)";
-                } else if (linkedBy.getType().hasFlag(MiscType.F_ARTEMIS_PROTO)) {
-                    weaponBV *= 1.1;
-                    calculation += " x 1.1 (P-Art)";
-                } else if (linkedBy.getType().hasFlag(MiscType.F_ARTEMIS_V)) {
-                    weaponBV *= 1.3;
-                    calculation += " x 1.3 (Art-V)";
-                } else if (linkedBy.getType().hasFlag(MiscType.F_RISC_LASER_PULSE_MODULE) ||
-                      linkedBy.getType().hasFlag(MiscType.F_APOLLO)) {
-                    weaponBV *= 1.15;
-                    calculation += " x 1.15 (" +
-                          (linkedBy.getType().hasFlag(MiscType.F_APOLLO) ? "Apollo)" : "RISC LPM)");
-                }
+            if (weapon.getEnhancement(MiscType.F_ARTEMIS) != null) {
+                weaponBV *= 1.2;
+                calculation += " x 1.2 (Art-IV)";
+            } else if (weapon.getEnhancement(MiscType.F_ARTEMIS_PROTO) != null) {
+                weaponBV *= 1.1;
+                calculation += " x 1.1 (P-Art)";
+            } else if (weapon.getEnhancement(MiscType.F_ARTEMIS_V) != null) {
+                weaponBV *= 1.3;
+                calculation += " x 1.3 (Art-V)";
+            } else if (weapon.getEnhancement(MiscType.F_APOLLO) != null) {
+                weaponBV *= 1.15;
+                calculation += " x 1.15 (Apollo)";
+            } else if (weapon.getEnhancement(MiscType.F_RISC_LASER_PULSE_MODULE) != null) {
+                weaponBV *= 1.15;
+                calculation += " x 1.15 (RISC LPM)";
             }
 
             if (weaponType.hasFlag(WeaponType.F_DIRECT_FIRE) && hasTC) {
@@ -1002,13 +1011,14 @@ public abstract class BVCalculator {
                   miscType.hasFlag(MiscType.F_HARJEL_III) ||
                   miscType.hasFlag(MiscType.F_MASS) ||
                   miscType.hasFlag(MiscType.F_MINE) ||
-                  miscType.isShield() ||
+                  miscType.hasFlag(MiscType.F_SHIELD) ||
                   offensiveEquipmentBV(miscType, misc.getLocation()) == 0) {
                 continue;
             }
 
             double bv = offensiveEquipmentBV(miscType, misc.getLocation());
-            if ((miscType.hasFlag(MiscType.F_CLUB) || miscType.hasFlag(MiscType.F_HAND_WEAPON)) &&
+            if ((miscType.hasFlag(MiscType.F_CLUB) || miscType.hasFlag(MiscType.F_HAND_WEAPON) || miscType.hasFlag(
+                  MiscType.F_SHIELD)) &&
                   entity.hasFunctionalArmAES(misc.getLocation())) {
                 bv *= 1.25;
             } else if (miscType.hasFlag(MiscType.F_WATCHDOG)) {
@@ -1234,16 +1244,19 @@ public abstract class BVCalculator {
     }
 
     /**
-     * Adjust the BV with force bonuses (TAG, C3) and pilot skill.
+     * Adjust the BV with force bonuses (TAG, then C3 on the BV including TAG) and pilot skill, in that order
+     * (TechManual p.315; Core errata v0.2 p.1).
      */
     protected void adjustBV() {
         adjustedBV = (int) Math.round(baseBV);
-        double c3Bonus = ignoreC3 ? 0 : entity.getExtraC3BV((int) Math.round(adjustedBV));
         List<String> pilotModifiers = new ArrayList<>();
         double pilotFactor = ignoreSkill ? 1 : BVCalculator.bvMultiplier(entity, pilotModifiers);
 
-        processTagBonus();
+        if (!ignoreTAG) {
+            processTagBonus();
+        }
 
+        double c3Bonus = ignoreC3 ? 0 : entity.getExtraC3BV((int) Math.round(adjustedBV));
         if (c3Bonus > 0) {
             adjustedBV += c3Bonus;
             bvReport.addLine("Force Bonus (C3):", "+ " + formatForReport(c3Bonus), "= " + formatForReport(adjustedBV));
@@ -1291,8 +1304,8 @@ public abstract class BVCalculator {
      */
     public static double bvMultiplier(Entity entity, List<String> pilotModifiers) {
         if (entity.isUncrewed()) {
-            if (entity.isConventionalInfantry() && !((Infantry) entity).hasAntiMekGear()) {
-                return bvSkillMultiplier(4, Infantry.ANTI_MEK_SKILL_NO_GEAR);
+            if (entity instanceof ConvInfantry convInfantry && !convInfantry.hasAntiMekGear()) {
+                return bvSkillMultiplier(4, ConvInfantry.ANTI_MEK_SKILL_NO_GEAR);
             } else {
                 return bvSkillMultiplier(4, 5);
             }
@@ -1303,10 +1316,8 @@ public abstract class BVCalculator {
         if (((entity instanceof Infantry) && (!((Infantry) entity).canMakeAntiMekAttacks())) ||
               (entity instanceof ProtoMek)) {
             piloting = 5;
-        } else if (entity.isConventionalInfantry()
-              && (entity instanceof Infantry)
-              && !((Infantry) entity).hasAntiMekGear()) {
-            piloting = Infantry.ANTI_MEK_SKILL_NO_GEAR;
+        } else if ((entity instanceof ConvInfantry convInfantry) && !convInfantry.hasAntiMekGear()) {
+            piloting = ConvInfantry.ANTI_MEK_SKILL_NO_GEAR;
         } else if (entity.getCrew() instanceof LAMPilot lamPilot) {
             gunnery = (lamPilot.getGunneryMek() + lamPilot.getGunneryAero()) / 2;
             piloting = (lamPilot.getPilotingMek() + lamPilot.getPilotingAero()) / 2;
@@ -1394,84 +1405,43 @@ public abstract class BVCalculator {
      * @return a multiplier to the BV of whatever unit the pilot is piloting.
      */
     public static double bvSkillMultiplier(int gunnery, int piloting) {
-        return bvMultipliers[MathUtility.clamp(gunnery, 0, 8)][MathUtility.clamp(piloting, 0, 8)];
+        return bvMultipliers[Math.clamp(gunnery, 0, 8)][Math.clamp(piloting, 0, 8)];
     }
 
     /**
      * Processes the BV bonus that a unit with TAG, LTAG or C3M gets for friendly units that have semi-guided or Arrow
      * IV homing ammunition (TO:AUE p.198,
-     * https://bg.battletech.com/forums/tactical-operations/tagguided-munitions-and-bv/)
+     * <a href="https://bg.battletech.com/forums/tactical-operations/tagguided-munitions-and-bv/">BT Forum</a>)
      */
     public void processTagBonus() {
-        long tagCount = workingTAGCount(entity);
-        if ((tagCount == 0) || (entity.getGame() == null)) {
+        if (entity.getGame() == null) {
             return;
         }
+        // One list of working TAGs decides both the count and the facing; a TAG pod still to be mounted is not
+        // rear-mounted
+        List<WeaponMounted> workingTags = entity.getWeaponList().stream()
+              .filter(m -> !m.isInoperable() && !m.isBreached() && m.getType().hasFlag(WeaponType.F_TAG))
+              .toList();
+        int pendingTagPods = ((entity instanceof IBomber asBomber) && entity.getBombs().isEmpty())
+              ? asBomber.getBombChoices().getCount(BombTypeEnum.TAG) : 0;
+        long tagCount = workingTags.size() + pendingTagPods;
+        if (tagCount == 0) {
+            return;
+        }
+        // Units "whose only such piece of equipment is rear-mounted add half" (TechManual p.315; Core errata v0.2 p.1)
+        boolean onlyRearTag = (pendingTagPods == 0) && workingTags.stream()
+              .allMatch(rearWeaponFilter().or(Mounted::isRearMounted));
 
         bvReport.startTentativeSection();
         bvReport.addLine("TAG Bonus (" + tagCount + " Tag" + (tagCount == 1 ? "" : "s") + "):", "", "");
         // In the lobby, bombs are represented as a bombChoices array, only later is it
         // real Mounted.
-        boolean hasGuided = false;
+        double modifiedBV = Game.rulesManager.getRulesGame().tagBVBump(entity, bvReport, adjustedBV, tagCount,
+              onlyRearTag);
+        boolean hasGuided = modifiedBV != adjustedBV;
+        adjustedBV = modifiedBV;
 
-        for (Entity otherEntity : entity.getGame().getEntitiesVector()) {
-            if ((otherEntity.getOwner() == null) || otherEntity.getOwner().isEnemyOf(entity.getOwner())) {
-                continue;
-            }
-            for (Mounted<?> mounted : otherEntity.getAmmo()) {
-                AmmoType ammoType = (AmmoType) mounted.getType();
-                EnumSet<AmmoType.Munitions> munitionType = ammoType.getMunitionType();
-                if ((mounted.getUsableShotsLeft() > 0) &&
-                      ((munitionType.contains(AmmoType.Munitions.M_SEMIGUIDED)) ||
-                            (munitionType.contains(AmmoType.Munitions.M_HOMING)))) {
-                    adjustedBV += mounted.getType().getBV(entity) * tagCount;
-                    bvReport.addLine("- " + equipmentDescriptor(mounted),
-                          "+ " +
-                                tagCount +
-                                " x " +
-                                formatForReport(mounted.getType().getBV(entity)) +
-                                " (" +
-                                otherEntity.getShortName() +
-                                ")",
-                          "= " + formatForReport(adjustedBV));
-                    hasGuided = true;
-                }
-            }
-            if (otherEntity instanceof IBomber asBomber) {
-                BombType bomb = BombType.createBombByType(BombTypeEnum.HOMING);
-                if (bomb != null) {
-                    int homingCount = asBomber.getBombChoices().getCount(BombTypeEnum.HOMING);
-                    if (homingCount > 0) {
-                        adjustedBV += bomb.getBV(otherEntity) * homingCount * tagCount;
-                        bvReport.addLine("- " + bomb.getName(),
-                              "+ " +
-                                    tagCount +
-                                    " x " +
-                                    formatForReport(bomb.getBV(otherEntity)) +
-                                    " (" +
-                                    otherEntity.getShortName() +
-                                    ")",
-                              "= " + formatForReport(adjustedBV));
-                        hasGuided = true;
-                    }
-                }
-            }
-        }
         bvReport.finalizeTentativeSection(hasGuided);
-    }
-
-    protected long workingTAGCount(Entity entity) {
-        long tagCount = entity.getWeaponList()
-              .stream()
-              .filter(m -> !m.isMissing() && !m.isDestroyed())
-              .map(Mounted::getType)
-              .filter(Objects::nonNull)
-              .filter(t -> t.hasFlag(WeaponType.F_TAG))
-              .count();
-        if (entity instanceof IBomber asBomber) {
-            tagCount += asBomber.getBombChoices().getCount(BombTypeEnum.HOMING);
-        }
-        return tagCount;
     }
 
     protected void processExternalStores() {

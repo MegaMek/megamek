@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2014-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2014-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -35,19 +35,28 @@ package megamek.client.ui.clientGUI.boardview.sprite;
 import java.awt.*;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Objects;
 import java.util.Set;
 
+import jakarta.annotation.Nullable;
 import megamek.MMConstants;
 import megamek.client.ui.Messages;
+import megamek.client.ui.clientGUI.DamageLevelColors;
 import megamek.client.ui.clientGUI.GUIPreferences;
+import megamek.client.ui.clientGUI.UnitOwnerColors;
 import megamek.client.ui.clientGUI.boardview.BoardView;
 import megamek.client.ui.clientGUI.boardview.LabelDisplayStyle;
 import megamek.client.ui.util.StringDrawer;
 import megamek.client.ui.util.UIUtil;
-import megamek.common.annotations.Nullable;
+import megamek.common.Player;
+import megamek.common.actions.LayExplosivesAttackAction;
+import megamek.common.actions.ScanAction;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
 import megamek.common.compute.Compute;
+import megamek.common.compute.VirtualRealityPilotingPod;
+import megamek.common.compute.VirtualRealityPilotingPod.Interference;
+import megamek.common.compute.VirtualRealityPilotingPod.InterferenceState;
 import megamek.common.equipment.HandheldWeapon;
 import megamek.common.units.*;
 
@@ -69,6 +78,9 @@ public class EntitySprite extends Sprite {
     private static final Color LABEL_CRITICAL_BACK = new Color(200, 0, 0, 200);
     private static final Color LABEL_SPACE_BACK = new Color(0, 0, 200, 200);
     private static final Color LABEL_GROUND_BACK = new Color(50, 50, 50, 200);
+    private static final int ON_DECK_ARC_ALPHA = 100;
+    /** Shortest hyphenated Mek model treated as a full designation (UM-R60) rather than a configuration (A-Z). */
+    static final int MIN_DESIGNATION_LENGTH = 4;
 
     enum Positioning {
         LEFT, RIGHT
@@ -161,7 +173,7 @@ public class EntitySprite extends Sprite {
                 case FULL:
                     return standardLabelName();
                 case ABBREV:
-                    return (entity instanceof Mek) ? entity.getModel() : abbreviateUnitName(standardLabelName());
+                    return abbreviatedName();
                 case CHASSIS:
                     return reduceVehicleName(entity);
                 case NICKNAME:
@@ -172,6 +184,16 @@ public class EntitySprite extends Sprite {
                     } else {
                         return reduceVehicleName(entity);
                     }
+                case NICKNAME_AND_ABBREVIATED: {
+                    String abbreviated = abbreviatedName();
+                    if (!pilotNick().isBlank()) {
+                        return "\"" + pilotNick().toUpperCase() + "\" (" + abbreviated + ")";
+                    } else if (!unitNick().isBlank()) {
+                        return "'" + unitNick() + "' (" + abbreviated + ")";
+                    } else {
+                        return abbreviated;
+                    }
+                }
                 case ONLY_NICKNAME:
                     if (!pilotNick().isBlank()) {
                         return "\"" + pilotNick().toUpperCase() + "\"";
@@ -206,6 +228,36 @@ public class EntitySprite extends Sprite {
             }
             return String.join(" ", Arrays.copyOfRange(tokens, 0, i + 1));
         }
+    }
+
+    /** Returns the label name used by the abbreviated label styles. */
+    private String abbreviatedName() {
+        if (entity instanceof Mek) {
+            return abbreviatedMekName(entity.getChassis(), entity.getModel());
+        }
+        return abbreviateUnitName(standardLabelName());
+    }
+
+    /**
+     * Returns the abbreviated label name of a Mek. A model designation with a hyphen names the Mek on its own (Marauder
+     * MAD-3R shows {@code MAD-3R}), so it is shown alone. Any other model is only a configuration (Mad Cat Prime,
+     * Thor A), so the chassis is kept in front of it. A blank model shows the chassis alone. Hyphenated models
+     * shorter than {@link #MIN_DESIGNATION_LENGTH} are configurations too (Pariah A-Z, Ha Otoko -HR).
+     *
+     * @param chassis the Mek's chassis, without any reporting name
+     * @param model   the Mek's model, possibly blank or {@code null}
+     *
+     * @return the label name, never blank unless the chassis is blank
+     */
+    static String abbreviatedMekName(String chassis, @Nullable String model) {
+        String trimmedModel = (model == null) ? "" : model.trim();
+        if (trimmedModel.isEmpty()) {
+            return chassis;
+        }
+        if (trimmedModel.contains("-") && (trimmedModel.length() >= MIN_DESIGNATION_LENGTH)) {
+            return trimmedModel;
+        }
+        return chassis + " " + trimmedModel;
     }
 
     /** Returns the string with some content shortened like Battle Armor -> BA */
@@ -273,6 +325,7 @@ public class EntitySprite extends Sprite {
         // Move to the board position, save this origin for correct drawing
         hexOrigin = bounds.getLocation();
         Point ePos;
+
         if (secondaryPos == -1) {
             ePos = bv.getHexLocation(entity.getPosition());
         } else {
@@ -351,6 +404,75 @@ public class EntitySprite extends Sprite {
     }
 
     // Happy little class to hold status info until it gets drawn
+    /**
+     * Whether this unit is under orders to scan something in the End Phase. The label is drawn only for the player
+     * who gave the order, because a scan order is not something the other side should be able to read off the board.
+     *
+     * @param entity the unit this sprite is drawn for
+     *
+     * @return {@code true} when the scanning label belongs on this unit
+     */
+    private boolean hasOrderedAScan(Entity entity) {
+        return (entity.getPendingScan() != null) && isOwnedByTheLocalPlayer(entity);
+    }
+
+    /**
+     * Whether one of the local player's units has been told to scan this unit in the End Phase. A scan aimed at a
+     * hex marks nothing here, which is why the scout carries its own label as well.
+     *
+     * @param entity the unit this sprite is drawn for
+     *
+     * @return {@code true} when the scanned label belongs on this unit
+     */
+    private boolean isTheTargetOfAnOrderedScan(Entity entity) {
+        for (Entity scanner : bv.game.getEntitiesVector()) {
+            ScanAction order = scanner.getPendingScan();
+            boolean ordersThisUnit = (order != null)
+                  && order.isUnitTarget()
+                  && (order.getTargetId() == entity.getId());
+            if (ordersThisUnit && isOwnedByTheLocalPlayer(scanner)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @param entity the unit to check
+     *
+     * @return {@code true} when the unit belongs to the player sitting at this client
+     */
+    /**
+     * Whether this unit's Recon Camera spotted a unit this turn, told only to the camera's side.
+     *
+     * @param entity the unit this sprite is drawn for
+     *
+     * @return {@code true} when the camera spotting label belongs on this unit
+     */
+    private boolean isSpottingWithItsCamera(Entity entity) {
+        boolean hasSpotted = entity.getReconCameraSpotTargetId() != Entity.NONE;
+        return hasSpotted && ReconCameraRules.isOnCameraSide(entity, bv.getLocalPlayer());
+    }
+
+    /**
+     * Whether a Recon Camera on the local player's side spotted this unit this turn.
+     *
+     * @param entity the unit this sprite is drawn for
+     *
+     * @return {@code true} when the camera spotted label belongs on this unit
+     */
+    private boolean isSpottedByAFriendlyCamera(Entity entity) {
+        // read from the spotted unit, so the mark shows even when the camera itself is not visible to this player
+        return entity.isReconCameraSpottedFor(bv.getLocalPlayer());
+    }
+
+    private boolean isOwnedByTheLocalPlayer(Entity entity) {
+        Player localPlayer = bv.getLocalPlayer();
+        // The null check earns its place rather than duplicating Objects.equals: with no local player this has
+        // to be false, and Objects.equals would call a missing local player equal to an ownerless unit.
+        return (localPlayer != null) && Objects.equals(localPlayer, entity.getOwner());
+    }
+
     private class Status {
         final Color color;
         final String status;
@@ -508,7 +630,9 @@ public class EntitySprite extends Sprite {
             graph.draw(bv.getFacingPolys()[entity.getFacing()]);
         }
 
-        if ((secondaryPos == -1) || (secondaryPos == 6)) {
+        // A building entity lists its own hex as secondary position 0, so that sprite carries its status labels
+        boolean isBuildingOriginSprite = (entity instanceof AbstractBuildingEntity) && (secondaryPos == 0);
+        if ((secondaryPos == -1) || (secondaryPos == 6) || isBuildingOriginSprite) {
             // Gather unit conditions
             ArrayList<Status> stStr = new ArrayList<>();
             criticalStatus = false;
@@ -519,6 +643,10 @@ public class EntitySprite extends Sprite {
             if (entity instanceof Tank tankEntity) {
                 turretLocked = !tankEntity.hasNoTurret() && !tankEntity.canChangeSecondaryFacing();
                 crewStunned = tankEntity.getStunnedTurns();
+            } else if (entity instanceof AbstractBuildingEntity buildingEntity) {
+                // Advanced Building critical hits (TO:AR p. 118) stun the gunners or lock a turret
+                turretLocked = buildingEntity.hasLockedTurret();
+                crewStunned = buildingEntity.getStunnedTurns();
             }
 
             // draw elevation/altitude if non-zero
@@ -551,6 +679,28 @@ public class EntitySprite extends Sprite {
                 stStr.add(new Status(GUIP.getPrecautionColor(), "HIDDEN"));
             }
 
+            // A scan ordered for the End Phase, marked on the scout and on what it was pointed at, so a player can
+            // see the order took without reading the status bar
+            if (hasOrderedAScan(entity)) {
+                stStr.add(new Status(GUIP.getPrecautionColor(), "SCANNING"));
+            }
+
+            if (isTheTargetOfAnOrderedScan(entity)) {
+                stStr.add(new Status(GUIP.getPrecautionColor(), "SCANNED"));
+            }
+
+            // A Recon Camera spot that hit this turn, shown to the camera's side on the camera and on its target. The
+            // labels are drawn from the bottom up, so the second word goes in first to read "CAMERA" above it.
+            if (isSpottingWithItsCamera(entity)) {
+                stStr.add(new Status(GUIP.getPrecautionColor(), "CAMERA_SPOTTING"));
+                stStr.add(new Status(GUIP.getPrecautionColor(), "CAMERA"));
+            }
+
+            if (isSpottedByAFriendlyCamera(entity)) {
+                stStr.add(new Status(GUIP.getPrecautionColor(), "CAMERA_SPOTTED"));
+                stStr.add(new Status(GUIP.getPrecautionColor(), "CAMERA"));
+            }
+
             if (entity.isGyroDestroyed()) {
                 stStr.add(new Status(GUIP.getWarningColor(), "NO_GYRO"));
             }
@@ -567,7 +717,7 @@ public class EntitySprite extends Sprite {
                 stStr.add(new Status(GUIP.getWarningColor(), "IMMOBILE"));
             }
 
-            if ((entity instanceof Infantry infantry) && infantry.isExhaustedFromFastMove()) {
+            if ((entity instanceof ConvInfantry infantry) && infantry.isExhaustedFromFastMove()) {
                 stStr.add(new Status(GUIP.getWarningColor(), "EXHAUSTED"));
             }
 
@@ -577,6 +727,21 @@ public class EntitySprite extends Sprite {
 
             if (isAffectedByECM()) {
                 stStr.add(new Status(GUIP.getCautionColor(), "Jammed"));
+            }
+
+            // A bot unit leaving the field under Forced Withdrawal; attacking it dishonors the attacker
+            if (bv.game.getForcedWithdrawalReports().isWithdrawing(entity)) {
+                stStr.add(new Status(GUIP.getCautionColor(), "Withdrawing"));
+            }
+
+            // Virtual Reality Piloting Pod under hostile interference (IO:AE p.63)
+            if (entity instanceof Mek mek && mek.hasVirtualRealityPilotingPod()) {
+                Interference podInterference = VirtualRealityPilotingPod.getInterference(mek);
+                if (podInterference.isBlinded()) {
+                    stStr.add(new Status(GUIP.getWarningColor(), "vrppBlinded"));
+                } else if (podInterference.state() == InterferenceState.DEGRADED) {
+                    stStr.add(new Status(GUIP.getCautionColor(), "vrppDegraded"));
+                }
             }
 
             // Turret Lock
@@ -639,24 +804,38 @@ public class EntitySprite extends Sprite {
                 int dig = inf.getDugIn();
                 if (dig == Infantry.DUG_IN_COMPLETE) {
                     stStr.add(new Status(Color.PINK, "D", SMALL));
+                } else if (inf.isFortifying()) {
+                    // Multi-turn fortification: show how far along the build is (stage of total).
+                    stStr.add(new Status(GUIP.getPrecautionColor(), "fortifyProgress",
+                          new Object[] { inf.getFortifyStage(), inf.getFortifyTotalStages() }));
+                    stStr.add(new Status(Color.PINK, "D", SMALL));
                 } else if (dig != Infantry.DUG_IN_NONE) {
                     stStr.add(new Status(GUIP.getPrecautionColor(), "Working", DIRECT));
                     stStr.add(new Status(Color.PINK, "D", SMALL));
+                } else if (inf.isHitTheDeck()) {
+                    stStr.add(new Status(GUIP.getPrecautionColor(), "Deck", DIRECT));
                 } else if (inf.isTakingCover()) {
                     stStr.add(new Status(GUIP.getPrecautionColor(), "TakingCover"));
                 }
 
                 if (inf.turnsLayingExplosives >= 0) {
-                    stStr.add(new Status(GUIP.getPrecautionColor(), "Working", DIRECT));
+                    int turnsSpent = Math.min(inf.turnsLayingExplosives,
+                          LayExplosivesAttackAction.MAX_TURNS_LAYING_EXPLOSIVES);
+                    // Keep this label short: non-small statuses draw centered in the hex-sized sprite buffer
+                    // and longer text gets clipped at its edges
+                    stStr.add(new Status(GUIP.getPrecautionColor(),
+                          "Rigging " + turnsSpent + "/" + LayExplosivesAttackAction.MAX_TURNS_LAYING_EXPLOSIVES,
+                          DIRECT));
                     stStr.add(new Status(Color.PINK, "E", SMALL));
                 }
             }
 
             // Tank
             if (isTank && entity instanceof Tank tank) {
-                int dig = tank.getDugIn();
-                if ((dig >= Tank.DUG_IN_FORTIFYING1) && (dig <= Tank.DUG_IN_FORTIFYING3)) {
-                    stStr.add(new Status(GUIP.getPrecautionColor(), "Working", DIRECT));
+                if (tank.isFortifying()) {
+                    // Multi-turn fortification: show how far along the build is (stage of total).
+                    stStr.add(new Status(GUIP.getPrecautionColor(), "fortifyProgress",
+                          new Object[] { tank.getFortifyStage(), tank.getFortifyTotalStages() }));
                     stStr.add(new Status(Color.PINK, "D", SMALL));
                 }
             }
@@ -705,23 +884,7 @@ public class EntitySprite extends Sprite {
 
                 // Draw a label border with player colors or team coloring
                 if (GUIP.getUnitLabelBorder()) {
-                    if (GUIP.getTeamColoring()) {
-                        boolean isLocalTeam = entity.getOwner().getTeam() == bv.getClientgui()
-                              .getClient()
-                              .getLocalPlayer()
-                              .getTeam();
-                        boolean isLocalPlayer = entity.getOwner()
-                              .equals(bv.getClientgui().getClient().getLocalPlayer());
-                        if (isLocalPlayer) {
-                            graph.setColor(GUIP.getMyUnitColor());
-                        } else if (isLocalTeam) {
-                            graph.setColor(GUIP.getAllyUnitColor());
-                        } else {
-                            graph.setColor(GUIP.getEnemyUnitColor());
-                        }
-                    } else {
-                        graph.setColor(entity.getOwner().getColour().getColour(false));
-                    }
+                    graph.setColor(UnitOwnerColors.colorFor(entity.getOwner(), bv.getLocalPlayer(), bv.game));
                     Stroke oldStroke = graph.getStroke();
                     graph.setStroke(new BasicStroke(3));
                     graph.drawRoundRect(labelRect.x - 1,
@@ -766,12 +929,11 @@ public class EntitySprite extends Sprite {
 
             // draw facing
             graph.setColor(Color.white);
-            if ((entity.getFacing() != -1) && !((entity instanceof Infantry)
-                  && !((Infantry) entity).hasFieldWeapon()
-                  && !((Infantry) entity).isTakingCover()) && !(
-                  (entity instanceof IAero)
-                        && ((IAero) entity).isSpheroid()
-                        && !board.isSpace())) {
+            if ((entity.getFacing() != -1)
+                  && !((entity instanceof ConvInfantry infantry)
+                  && !infantry.hasFieldWeapon()
+                  && !infantry.isTakingCover())
+                  && !((entity instanceof IAero) && ((IAero) entity).isSpheroid() && !board.isSpace())) {
                 // Indicate a stacked unit with the same facing that can still move
                 if (shouldIndicateNotDone() && bv.game.getPhase().isMovement()) {
                     var tr = graph.getTransform();
@@ -798,6 +960,9 @@ public class EntitySprite extends Sprite {
                     graph.draw(bv.getFacingPolys()[entity.getFacing()]);
                 }
             }
+
+            // highlight the active front arc for infantry that has hit the deck with a field weapon
+            drawOnDeckFrontArc(graph);
 
             // determine secondary facing for non-meks & flipped arms
             int secFacing = entity.getFacing();
@@ -894,6 +1059,33 @@ public class EntitySprite extends Sprite {
     }
 
     /**
+     * Highlights the three front-arc hexsides for conventional infantry that has hit the deck while carrying an active
+     * field weapon. While on the deck such a unit may only fire in its front arc (TO:AR p.106), so the player must
+     * designate a facing; filling the active arc makes that choice obvious at a glance instead of having to infer it
+     * from the single facing arrow. Mirrors the directional emphasis used for the Taking Cover posture.
+     *
+     * @param graph the entity sprite graphics context, already scaled to the board zoom
+     */
+    private void drawOnDeckFrontArc(Graphics2D graph) {
+        if (!(entity instanceof ConvInfantry infantry)
+              || !infantry.isHitTheDeck()
+              || !infantry.hasActiveFieldWeapon()) {
+            return;
+        }
+        int facing = entity.getFacing();
+        if (facing == -1) {
+            return;
+        }
+        Color arcColor = GUIP.getPrecautionColor();
+        graph.setColor(new Color(arcColor.getRed(), arcColor.getGreen(), arcColor.getBlue(), ON_DECK_ARC_ALPHA));
+        Shape[] facingShapes = bv.getFacingPolys();
+        for (int arcOffset = -1; arcOffset <= 1; arcOffset++) {
+            int arcDirection = ((facing + arcOffset) + 6) % 6;
+            graph.fill(facingShapes[arcDirection]);
+        }
+    }
+
+    /**
      * Returns true when an indicator should be shown that a unit with the same facing as this unit is stacked below it
      * and can still move.
      */
@@ -906,13 +1098,7 @@ public class EntitySprite extends Sprite {
     }
 
     private @Nullable Color getDamageColor() {
-        return switch (entity.getDamageLevel()) {
-            case Entity.DMG_CRIPPLED -> Color.black;
-            case Entity.DMG_HEAVY -> GUIP.getWarningColor();
-            case Entity.DMG_MODERATE -> GUIP.getCautionColor();
-            case Entity.DMG_LIGHT -> Color.green;
-            default -> null;
-        };
+        return DamageLevelColors.forEntity(entity);
     }
 
     /**

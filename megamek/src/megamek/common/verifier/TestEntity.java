@@ -49,11 +49,11 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 import megamek.common.Configuration;
 import megamek.common.CriticalSlot;
 import megamek.common.SimpleTechLevel;
 import megamek.common.TechConstants;
-import megamek.common.annotations.Nullable;
 import megamek.common.battleArmor.BattleArmor;
 import megamek.common.bays.Bay;
 import megamek.common.enums.MPBoosters;
@@ -64,10 +64,10 @@ import megamek.common.equipment.enums.MiscTypeFlag;
 import megamek.common.exceptions.CeilNotProvidedForWeightException;
 import megamek.common.interfaces.ITechManager;
 import megamek.common.interfaces.ITechnology;
+import megamek.common.loaders.MekFileParser;
 import megamek.common.units.*;
 import megamek.common.util.StringUtil;
 import megamek.common.weapons.battleArmor.BAFlamerWeapon;
-import megamek.common.weapons.lasers.clan.CLChemicalLaserWeapon;
 import org.apache.commons.lang3.tuple.Pair;
 
 /**
@@ -82,11 +82,10 @@ public abstract class TestEntity implements TestEntityOption {
     private final TestEntityOption options;
 
     /**
-     * Optional game year to use for intro date validation instead of the unit's intro year.
-     * When set to a value > 0, {@link #hasIncorrectIntroYear(StringBuffer)} will compare equipment
-     * intro dates against this year instead of the entity's year. This supports the "Use Game Year"
-     * setting in MegaMekLab where equipment availability is determined by the configured game year
-     * rather than the unit's intro year.
+     * Optional game year to use for intro date validation instead of the unit's intro year. When set to a value > 0,
+     * {@link #hasIncorrectIntroYear(StringBuffer)} will compare equipment intro dates against this year instead of the
+     * entity's year. This supports the "Use Game Year" setting in MegaMekLab where equipment availability is determined
+     * by the configured game year rather than the unit's intro year.
      */
     private int gameYear = -1;
 
@@ -158,7 +157,7 @@ public abstract class TestEntity implements TestEntityOption {
         } else if (unit.hasETypeFlag(Entity.ETYPE_BATTLEARMOR)) {
             testEntity = new TestBattleArmor((BattleArmor) unit, entityVerifier.baOption, null);
         } else if (unit.hasETypeFlag(Entity.ETYPE_INFANTRY)) {
-            testEntity = new TestInfantry((Infantry) unit, entityVerifier.infOption, null);
+            testEntity = new TestInfantry((ConvInfantry) unit, entityVerifier.infOption, null);
         }
         return testEntity;
     }
@@ -294,8 +293,8 @@ public abstract class TestEntity implements TestEntityOption {
     }
 
     /**
-     * Gets the game year to use for intro date validation. When > 0, equipment intro dates are
-     * compared against this year instead of the entity's intro year.
+     * Gets the game year to use for intro date validation. When > 0, equipment intro dates are compared against this
+     * year instead of the entity's intro year.
      *
      * @return The game year, or -1 if not set (use entity year)
      */
@@ -304,10 +303,9 @@ public abstract class TestEntity implements TestEntityOption {
     }
 
     /**
-     * Sets the game year to use for intro date validation. When set to a value > 0, equipment intro
-     * dates will be compared against this year instead of the entity's intro year. This supports
-     * scenarios where equipment availability is determined by a campaign's current year rather than
-     * the unit's original intro year.
+     * Sets the game year to use for intro date validation. When set to a value > 0, equipment intro dates will be
+     * compared against this year instead of the entity's intro year. This supports scenarios where equipment
+     * availability is determined by a campaign's current year rather than the unit's original intro year.
      *
      * @param gameYear The game year to use, or -1 to use entity year
      */
@@ -382,6 +380,7 @@ public abstract class TestEntity implements TestEntityOption {
      *
      * @return The input value truncated to the number of decimal places supplied
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public static double setPrecision(double value, int precision) {
         return Math.round(value * Math.pow(10, precision)) / Math.pow(10, precision);
     }
@@ -422,7 +421,21 @@ public abstract class TestEntity implements TestEntityOption {
 
     public static List<EquipmentType> validJumpJets(long entityType, boolean industrial) {
         if ((entityType & Entity.ETYPE_MEK) != 0) {
-            return MekJumpJets.allJJs(industrial);
+            List<EquipmentType> jumpJets = Arrays.asList(
+                  EquipmentType.get(EquipmentTypeLookup.JUMP_JET),
+                  EquipmentType.get(EquipmentTypeLookup.IMPROVED_JUMP_JET),
+                  EquipmentType.get(EquipmentTypeLookup.PROTOTYPE_JUMP_JET),
+                  EquipmentType.get(EquipmentTypeLookup.PROTOTYPE_IMPROVED_JJ),
+                  EquipmentType.get(EquipmentTypeLookup.MEK_UMU)
+            );
+
+            if (industrial) {
+                return jumpJets.stream()
+                      .filter(eq -> (eq != null) && ((MiscType) eq).isIndustrial())
+                      .collect(Collectors.toCollection(ArrayList::new));
+            }
+
+            return new ArrayList<>(jumpJets);
         } else if ((entityType & Entity.ETYPE_TANK) != 0) {
             return Collections.singletonList(EquipmentType.get(EquipmentTypeLookup.VEHICLE_JUMP_JET));
         } else if ((entityType & Entity.ETYPE_BATTLEARMOR) != 0) {
@@ -536,13 +549,13 @@ public abstract class TestEntity implements TestEntityOption {
     }
 
     public String printWeightEngine() {
-        return StringUtil.makeLength("Engine: " + ((null != engine) ? engine.getEngineName() : "---"),
+        return StringUtil.makeLength("Engine: " + ((engine != null) ? engine.getEngineName() : "---"),
               getPrintSize() - 5)
               + TestEntity.makeWeightString(getWeightEngine(), usesKgStandard()) + "\n";
     }
 
     public double getWeightEngine() {
-        return ((null != engine) ? engine.getWeightEngine(getEntity()) : 0);
+        return ((engine != null) ? engine.getWeightEngine(getEntity()) : 0);
     }
 
     public String printWeightStructure() {
@@ -702,11 +715,12 @@ public abstract class TestEntity implements TestEntityOption {
 
     public double getWeightWeapon() {
         double weight = 0.0;
-        for (Mounted<?> m : getEntity().getTotalWeaponList()) {
-            if (m.isWeaponGroup()) {
+        for (Mounted<?> mounted : getEntity().getTotalWeaponList()) {
+            // Bomb pods (rocket launcher, TAG, Arrow IV...) are part of the bomb load, not the unit's own weight
+            if (mounted.isWeaponGroup() || mounted.isBombMounted()) {
                 continue;
             }
-            weight += m.getTonnage();
+            weight += mounted.getTonnage();
         }
         return weight;
     }
@@ -931,23 +945,15 @@ public abstract class TestEntity implements TestEntityOption {
      */
     public static int calcHeatNeutralHSRequirement(Entity entity) {
         int heat = 0;
-        for (Mounted<?> m : entity.getWeaponList()) {
-            WeaponType wt = (WeaponType) m.getType();
+        for (WeaponMounted m : entity.getWeaponList()) {
+            WeaponType wt = m.getType();
             if ((wt.hasFlag(WeaponType.F_LASER) && (wt.getAmmoType() == AmmoType.AmmoTypeEnum.NA))
                   || wt.hasFlag(WeaponType.F_PPC)
                   || wt.hasFlag(WeaponType.F_PLASMA)
                   || wt.hasFlag(WeaponType.F_PLASMA_MFUK)
                   || (wt.hasFlag(WeaponType.F_FLAMER) && (wt.getAmmoType() == AmmoType.AmmoTypeEnum.NA))) {
-                heat += wt.getHeat();
-            }
-            // laser insulator reduce heat by 1, to a minimum of 1
-            if (wt.hasFlag(WeaponType.F_LASER) && (m.getLinkedBy() != null)
-                  && !m.getLinkedBy().isInoperable()
-                  && m.getLinkedBy().getType().hasFlag(MiscType.F_LASER_INSULATOR)) {
-                heat -= 1;
-                if (heat == 0) {
-                    heat++;
-                }
+                // heat-neutral units need sinks for a laser pulse module's pulse mode (IO:AE p. 87)
+                heat += (int) m.laserEnhancedHeat(wt.getHeat(), true);
             }
 
             if ((m.getLinkedBy() != null) && (m.getLinkedBy().getType() instanceof MiscType)
@@ -961,6 +967,10 @@ public abstract class TestEntity implements TestEntityOption {
             if (m.getType().hasFlag(MiscTypeFlag.F_CLUB) && m.getType().hasFlag(MiscTypeFlag.S_SPOT_WELDER)
                   && entity.hasEngine() && (entity.getEngine().isFusion()
                   || (entity.getEngine().getEngineType() == Engine.FISSION))) {
+                continue;
+            }
+            // A laser pulse module's heat is counted with its laser above
+            if (m.getType().hasFlag(MiscType.F_RISC_LASER_PULSE_MODULE) && (m.getLinked() != null)) {
                 continue;
             }
             heat += m.getType().getHeat();
@@ -1034,6 +1044,7 @@ public abstract class TestEntity implements TestEntityOption {
      *
      * @return true if there are no problems with the unit's assumed and calculated weight values
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public final boolean isWeightCorrect() {
         return correctWeight(new StringBuffer());
     }
@@ -1114,7 +1125,7 @@ public abstract class TestEntity implements TestEntityOption {
         if (unit.isProtoMek()) {
             return Math.round(armorTons / ArmorType.forEntity(unit).getWeightPerPoint());
         } else if (unit.isSupportVehicle()) {
-            return Math.floor(armorTons / TestSupportVehicle.armorWeightPerPoint(unit));
+            return Math.round(armorTons / TestSupportVehicle.armorWeightPerPoint(unit));
         } else {
             return armorTons * getArmorPointsPerTon(unit);
         }
@@ -1216,6 +1227,7 @@ public abstract class TestEntity implements TestEntityOption {
         }
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public boolean hasIllegalTechLevels(StringBuffer buff) {
         return hasIllegalTechLevels(buff, getEntity().getTechLevel());
     }
@@ -1233,12 +1245,16 @@ public abstract class TestEntity implements TestEntityOption {
         int eTechLevel = SimpleTechLevel.convertCompoundToSimple(getEntity().getTechLevel()).ordinal();
         int ammoRulesLevel = SimpleTechLevel.convertCompoundToSimple(ammoTechLvl).ordinal();
         int eRulesLevel = getEntity().findMinimumRulesLevel().ordinal();
-        if ((eTechLevel >= eRulesLevel) && (getEntity().getEarliestTechDate() <= getEntity().getYear())) {
+        if ((eTechLevel >= eRulesLevel) && isIntroducedByValidationYear(getEntity().getEarliestTechDate(), 0)) {
             return false;
         }
 
         int eTLYear = getEntity().getTechLevelYear();
         for (Mounted<?> mounted : getEntity().getEquipment()) {
+            // Skip anything the unit's own tech level leaves out, such as a ProtoMek's built-in EI outside Full Tracking
+            if (getEntity().isIgnoredForTechLevel(mounted)) {
+                continue;
+            }
             EquipmentType nextE = mounted.getType();
             int eqRulesLevel = getEntity().isMixedTech()
                   ? nextE.findMinimumRulesLevel().ordinal()
@@ -1435,8 +1451,9 @@ public abstract class TestEntity implements TestEntityOption {
     }
 
     /**
-     * Compares intro dates of all components to the unit intro year (or game year if available).
-     * The year used for comparison is determined in order of priority:
+     * Compares intro dates of all components to the unit intro year (or game year if available). If the unit has an
+     * explicit original build year, that year is also accepted for components retained from the original build. The
+     * current/refit year used for comparison is determined in order of priority:
      * <ol>
      *   <li>If {@link #setGameYear(int)} was called with a value > 0, use that year</li>
      *   <li>Otherwise, use {@link Entity#getTechLevelYear()} which returns the game's ALLOWED_YEAR
@@ -1450,17 +1467,14 @@ public abstract class TestEntity implements TestEntityOption {
      */
     public boolean hasIncorrectIntroYear(StringBuffer buff) {
         boolean retVal = false;
-        // Use explicitly set game year if available, otherwise use entity's tech level year
-        // (which checks game options first, then falls back to entity year)
-        int baseYear = (gameYear > 0) ? gameYear : getEntity().getTechLevelYear();
-        if (getEntity().getEarliestTechDate() <= baseYear + getIntroYearMargin()) {
+        int introYearMargin = getIntroYearMargin();
+        if (isIntroducedByValidationYear(getEntity().getEarliestTechDate(), introYearMargin)) {
             return false;
         }
-        int useIntroYear = baseYear + getIntroYearMargin();
         if (getEntity().isOmni()) {
             int introDate = Entity.getOmniAdvancement(getEntity()).getIntroductionDate(
                   getEntity().isClan() || getEntity().isMixedTech());
-            if (useIntroYear < introDate) {
+            if (!isIntroducedByValidationYear(introDate, introYearMargin)) {
                 retVal = true;
                 buff.append("Omni technology has intro date of ");
                 buff.append(introDate);
@@ -1485,7 +1499,7 @@ public abstract class TestEntity implements TestEntityOption {
                 introDate = nextE.getIntroductionDate();
             }
 
-            if (introDate > useIntroYear) {
+            if (!isIntroducedByValidationYear(introDate, introYearMargin)) {
                 retVal = true;
                 buff.append(nextE.getName());
                 buff.append(" has intro date of ");
@@ -1501,7 +1515,7 @@ public abstract class TestEntity implements TestEntityOption {
             int intro = getEntity().isMixedTech()
                   ? Entity.getPatchworkArmorAdvancement().getIntroductionDate()
                   : Entity.getPatchworkArmorAdvancement().getIntroductionDate(getEntity().isClan());
-            if (useIntroYear < intro) {
+            if (!isIntroducedByValidationYear(intro, introYearMargin)) {
                 retVal = true;
                 buff.append("Patchwork armor has intro date of ");
                 buff.append(intro);
@@ -1527,7 +1541,7 @@ public abstract class TestEntity implements TestEntityOption {
             if (getEntity().isMixedTech()) {
                 introDate = at.getIntroductionDate();
             }
-            if (introDate > useIntroYear) {
+            if (!isIntroducedByValidationYear(introDate, introYearMargin)) {
                 retVal = true;
                 buff.append(at.getName());
                 buff.append(" armor has intro date of ");
@@ -1545,12 +1559,12 @@ public abstract class TestEntity implements TestEntityOption {
             cockpit = ((Mek) getEntity()).getCockpitTechAdvancement();
             cockpitName = ((Mek) getEntity()).getCockpitTypeString();
         }
-        if (null != cockpit) {
+        if (cockpit != null) {
             int introDate = cockpit.getIntroductionDate(getEntity().isClan());
             if (getEntity().isMixedTech()) {
                 introDate = cockpit.getIntroductionDate();
             }
-            if (introDate > useIntroYear) {
+            if (!isIntroducedByValidationYear(introDate, introYearMargin)) {
                 retVal = true;
                 buff.append(cockpitName);
                 buff.append(" has intro date of ");
@@ -1560,12 +1574,12 @@ public abstract class TestEntity implements TestEntityOption {
         }
         if (getEntity() instanceof Mek) {
             ITechnology gyro = ((Mek) getEntity()).getGyroTechAdvancement();
-            if (null != gyro) {
+            if (gyro != null) {
                 int introDate = gyro.getIntroductionDate(getEntity().isClan());
                 if (getEntity().isMixedTech()) {
                     introDate = gyro.getIntroductionDate();
                 }
-                if (introDate > useIntroYear) {
+                if (!isIntroducedByValidationYear(introDate, introYearMargin)) {
                     retVal = true;
                     buff.append(((Mek) getEntity()).getGyroTypeString());
                     buff.append(" has intro date of ");
@@ -1580,7 +1594,7 @@ public abstract class TestEntity implements TestEntityOption {
             if (getEntity().isMixedTech()) {
                 introDate = engine.getIntroductionDate();
             }
-            if (introDate > useIntroYear) {
+            if (!isIntroducedByValidationYear(introDate, introYearMargin)) {
                 retVal = true;
                 buff.append(getEntity().getEngine().getShortEngineName());
                 buff.append(" has intro date of ");
@@ -1590,6 +1604,19 @@ public abstract class TestEntity implements TestEntityOption {
         }
 
         return retVal;
+    }
+
+    private List<Integer> getIntroYearValidationYears() {
+        int baseYear = (gameYear > 0) ? gameYear : getEntity().getTechLevelYear();
+        if (getEntity().hasOriginalBuildYear() && (getEntity().getOriginalBuildYear() != baseYear)) {
+            return List.of(baseYear, getEntity().getOriginalBuildYear());
+        }
+        return List.of(baseYear);
+    }
+
+    private boolean isIntroducedByValidationYear(int introDate, int margin) {
+        // Compare in long so a year of Integer.MAX_VALUE (no year limit) or an extreme configured margin cannot overflow
+        return getIntroYearValidationYears().stream().anyMatch(year -> (long) introDate <= (long) year + margin);
     }
 
     public boolean hasFailedEquipment(StringBuffer buff) {
@@ -1619,8 +1646,8 @@ public abstract class TestEntity implements TestEntityOption {
         boolean illegal = false;
         int fieldKitchenCount = 0;
         int minesweeperCount = 0;
-        boolean hasHarjelII = false;
-        boolean hasHarjelIII = false;
+        boolean hasHarJelII = false;
+        boolean hasHarJelIII = false;
         boolean hasCoolantPod = false;
         int emergencyCoolantCount = 0;
         int networks = 0;
@@ -1663,10 +1690,10 @@ public abstract class TestEntity implements TestEntityOption {
                 buff.append("void signature system needs ECM suite\n");
             }
             if (m.getType().hasFlag(MiscType.F_HARJEL_II)) {
-                hasHarjelII = true;
+                hasHarJelII = true;
             }
             if (m.getType().hasFlag(MiscType.F_HARJEL_III)) {
-                hasHarjelIII = true;
+                hasHarJelIII = true;
             }
             if (m.getType().hasFlag(MiscType.F_FUEL)) {
                 hasExternalFuelTank = true;
@@ -1689,7 +1716,7 @@ public abstract class TestEntity implements TestEntityOption {
             if (m.getType().hasFlag(MiscType.F_LIFT_HOIST)) {
                 liftHoists++;
             } else if ((m.getLocation() > 0)
-                  && ((m.getType().hasFlag(MiscType.F_CLUB) && !((MiscType) m.getType()).isShield())
+                  && (m.getType().hasFlag(MiscType.F_CLUB)
                   || m.getType().hasFlag(MiscType.F_BULLDOZER)
                   || m.getType().hasFlag(MiscType.F_HAND_WEAPON))) {
                 physicalWeaponsByLocation.computeIfAbsent(m.getLocation(), ArrayList::new).add(m.getType());
@@ -1720,24 +1747,18 @@ public abstract class TestEntity implements TestEntityOption {
                 }
             }
 
-            if (m.getType().hasFlag(MiscType.F_LASER_INSULATOR) &&
-                  ((m.getLinked() == null)
-                        || (m.getLinked().getLocation() != m.getLocation())
-                        || !(m.getLinked().getType() instanceof WeaponType)
-                        || !(
-                        m.getLinked().getType().hasFlag(WeaponType.F_LASER)
-                              || m.getLinked().getType() instanceof CLChemicalLaserWeapon
-                  ))) {
+            boolean linkedToItsWeapon = (m.getLinked() != null) && MekFileParser.isEnhancementTarget(m, m.getLinked());
+            if (m.getType().hasFlag(MiscType.F_LASER_INSULATOR) && !linkedToItsWeapon) {
                 buff.append("Laser insulator requires a laser in the same location.\n");
                 illegal = true;
             }
-            if (m.getType().hasFlag(MiscType.F_RISC_LASER_PULSE_MODULE) &&
-                  ((m.getLinked() == null)
-                        || (m.getLinked().getLocation() != m.getLocation())
-                        || !(m.getLinked().getType() instanceof WeaponType)
-                        || !m.getLinked().getType().hasFlag(WeaponType.F_LASER)
-                        || m.getLinked().getType().hasFlag(WeaponType.F_PULSE))) {
-                buff.append("RISC Laser Pulse Module requires a non-pulse laser in the same location.\n");
+            // TO:AUE p. 134
+            if (m.getType().hasFlag(MiscType.F_LASER_INSULATOR) && (getEntity().getWeight() > 200)) {
+                buff.append("Laser insulators are limited to units of 200 tons or less.\n");
+                illegal = true;
+            }
+            if (m.getType().hasFlag(MiscType.F_RISC_LASER_PULSE_MODULE) && !linkedToItsWeapon) {
+                buff.append("RISC Laser Pulse Module requires an Inner Sphere standard or ER laser in the same location.\n");
                 illegal = true;
             }
         }
@@ -1792,7 +1813,7 @@ public abstract class TestEntity implements TestEntityOption {
             buff.append("Unit has more than one RISC emergency coolant system\n");
             illegal = true;
         }
-        if (!(getEntity() instanceof Mek) && (hasHarjelII || hasHarjelIII)) {
+        if (!(getEntity() instanceof Mek) && (hasHarJelII || hasHarJelIII)) {
             buff.append("Cannot mount HarJel repair system on non-Mek\n");
             illegal = true;
         }
@@ -1866,7 +1887,9 @@ public abstract class TestEntity implements TestEntityOption {
         for (var loc : modArmorByLocation.keySet()) {
             if (modArmorByLocation.get(loc) > 1) {
                 buff.append("Only one modular armor slot may be mounted in a single location (")
-                      .append(getEntity().getLocationName(loc.getLeft())).append(loc.getRight() ? " (R))" : ")").append('\n');
+                      .append(getEntity().getLocationName(loc.getLeft()))
+                      .append(loc.getRight() ? " (R))" : ")")
+                      .append('\n');
                 illegal = true;
             }
         }
@@ -1946,7 +1969,7 @@ public abstract class TestEntity implements TestEntityOption {
         } else if (entity instanceof ProtoMek) {
             return TestProtoMek.isValidProtoMekLocation((ProtoMek) entity, eq, location, buffer);
         } else if (entity.isFighter()) {
-            return TestAero.isValidAeroLocation(eq, location, buffer);
+            return TestAero.isValidAeroLocation((Aero) entity, eq, location, buffer);
         }
         return true;
     }

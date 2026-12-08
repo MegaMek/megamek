@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2014-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2014-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -35,32 +35,32 @@ package megamek.common.loaders;
 
 import static megamek.common.bays.Bay.UNSET_BAY;
 
+import java.awt.Color;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
-import java.util.Base64;
-import java.util.HashMap;
-import java.util.Hashtable;
-import java.util.Iterator;
-import java.util.Map;
-import java.util.Objects;
-import java.util.StringTokenizer;
-import java.util.Vector;
+import java.util.*;
 import java.util.zip.GZIPInputStream;
 import javax.xml.parsers.DocumentBuilder;
 
+import jakarta.annotation.Nullable;
+import megamek.SuiteConstants;
+import megamek.Version;
 import megamek.client.generator.RandomNameGenerator;
 import megamek.codeUtilities.MathUtility;
 import megamek.codeUtilities.StringUtility;
 import megamek.common.CriticalSlot;
 import megamek.common.OffBoardDirection;
-import megamek.common.annotations.Nullable;
 import megamek.common.battleArmor.BattleArmor;
+import megamek.common.battlefieldSupport.BattlefieldSupportAsset;
+import megamek.common.battlefieldSupport.OverlayStyle;
+import megamek.common.battlefieldSupport.StripeDirection;
 import megamek.common.bays.Bay;
 import megamek.common.board.Board;
 import megamek.common.compute.Compute;
 import megamek.common.enums.Gender;
+import megamek.common.enums.NeuralInterfaceMode;
 import megamek.common.enums.ProstheticEnhancementType;
 import megamek.common.equipment.*;
 import megamek.common.equipment.enums.BombType.BombTypeEnum;
@@ -116,6 +116,7 @@ public class MULParser {
     public static final String ELE_SAIL = "sail";
     public static final String ELE_AERO_CRIT = "acriticals";
     public static final String ELE_DROP_CRIT = "dcriticals";
+    public static final String ELE_JUMPSHIP_CRIT = "jcriticals";
     public static final String ELE_TANK_CRIT = "tcriticals";
     public static final String ELE_STABILIZER = "stabilizer";
     public static final String ELE_BREACH = "breached";
@@ -130,6 +131,8 @@ public class MULParser {
     public static final String ELE_ORIG_PODS = "ONumberOfPods";
     public static final String ELE_ORIG_MEN = "ONumberOfMen";
     public static final String ELE_CONVEYANCE = "Conveyance";
+    public static final String ELE_TOWED_UNITS = "TowedUnits";
+    public static final String ELE_TOWED_UNIT = "TowedUnit";
     public static final String ELE_GAME = "Game";
     public static final String ELE_FORCE = "Force";
     public static final String ELE_BAY = "transportBay";
@@ -152,6 +155,9 @@ public class MULParser {
     public static final String ATTR_CAMO_FILENAME = "camoFileName";
     public static final String ATTR_CAMO_ROTATION = "camoRotation";
     public static final String ATTR_CAMO_SCALE = "camoScale";
+    public static final String ATTR_CAMO_OVERLAY_STYLE = "camoOverlayStyle";
+    public static final String ATTR_CAMO_OVERLAY_DIRECTION = "camoOverlayDirection";
+    public static final String ATTR_CAMO_OVERLAY_COLOR = "camoOverlayColor";
 
     /**
      * The names of the attributes recognized by this parser. Not every attribute is valid for every element.
@@ -163,6 +169,9 @@ public class MULParser {
     public static final String ATTR_EXT_ID = "externalId";
     public static final String ATTR_PICKUP_ID = "pickUpId";
     public static final String ATTR_CLAN_PILOT = "clanperson";
+    public static final String ATTR_ARMOR_KIT = "armorkit";
+    public static final String ATTR_SIDEARM = "sidearm";
+    public static final String ATTR_SMALL_ARMS = "smallarms";
     public static final String ATTR_NICK = "nick";
     public static final String ATTR_GENDER = "gender";
     public static final String ATTR_CAT_PORTRAIT = "portraitCat";
@@ -173,6 +182,13 @@ public class MULParser {
     public static final String ATTR_GUNNERY_B = "gunneryB";
     public static final String ATTR_PILOTING = "piloting";
     public static final String ATTR_ARTILLERY = "artillery";
+    public static final String ATTR_NATURAL_APTITUDE_GUNNERY = "naturalAptitudeGunnery";
+    public static final String ATTR_NATURAL_APTITUDE_ARTILLERY = "naturalAptitudeArtillery";
+    public static final String ATTR_NATURAL_APTITUDE_PILOTING = "naturalAptitudePiloting";
+    public static final String ATTR_NATURAL_APTITUDE_SMALL_ARMS = "naturalAptitudeSmallArms";
+    // The retired Natural Aptitude SPAs, still found in the advantages of older unit lists
+    private static final String LEGACY_NATURAL_APTITUDE_GUNNERY = "aptitude_gunnery";
+    private static final String LEGACY_NATURAL_APTITUDE_PILOTING = "aptitude_piloting";
     public static final String ATTR_TOUGH = "toughness";
     public static final String ATTR_FATIGUE = "fatigue";
     public static final String ATTR_INIT_B = "initB";
@@ -204,6 +220,16 @@ public class MULParser {
     public static final String ATTR_DEPLOYMENT_ZONE_ANY_SEX = "deploymentZoneAnySEx";
     public static final String ATTR_DEPLOYMENT_ZONE_ANY_SEY = "deploymentZoneAnySEy";
     public static final String ATTR_NEVER_DEPLOYED = "neverDeployed";
+    /**
+     * The unit-file UUID. Written for every unit that has one and used as the primary lookup on load (the chassis and
+     * model remain for backwards-compatibility and readability). It is essential for Battlefield Support Assets, which
+     * share a name with their base unit.
+     */
+    public static final String ATTR_UNIT_FILE_UUID = "unitFileUUID";
+    /** Distinguishes alternate entity forms that can share the same chassis/model name. */
+    public static final String ATTR_ENTITY_FORM = "entityForm";
+    /** The current (damage-lowered) Destroy Check of a Battlefield Support Asset. */
+    public static final String ATTR_DESTROY_CHECK = "destroyCheck";
     public static final String ATTR_VELOCITY = "velocity";
     public static final String ATTR_ALTITUDE = "altitude";
     public static final String ATTR_ELEVATION = "elevation";
@@ -217,6 +243,7 @@ public class MULParser {
     public static final String ATTR_INDEX = "index";
     public static final String ATTR_IS_DESTROYED = "isDestroyed";
     public static final String ATTR_IS_REPAIRABLE = "isRepairable";
+    public static final String ATTR_ARMOR_HIT = "armorHit";
     public static final String ATTR_POINTS = "points";
     public static final String ATTR_TYPE = "type";
     public static final String ATTR_SHOTS = "shots";
@@ -240,11 +267,21 @@ public class MULParser {
     public static final String ATTR_GEAR = "gear";
     public static final String ATTR_DOCKING_COLLAR = "dockingcollar";
     public static final String ATTR_KF_BOOM = "kfboom";
+    public static final String ATTR_KF_HELIUM_TANK = "kfHeliumTank";
+    public static final String ATTR_KF_DRIVE_COIL = "kfDriveCoil";
+    public static final String ATTR_KF_FIELD_INITIATOR = "kfFieldInitiator";
+    public static final String ATTR_KF_CHARGING_SYSTEM = "kfChargingSystem";
+    public static final String ATTR_KF_DRIVE_CONTROLLER = "kfDriveController";
+    public static final String ATTR_LF_BATTERY = "lfBattery";
+    public static final String ATTR_DAMAGED_GRAV_DECKS = "damagedGravDecks";
+    public static final String ATTR_DAMAGED_DOCKING_COLLARS = "damagedDockingCollars";
     public static final String ATTR_WEAPONS_BAY_INDEX = "weaponsBayIndex";
     public static final String ATTR_DAMAGE = "damage";
     public static final String ATTR_PENALTY = "penalty";
     public static final String ATTR_C3_MASTER_IS = "c3MasterIs";
     public static final String ATTR_C3UUID = "c3UUID";
+    public static final String ATTR_C3EM_ACTIVE = "c3emActive";
+    public static final String ATTR_C3EM_TURNS = "c3emTurns";
     public static final String ATTR_LOAD = "load";
     public static final String ATTR_INTERNAL = "Internal";
     public static final String ATTR_BA_APM_MOUNT_NUM = "baAPMMountNum";
@@ -253,17 +290,27 @@ public class MULParser {
     public static final String ATTR_BA_MEA_TYPE_NAME = "baMEATypeName";
     public static final String ATTR_KILLED = "killed";
     public static final String ATTR_KILLER = "killer";
+    public static final String ATTR_DAMAGE_TAKEN = "damageTaken";
     private static final String EXTRA_DATA = "extraData";
+    public static final String ATTR_ARMOR_NAME = "armorName";
     public static final String ATTR_ARMOR_DIVISOR = "armorDivisor";
     public static final String ATTR_ARMOR_ENC = "armorEncumbering";
+    public static final String ATTR_INF_ARMOR_KIT = "infantryArmorKit";
     public static final String ATTR_DEST_ARMOR = "destArmor";
     public static final String ATTR_SPACESUIT = "spacesuit";
     public static final String ATTR_SNEAK_CAMO = "sneakCamo";
     public static final String ATTR_SNEAK_IR = "sneakIR";
     public static final String ATTR_SNEAK_ECM = "sneakECM";
+    public static final String ATTR_SRM_MUNITION = "srmMunition";
+    public static final String VALUE_SRM_MUNITION_STANDARD = "Standard";
+    public static final String VALUE_SRM_MUNITION_INFERNO = "Inferno";
     public static final String ATTR_INF_SPEC = "infantrySpecializations";
+    public static final String ATTR_DISPOSABLE_WEAPON = "disposableWeapon";
+    public static final String ATTR_DISPOSABLE_WEAPON_FIRED = "disposableWeaponFired";
     public static final String ATTR_INF_SQUAD_NUM = "squadNum";
     public static final String ATTR_RFMG = "rfmg";
+    public static final String ATTR_AUTOCANNON_HIT = "autocannonHit";
+    public static final String ATTR_DIRECTIONAL_MOUNT_LOCKED = "directionalMountLocked";
     public static final String ATTR_LINK = "link";
     public static final String ATTR_ID = "id";
     public static final String ATTR_NUMBER = "number";
@@ -277,6 +324,8 @@ public class MULParser {
     public static final String ATTR_GUNNERY_AERO_M = "gunneryAeroM";
     public static final String ATTR_GUNNERY_AERO_B = "gunneryAeroB";
     public static final String ATTR_PILOTING_AERO = "pilotingAero";
+    public static final String ATTR_NATURAL_APTITUDE_GUNNERY_AERO = "naturalAptitudeGunneryAero";
+    public static final String ATTR_NATURAL_APTITUDE_PILOTING_AERO = "naturalAptitudePilotingAero";
     public static final String ATTR_CREW_TYPE = "crewType";
     public static final String ATTR_FILENAME = "filename";
 
@@ -295,6 +344,7 @@ public class MULParser {
     public static final String VALUE_HIT = "hit";
     public static final String VALUE_CONSOLE = "console";
     public static final String VALUE_SQUADRON = "Squadron";
+    public static final String VALUE_BATTLEFIELD_SUPPORT_ASSET = "BattlefieldSupportAsset";
 
     /**
      * Stores all the Entity's read in. This is for general use saving and loading to the chat lounge
@@ -337,6 +387,24 @@ public class MULParser {
     private final Hashtable<String, String> kills;
 
     StringBuffer warning;
+
+    /**
+     * The MegaMek version this MUL was saved in, as read from the root element's {@link #VERSION} attribute. This is
+     * {@code null} when the file did not specify a (parseable) version.
+     */
+    private Version fileVersion;
+
+    /**
+     * True when the MUL was saved in a MegaMek version newer (by major.minor.patch) than the one currently running. A
+     * newer MUL can never be loaded in an older version, so no entities are parsed in this case.
+     */
+    private boolean newerVersion;
+
+    /**
+     * True when the MUL was saved in an older MegaMek version than the one currently running, or when it does not carry
+     * a parseable version at all. Loading is still possible, but correct behavior is not guaranteed.
+     */
+    private boolean olderVersion;
 
     // region Constructors
 
@@ -420,11 +488,78 @@ public class MULParser {
         element.normalize();
 
         final String version = element.getAttribute(VERSION);
+        determineVersionCompatibility(version);
+
+        if (newerVersion) {
+            // A MUL saved in a newer version can never be loaded in an older one. Refuse to parse any entities.
+            warning.append("This MUL was created in a newer version of MegaMek (")
+                  .append(version)
+                  .append(") than the one currently running (")
+                  .append(SuiteConstants.VERSION)
+                  .append("). It cannot be loaded.\n");
+            if (hasWarningMessage()) {
+                LOGGER.warn(getWarningMessage());
+            }
+            return;
+        }
+
         if (version.isBlank()) {
             warning.append("Warning: No version specified, correct parsing ")
                   .append("not guaranteed!\n");
         }
         parse(element, options);
+    }
+
+    /**
+     * Reads the MUL's saved version (as taken from the root element's {@link #VERSION} attribute) and records how it
+     * relates to the currently running version. A missing or unparseable version is treated as older, since it cannot
+     * be confirmed to match the current format. Only the major.minor.patch components are compared; the
+     * snapshot/nightly suffix is ignored.
+     *
+     * @param versionText the raw version attribute value, which may be blank
+     */
+    private void determineVersionCompatibility(final String versionText) {
+        fileVersion = parseVersionSafely(versionText);
+
+        if (fileVersion == null) {
+            // Missing or unparseable version: assume it predates the current format.
+            olderVersion = true;
+            return;
+        }
+
+        final Version runningVersion = SuiteConstants.VERSION;
+        if (fileVersion.isHigherThan(runningVersion)) {
+            newerVersion = true;
+        } else if (fileVersion.isLowerThan(runningVersion)) {
+            olderVersion = true;
+        }
+        // Equal major.minor.patch: load silently.
+    }
+
+    /**
+     * Parses a version string into a {@link Version} without triggering the fatal error dialog that
+     * {@link Version#Version(String)} raises on malformed input. Returns {@code null} for blank or malformed values.
+     *
+     * @param versionText the raw version attribute value
+     *
+     * @return the parsed {@link Version}, or {@code null} if it is blank or cannot be parsed
+     */
+    private static @Nullable Version parseVersionSafely(final @Nullable String versionText) {
+        if ((versionText == null) || versionText.isBlank()) {
+            return null;
+        }
+
+        final String[] extraSplit = versionText.split("-", 2);
+        final String[] versionSplit = extraSplit[0].split("\\.");
+        if ((extraSplit.length > 2) || (versionSplit.length < 3)) {
+            return null;
+        }
+        for (int i = 0; i < 3; i++) {
+            if (!versionSplit[i].matches("\\d+")) {
+                return null;
+            }
+        }
+        return new Version(versionText);
     }
 
     private void parse(final Element element, final @Nullable GameOptions options) {
@@ -561,6 +696,8 @@ public class MULParser {
         // We need to get a new Entity, use the chassis and model to create one
         String chassis = entityNode.getAttribute(ATTR_CHASSIS);
         String model = entityNode.getAttribute(ATTR_MODEL);
+        String unitFileUUID = entityNode.getAttribute(ATTR_UNIT_FILE_UUID);
+        boolean assetForm = VALUE_BATTLEFIELD_SUPPORT_ASSET.equals(entityNode.getAttribute(ATTR_ENTITY_FORM));
 
         Entity entity = null;
 
@@ -590,8 +727,13 @@ public class MULParser {
         }
 
         // Look for the entity in the unit cache if it couldn't be loaded.
+        if (assetForm && (entity != null) && !(entity instanceof BattlefieldSupportAsset)) {
+            warning.append("Embedded unit is not the saved Battlefield Support Asset form.\n");
+            entity = null;
+        }
+
         if (entity == null) {
-            entity = getEntity(chassis, model);
+            entity = getEntity(chassis, model, unitFileUUID, assetForm);
         }
 
         // Make sure we've got an Entity
@@ -642,6 +784,8 @@ public class MULParser {
                     parseAeroCrit(currEle, entity);
                 } else if (nodeName.equalsIgnoreCase(ELE_DROP_CRIT)) {
                     parseDropCrit(currEle, entity);
+                } else if (nodeName.equalsIgnoreCase(ELE_JUMPSHIP_CRIT)) {
+                    parseJumpshipCrit(currEle, entity);
                 } else if (nodeName.equalsIgnoreCase(ELE_TANK_CRIT)) {
                     parseTankCrit(currEle, entity);
                 } else if (nodeName.equalsIgnoreCase(ELE_BOMBS)) {
@@ -666,6 +810,8 @@ public class MULParser {
                     parseOMen(currEle, entity);
                 } else if (nodeName.equalsIgnoreCase(ELE_CONVEYANCE)) {
                     parseConveyance(currEle, entity);
+                } else if (nodeName.equalsIgnoreCase(ELE_TOWED_UNITS)) {
+                    parseTowedUnits(currEle, entity);
                 } else if (nodeName.equalsIgnoreCase(ELE_GAME)) {
                     parseId(currEle, entity);
                 } else if (nodeName.equalsIgnoreCase(ELE_FORCE)) {
@@ -679,10 +825,50 @@ public class MULParser {
     }
 
     /**
-     * Create a new <code>Entity</code> instance given a mode and chassis name.
+     * Loads a unit from the cache. When a unit-file UUID is given it is the primary lookup - it pins the exact saved
+     * unit file - and the chassis/model name is the fallback. A MUL entity-form discriminator makes that fallback use
+     * the separate Battlefield Support Asset name index, preventing a same-name base unit from being substituted.
      *
+     * @param chassis      the unit chassis
+     * @param model        the unit model, or {@code null}
+     * @param unitFileUUID the unit-file UUID to resolve first, or {@code null}/blank to look up by name only
+     * @param assetForm    whether the MUL explicitly identifies the entity as its Battlefield Support Asset form
+     *
+     * @return the loaded entity, or {@code null} if it could not be found or loaded
      */
-    private Entity getEntity(String chassis, @Nullable String model) {
+    private Entity getEntity(String chassis, @Nullable String model, @Nullable String unitFileUUID,
+          boolean assetForm) {
+        // The unit-file UUID is the primary lookup: it pins the exact saved unit file (and is the only way to resolve a
+        // Battlefield Support Asset, which shares its name with its base unit). Old UUID-less MULs, and any UUID not in
+        // this cache, fall through to the chassis/model name lookup below.
+        if (!StringUtility.isNullOrBlank(unitFileUUID)) {
+            MekSummary ms = MekSummaryCache.getInstance().getByUnitFileUUID(unitFileUUID);
+            if (ms != null) {
+                MekSummary namedSummary = chassis.isBlank() ? null : findSummaryByName(chassis, model, assetForm);
+                if (!summaryMatchesEntityForm(ms, assetForm)) {
+                    warning.append("Unit UUID ").append(unitFileUUID)
+                          .append(" does not identify a Battlefield Support Asset.\n");
+                } else if (nameIdentifiesOtherUnit(ms, namedSummary)) {
+                    // Older custom unit files (such as MekHQ refits) could share their UUID with the design they were
+                    // made from. When the saved name identifies a different unit than the UUID does, trust the name.
+                    LOGGER.info("Unit UUID {} identifies {}, but the entry is named {}; loading it by name.",
+                          unitFileUUID, ms.getName(), namedSummary.getName());
+                } else {
+                    try {
+                        return new MekFileParser(ms.getSourceFile(), ms.getEntryName()).getEntity();
+                    } catch (Exception ex) {
+                        LOGGER.error("", ex);
+                        warning.append("Unable to load unit by UUID ").append(unitFileUUID).append(": ")
+                              .append(ex.getMessage()).append("\n");
+                    }
+                }
+            } else {
+                // Not in this cache (for example a different data version); the name lookup below usually still finds
+                // the right unit, so this is diagnostic rather than user-facing information.
+                LOGGER.debug("No unit with UUID {} in the cache; falling back to chassis/model lookup.", unitFileUUID);
+            }
+        }
+
         Entity newEntity = null;
 
         // First check for ejected MekWarriors, vee crews, escape pods and spacecraft
@@ -704,18 +890,7 @@ public class MULParser {
             warning.append("Could not find chassis for Entity.\n");
         } else {
             // Try to find the entity.
-            StringBuilder key = new StringBuilder(chassis);
-            MekSummary ms = MekSummaryCache.getInstance().getMek(key.toString());
-            if (!StringUtility.isNullOrBlank(model)) {
-                key.append(" ").append(model);
-                ms = MekSummaryCache.getInstance().getMek(key.toString());
-                // That didn't work. Try swapping model and chassis.
-                if (ms == null) {
-                    key = new StringBuilder(model);
-                    key.append(" ").append(chassis);
-                    ms = MekSummaryCache.getInstance().getMek(key.toString());
-                }
-            }
+            MekSummary ms = findSummaryByName(chassis, model, assetForm);
             // We should have found the mek.
             if (ms == null) {
                 warning.append("Could not find Entity with chassis: ").append(chassis);
@@ -739,6 +914,65 @@ public class MULParser {
         return newEntity;
     }
 
+    static boolean summaryMatchesEntityForm(MekSummary summary, boolean assetForm) {
+        return !assetForm || summary.isBattlefieldSupportAsset();
+    }
+
+    /**
+     * Looks a unit up in the cache by chassis and model, trying the chassis alone, then chassis and model, then model
+     * and chassis swapped.
+     *
+     * @param chassis   the unit chassis
+     * @param model     the unit model, or {@code null}
+     * @param assetForm whether to look in the Battlefield Support Asset name index
+     *
+     * @return the matching summary, or {@code null} if none was found
+     *
+     * @author Illiani
+     * @since 0.51.01
+     */
+    private static @Nullable MekSummary findSummaryByName(String chassis, @Nullable String model, boolean assetForm) {
+        StringBuilder key = new StringBuilder(chassis);
+        MekSummary ms = assetForm ? MekSummaryCache.getInstance().getAsset(key.toString())
+              : MekSummaryCache.getInstance().getMek(key.toString());
+        if (!StringUtility.isNullOrBlank(model)) {
+            key.append(" ").append(model);
+            ms = assetForm ? MekSummaryCache.getInstance().getAsset(key.toString())
+                  : MekSummaryCache.getInstance().getMek(key.toString());
+            // That didn't work. Try swapping model and chassis.
+            if (ms == null) {
+                key = new StringBuilder(model);
+                key.append(" ").append(chassis);
+                ms = assetForm ? MekSummaryCache.getInstance().getAsset(key.toString())
+                      : MekSummaryCache.getInstance().getMek(key.toString());
+            }
+        }
+        return ms;
+    }
+
+    /**
+     * Whether a MUL entry's chassis and model identify a different unit file than its unit-file UUID does. The UUID
+     * normally wins, so a unit renamed since the MUL was written still loads; but when the saved name matches some
+     * other unit file, the UUID is a stale or shared one (for example a custom refit that kept its source design's
+     * UUID) and the named unit is the one the MUL meant.
+     *
+     * @param uuidSummary  the summary found by unit-file UUID
+     * @param namedSummary the summary found by chassis and model, or {@code null} if the name matches nothing
+     *
+     * @return {@code true} if the name lookup found a different unit file than the UUID lookup
+     *
+     * @author Illiani
+     * @since 0.51.01
+     */
+    static boolean nameIdentifiesOtherUnit(MekSummary uuidSummary, @Nullable MekSummary namedSummary) {
+        // An asset shares its name with its base unit, so for an asset the name never outranks the UUID
+        if ((namedSummary == null) || uuidSummary.isBattlefieldSupportAsset()) {
+            return false;
+        }
+        return !Objects.equals(uuidSummary.getSourceFile(), namedSummary.getSourceFile())
+              || !Objects.equals(uuidSummary.getEntryName(), namedSummary.getEntryName());
+    }
+
     /**
      * An Entity tag can define numerous attributes for the <code>Entity</code>, check and set all the relevant
      * attributes.
@@ -750,6 +984,25 @@ public class MULParser {
         // commander
         boolean commander = Boolean.parseBoolean(entityTag.getAttribute(ATTR_COMMANDER));
         entity.setCommander(commander);
+
+        // Battlefield Support Asset persistent damage: restore the current (damage-lowered) Destroy Check. Absence of
+        // the attribute means undamaged (current stays equal to the as-constructed value from the .bfs).
+        if (entity instanceof BattlefieldSupportAsset asset) {
+            String destroyCheck = entityTag.getAttribute(ATTR_DESTROY_CHECK);
+            if (!StringUtility.isNullOrBlank(destroyCheck)) {
+                try {
+                    int parsedDestroyCheck = Integer.parseInt(destroyCheck);
+                    if ((parsedDestroyCheck < 0) || (parsedDestroyCheck > asset.getODestroyCheck())) {
+                        warning.append("Invalid destroyCheck value: ").append(destroyCheck)
+                              .append(" (expected 0..").append(asset.getODestroyCheck()).append(")\n");
+                    } else {
+                        asset.setDestroyCheck(parsedDestroyCheck);
+                    }
+                } catch (NumberFormatException e) {
+                    warning.append("Invalid destroyCheck value: ").append(destroyCheck).append("\n");
+                }
+            }
+        }
 
         // hidden
         try {
@@ -891,6 +1144,32 @@ public class MULParser {
             entity.getCamouflage().resetScale();
         }
 
+        // Battlefield Support Asset marker overlay (only written when non-default)
+        String overlayStyleString = entityTag.getAttribute(ATTR_CAMO_OVERLAY_STYLE);
+        if (!overlayStyleString.isBlank()) {
+            try {
+                entity.getCamouflage().setOverlayStyle(OverlayStyle.valueOf(overlayStyleString));
+            } catch (IllegalArgumentException ignored) {
+                // keep default
+            }
+        }
+        String overlayDirectionString = entityTag.getAttribute(ATTR_CAMO_OVERLAY_DIRECTION);
+        if (!overlayDirectionString.isBlank()) {
+            try {
+                entity.getCamouflage().setOverlayDirection(StripeDirection.valueOf(overlayDirectionString));
+            } catch (IllegalArgumentException ignored) {
+                // keep default
+            }
+        }
+        String overlayColorString = entityTag.getAttribute(ATTR_CAMO_OVERLAY_COLOR);
+        if (!overlayColorString.isBlank()) {
+            try {
+                entity.getCamouflage().setOverlayColor(new Color(Integer.parseInt(overlayColorString, 16)));
+            } catch (NumberFormatException ignored) {
+                // keep default
+            }
+        }
+
         // external id
         String extId = entityTag.getAttribute(ATTR_EXT_ID);
         if (extId.isBlank()) {
@@ -933,9 +1212,31 @@ public class MULParser {
         if (!c3uuid.isBlank()) {
             entity.setC3UUIDAsString(c3uuid);
         }
+        // C3 Emergency Master state (TO:AUE p.110) survives mid-scenario saves
+        entity.setC3EmergencyMasterActive(Boolean.parseBoolean(entityTag.getAttribute(ATTR_C3EM_ACTIVE)));
+        String c3emTurns = entityTag.getAttribute(ATTR_C3EM_TURNS);
+        if (!c3emTurns.isBlank()) {
+            entity.setC3EmergencyMasterOperatingTurns(MathUtility.parseInt(c3emTurns, 0));
+        }
 
         // Load some values for conventional infantry
-        if (entity.isConventionalInfantry() && entity instanceof Infantry inf) {
+        if (entity instanceof ConvInfantry inf) {
+            // The kit is restored first. Only its effects (encumbering, space suit, and so on) are saved as separate
+            // attributes, so without the kit itself a platoon in a snow suit or heat suit comes back unprotected and
+            // is doomed in extreme temperatures. Setting it here lets the explicit attributes below still apply.
+            String infantryArmorKitName = entityTag.getAttribute(ATTR_INF_ARMOR_KIT);
+            if (!infantryArmorKitName.isBlank()) {
+                EquipmentType infantryArmorKit = EquipmentType.get(infantryArmorKitName);
+                if (infantryArmorKit == null) {
+                    LOGGER.warn("Unknown infantry armor kit '{}' for {}", infantryArmorKitName, entity.getShortName());
+                } else {
+                    inf.setArmorKit(infantryArmorKit);
+                }
+            }
+
+            String armorName = entityTag.getAttribute(ATTR_ARMOR_NAME);
+            inf.setCustomArmorName(armorName);
+
             String armorDiv = entityTag.getAttribute(ATTR_ARMOR_DIVISOR);
             if (!armorDiv.isBlank()) {
                 inf.setCustomArmorDamageDivisor(Double.parseDouble(armorDiv));
@@ -968,6 +1269,29 @@ public class MULParser {
             String infSpec = entityTag.getAttribute(ATTR_INF_SPEC);
             if (!infSpec.isBlank()) {
                 inf.setSpecializations(Integer.parseInt(infSpec));
+            }
+
+            // Without the attribute, the platoon keeps the default from its unit file: Inferno when the file names a
+            // withdrawn Inferno SRM launcher, standard otherwise.
+            String srmMunition = entityTag.getAttribute(ATTR_SRM_MUNITION);
+            if (!srmMunition.isBlank()) {
+                inf.setInfernoSrmsDeclared(srmMunition.equalsIgnoreCase(VALUE_SRM_MUNITION_INFERNO));
+            }
+
+            // Disposable Weapon (TO:AuE p.116, Corrected Sixth Printing): the design's weapons are re-derived from the
+            // cache, but the disposable is not part of that, so restore it (and whether it was already fired) from the
+            // saved attributes. A platoon carries at most one Disposable Weapon - equipDisposableWeapon() replaces any
+            // existing disposable mount - so the single mount found below is the one just equipped.
+            String disposableName = entityTag.getAttribute(ATTR_DISPOSABLE_WEAPON);
+            if (!disposableName.isBlank() && (EquipmentType.get(disposableName) instanceof InfantryWeapon disposable)) {
+                inf.equipDisposableWeapon(disposable);
+                if (!entityTag.getAttribute(ATTR_DISPOSABLE_WEAPON_FIRED).isBlank()) {
+                    inf.getWeaponList()
+                          .stream()
+                          .filter(WeaponMounted::isDisposableWeapon)
+                          .findFirst()
+                          .ifPresent(weaponMounted -> weaponMounted.setFired(true));
+                }
             }
 
             String infSquadNum = entityTag.getAttribute(ATTR_INF_SQUAD_NUM);
@@ -1006,7 +1330,7 @@ public class MULParser {
         }
 
         Crew crew;
-        if (null != entity) {
+        if (entity != null) {
             crew = new Crew(entity.getCrew().getCrewType());
         } else {
             crew = new Crew(CrewType.SINGLE);
@@ -1033,6 +1357,16 @@ public class MULParser {
             ((LAMPilot) crew).setGunneryAeroB(aeroCrew.getGunneryB());
             ((LAMPilot) crew).setGunneryAeroL(aeroCrew.getGunneryL());
             ((LAMPilot) crew).setPilotingAero(aeroCrew.getPiloting());
+            // convertToLAMPilot copies the Mek aptitudes to Aero, which is what we want for files written before the
+            // Aero aptitudes were saved separately
+            if (attributes.containsKey(ATTR_NATURAL_APTITUDE_GUNNERY_AERO)) {
+                ((LAMPilot) crew).setHasNaturalAptitudeGunneryAero(
+                      parseBooleanAttribute(attributes, ATTR_NATURAL_APTITUDE_GUNNERY_AERO));
+            }
+            if (attributes.containsKey(ATTR_NATURAL_APTITUDE_PILOTING_AERO)) {
+                ((LAMPilot) crew).setHasNaturalAptitudePilotingAero(
+                      parseBooleanAttribute(attributes, ATTR_NATURAL_APTITUDE_PILOTING_AERO));
+            }
             entity.setCrew(crew);
         }
         pilots.add(crew);
@@ -1115,6 +1449,84 @@ public class MULParser {
     }
 
     /**
+     * @return {@code true} if the attribute is present and set to {@code true}
+     *
+     * @author Illiani
+     * @since 0.51.01
+     */
+    private static boolean parseBooleanAttribute(final Map<String, String> attributes, final String key) {
+        return attributes.containsKey(key) && Boolean.parseBoolean(attributes.get(key));
+    }
+
+    /**
+     * Reads a crew member's Natural Aptitudes. Absent attributes are left alone rather than cleared, so a legacy SPA
+     * converted by {@link #convertLegacyNaturalAptitudes(Crew, Map)} isn't undone regardless of which runs first.
+     *
+     * @author Illiani
+     * @since 0.51.01
+     */
+    private static void setNaturalAptitudeAttributes(final Crew crew, final int slot,
+          final Map<String, String> attributes) {
+        if (attributes.containsKey(ATTR_NATURAL_APTITUDE_GUNNERY)) {
+            crew.setHasNaturalAptitudeGunnery(parseBooleanAttribute(attributes, ATTR_NATURAL_APTITUDE_GUNNERY), slot);
+        }
+        if (attributes.containsKey(ATTR_NATURAL_APTITUDE_ARTILLERY)) {
+            crew.setHasNaturalAptitudeArtillery(parseBooleanAttribute(attributes, ATTR_NATURAL_APTITUDE_ARTILLERY),
+                  slot);
+        }
+        if (attributes.containsKey(ATTR_NATURAL_APTITUDE_PILOTING)) {
+            crew.setHasNaturalAptitudePiloting(parseBooleanAttribute(attributes, ATTR_NATURAL_APTITUDE_PILOTING),
+                  slot);
+        }
+        if (attributes.containsKey(ATTR_NATURAL_APTITUDE_SMALL_ARMS)) {
+            crew.setHasNaturalAptitudeSmallArms(parseBooleanAttribute(attributes, ATTR_NATURAL_APTITUDE_SMALL_ARMS),
+                  slot);
+        }
+    }
+
+    /**
+     * @return {@code true} if the advantage name is one of the retired Natural Aptitude SPAs
+     *
+     * @author Illiani
+     * @since 0.51.01
+     */
+    private static boolean isLegacyNaturalAptitude(final String advantageName) {
+        return LEGACY_NATURAL_APTITUDE_GUNNERY.equals(advantageName)
+              || LEGACY_NATURAL_APTITUDE_PILOTING.equals(advantageName);
+    }
+
+    /**
+     * Natural Aptitude used to be a pair of SPAs. Files written before it became a property of the crew's skills
+     * store it in the advantages list instead; convert those into the new crew flags. The old Gunnery SPA applied to
+     * every gunnery roll, including artillery, so it grants both the Gunnery and Artillery aptitudes. SPAs were held
+     * by the crew as a whole, so every crew member receives the aptitude.
+     *
+     * <p>This is done regardless of whether pilot advantages are enabled, as Natural Aptitude is no longer an
+     * SPA.</p>
+     *
+     * @author Illiani
+     * @since 0.51.01
+     */
+    private static void convertLegacyNaturalAptitudes(final Crew crew, final Map<String, String> attributes) {
+        if (!attributes.containsKey(ATTR_ADVANTAGES) || attributes.get(ATTR_ADVANTAGES).isBlank()) {
+            return;
+        }
+
+        StringTokenizer st = new StringTokenizer(attributes.get(ATTR_ADVANTAGES), "::");
+        while (st.hasMoreTokens()) {
+            String advantageName = Crew.parseAdvantageName(st.nextToken());
+            for (int slot = 0; slot < crew.getSlotCount(); slot++) {
+                if (LEGACY_NATURAL_APTITUDE_GUNNERY.equals(advantageName)) {
+                    crew.setHasNaturalAptitudeGunnery(true, slot);
+                    crew.setHasNaturalAptitudeArtillery(true, slot);
+                } else if (LEGACY_NATURAL_APTITUDE_PILOTING.equals(advantageName)) {
+                    crew.setHasNaturalAptitudePiloting(true, slot);
+                }
+            }
+        }
+    }
+
+    /**
      * Helper method that sets field values for the crew as a whole, either from a
      * <pilot> element
      * (single/collective crews) or a <crew> element (multi-crew cockpits). If an
@@ -1157,7 +1569,7 @@ public class MULParser {
 
                 }
                 crew.setSize(crewSize);
-            } else if (null != entity) {
+            } else if (entity != null) {
                 crew.setSize(Compute.getFullCrewSize(entity));
                 // Reset the currentSize equal to the max size
                 crew.setCurrentSize(Compute.getFullCrewSize(entity));
@@ -1173,7 +1585,7 @@ public class MULParser {
 
                 }
                 crew.setCurrentSize(crewCurrentSize);
-            } else if (null != entity) {
+            } else if (entity != null) {
                 // Reset the currentSize equal to the max size
                 crew.setCurrentSize(Compute.getFullCrewSize(entity));
             }
@@ -1182,6 +1594,8 @@ public class MULParser {
         crew.setInitBonus(initBVal);
         crew.setCommandBonus(commandBVal);
 
+        convertLegacyNaturalAptitudes(crew, attributes);
+
         if ((options != null) && options.booleanOption(OptionsConstants.RPG_PILOT_ADVANTAGES)
               && attributes.containsKey(ATTR_ADVANTAGES) && !attributes.get(ATTR_ADVANTAGES).isBlank()) {
             StringTokenizer st = new StringTokenizer(attributes.get(ATTR_ADVANTAGES), "::");
@@ -1189,6 +1603,11 @@ public class MULParser {
                 String adv = st.nextToken();
                 String advName = Crew.parseAdvantageName(adv);
                 Object value = Crew.parseAdvantageValue(adv);
+
+                if (isLegacyNaturalAptitude(advName)) {
+                    // Handled by convertLegacyNaturalAptitudes
+                    continue;
+                }
 
                 try {
                     crew.getOptions().getOption(advName).setValue(value);
@@ -1215,8 +1634,8 @@ public class MULParser {
             }
         }
 
-        if ((options != null) && options.booleanOption(OptionsConstants.RPG_MANEI_DOMINI)
-              && attributes.containsKey(ATTR_IMPLANTS) && !attributes.get(ATTR_IMPLANTS).isBlank()) {
+        boolean implantsAllowed = NeuralInterfaceMode.from(options).allowsImplants();
+        if (implantsAllowed && attributes.containsKey(ATTR_IMPLANTS) && !attributes.get(ATTR_IMPLANTS).isBlank()) {
             StringTokenizer st = new StringTokenizer(attributes.get(ATTR_IMPLANTS), "::");
             while (st.hasMoreTokens()) {
                 String implant = st.nextToken();
@@ -1252,7 +1671,7 @@ public class MULParser {
             crew.setEjected(Boolean.parseBoolean(attributes.get(ATTR_EJECTED)));
         }
 
-        if (null != entity) {
+        if (entity != null) {
             // Set the crew for this entity.
             entity.setCrew(crew);
 
@@ -1324,7 +1743,7 @@ public class MULParser {
             }
 
             // Parse prosthetic enhancement data for infantry (IO p.84)
-            if (entity instanceof Infantry infantry) {
+            if (entity instanceof ConvInfantry infantry) {
                 if (attributes.containsKey(ATTR_PROSTHETIC_ENHANCEMENT_1)
                       && !attributes.get(ATTR_PROSTHETIC_ENHANCEMENT_1).isBlank()) {
                     ProstheticEnhancementType enhancement = ProstheticEnhancementType.parseFromString(
@@ -1354,6 +1773,63 @@ public class MULParser {
     }
 
     /**
+     * Reads a crew member's Small Arms skill, if the file carries one. A missing or blank attribute leaves the
+     * skill unset, so the crew member fires on foot with their gunnery; a value outside the skill range is reported
+     * and ignored rather than trusted.
+     *
+     * @param crew       the crew being filled in
+     * @param slot       the crew slot these attributes belong to
+     * @param attributes the attributes read for that slot
+     */
+    private void setSmallArmsAttribute(final Crew crew, final int slot, final Map<String, String> attributes) {
+        if (!attributes.containsKey(ATTR_SMALL_ARMS) || attributes.get(ATTR_SMALL_ARMS).isBlank()) {
+            return;
+        }
+        int smallArmsValue;
+        try {
+            smallArmsValue = Integer.parseInt(attributes.get(ATTR_SMALL_ARMS));
+        } catch (NumberFormatException ignored) {
+            warning.append("Found invalid small arms value: ").append(attributes.get(ATTR_SMALL_ARMS)).append(".\n");
+            return;
+        }
+        if ((smallArmsValue < 0) || (smallArmsValue > Crew.MAX_SKILL)) {
+            warning.append("Found invalid small arms value: ").append(attributes.get(ATTR_SMALL_ARMS)).append(".\n");
+            return;
+        }
+        crew.setSmallArms(smallArmsValue, slot);
+    }
+
+    /**
+     * Parses a crew skill attribute. A skill outside 0 to {@link Crew#MAX_SKILL} is clamped into that range rather than
+     * rejected, so that one out-of-range skill doesn't discard the rest of the crew's details (name, skills, etc.).
+     *
+     * @param rawValue      the attribute value as written in the file
+     * @param attributeName the attribute name, used in the warning message
+     *
+     * @return the clamped skill value, or {@code null} if the value isn't a number
+     *
+     * @author Illiani
+     * @since 0.51.01
+     */
+    private @Nullable Integer parseCrewSkill(final String rawValue, final String attributeName) {
+        final int skillValue;
+        try {
+            skillValue = Integer.parseInt(rawValue);
+        } catch (NumberFormatException ignored) {
+            warning.append("Found invalid ").append(attributeName).append(" value: ").append(rawValue).append(".\n");
+            return null;
+        }
+
+        if ((skillValue < 0) || (skillValue > Crew.MAX_SKILL)) {
+            warning.append("Found out of range ").append(attributeName).append(" value: ").append(rawValue)
+                  .append(", clamping it to the valid range.\n");
+            return Math.clamp(skillValue, 0, Crew.MAX_SKILL);
+        }
+
+        return skillValue;
+    }
+
+    /**
      * Helper method that parses attributes common to both single/collective crews and individual slots of a unit with a
      * multi-crew cockpit.
      *
@@ -1377,17 +1853,11 @@ public class MULParser {
             // Try to get a good gunnery value.
             int gunVal = -1;
             if (hasGun) {
-                try {
-                    gunVal = Integer.parseInt(attributes.get(ATTR_GUNNERY));
-                } catch (NumberFormatException ignored) {
-
-                }
-
-                if ((gunVal < 0) || (gunVal > Crew.MAX_SKILL)) {
-                    warning.append("Found invalid gunnery value: ")
-                          .append(attributes.get(ATTR_GUNNERY)).append(".\n");
+                Integer parsedGunnery = parseCrewSkill(attributes.get(ATTR_GUNNERY), ATTR_GUNNERY);
+                if (parsedGunnery == null) {
                     return;
                 }
+                gunVal = parsedGunnery;
             }
 
             // get RPG skills
@@ -1395,47 +1865,15 @@ public class MULParser {
             int gunneryMVal = -1;
             int gunneryBVal = -1;
             if (hasRpgGun) {
-                if ((attributes.containsKey(ATTR_GUNNERY_L)) && !attributes.get(ATTR_GUNNERY_L).isBlank()) {
-                    try {
-                        gunneryLVal = Integer.parseInt(attributes.get(ATTR_GUNNERY_L));
-                    } catch (NumberFormatException ignored) {
-
-                    }
-
-                    if ((gunneryLVal < 0) || (gunneryLVal > Crew.MAX_SKILL)) {
-                        warning.append("Found invalid piloting value: ")
-                              .append(attributes.get(ATTR_GUNNERY_L)).append(".\n");
-                        return;
-                    }
+                Integer parsedGunneryL = parseCrewSkill(attributes.get(ATTR_GUNNERY_L), ATTR_GUNNERY_L);
+                Integer parsedGunneryM = parseCrewSkill(attributes.get(ATTR_GUNNERY_M), ATTR_GUNNERY_M);
+                Integer parsedGunneryB = parseCrewSkill(attributes.get(ATTR_GUNNERY_B), ATTR_GUNNERY_B);
+                if ((parsedGunneryL == null) || (parsedGunneryM == null) || (parsedGunneryB == null)) {
+                    return;
                 }
-
-                if ((attributes.containsKey(ATTR_GUNNERY_M)) && !attributes.get(ATTR_GUNNERY_M).isBlank()) {
-                    try {
-                        gunneryMVal = Integer.parseInt(attributes.get(ATTR_GUNNERY_M));
-                    } catch (NumberFormatException ignored) {
-
-                    }
-
-                    if ((gunneryMVal < 0) || (gunneryMVal > Crew.MAX_SKILL)) {
-                        warning.append("Found invalid piloting value: ")
-                              .append(attributes.get(ATTR_GUNNERY_M)).append(".\n");
-                        return;
-                    }
-                }
-
-                if ((attributes.containsKey(ATTR_GUNNERY_B)) && !attributes.get(ATTR_GUNNERY_B).isBlank()) {
-                    try {
-                        gunneryBVal = Integer.parseInt(attributes.get(ATTR_GUNNERY_B));
-                    } catch (NumberFormatException ignored) {
-
-                    }
-
-                    if ((gunneryBVal < 0) || (gunneryBVal > Crew.MAX_SKILL)) {
-                        warning.append("Found invalid piloting value: ")
-                              .append(attributes.get(ATTR_GUNNERY_B)).append(".\n");
-                        return;
-                    }
-                }
+                gunneryLVal = parsedGunneryL;
+                gunneryMVal = parsedGunneryM;
+                gunneryBVal = parsedGunneryB;
             }
 
             if (!hasGun) {
@@ -1447,18 +1885,11 @@ public class MULParser {
             }
 
             // Try to get a good piloting value.
-            int pilotVal = -1;
-            try {
-                pilotVal = Integer.parseInt(attributes.get(ATTR_PILOTING));
-            } catch (NumberFormatException ignored) {
-
-            }
-
-            if ((pilotVal < 0) || (pilotVal > Crew.MAX_SKILL)) {
-                warning.append("Found invalid piloting value: ")
-                      .append(attributes.get(ATTR_PILOTING)).append(".\n");
+            Integer parsedPiloting = parseCrewSkill(attributes.get(ATTR_PILOTING), ATTR_PILOTING);
+            if (parsedPiloting == null) {
                 return;
             }
+            int pilotVal = parsedPiloting;
 
             // toughness
             int toughVal = 0;
@@ -1485,15 +1916,9 @@ public class MULParser {
             int artVal = gunVal;
             if ((options != null) && options.booleanOption(OptionsConstants.RPG_ARTILLERY_SKILL)
                   && (attributes.containsKey(ATTR_ARTILLERY)) && !attributes.get(ATTR_ARTILLERY).isBlank()) {
-                try {
-                    artVal = Integer.parseInt(attributes.get(ATTR_ARTILLERY));
-                } catch (NumberFormatException ignored) {
-
-                }
-                if ((artVal < 0) || (artVal > Crew.MAX_SKILL)) {
-                    warning.append("Found invalid artillery value: ")
-                          .append(attributes.get(ATTR_ARTILLERY)).append(".\n");
-                    return;
+                Integer parsedArtillery = parseCrewSkill(attributes.get(ATTR_ARTILLERY), ATTR_ARTILLERY);
+                if (parsedArtillery != null) {
+                    artVal = parsedArtillery;
                 }
             }
 
@@ -1505,6 +1930,7 @@ public class MULParser {
             crew.setPiloting(pilotVal, slot);
             crew.setToughness(toughVal, slot);
             crew.setCrewFatigue(fatigueVal, slot);
+            setNaturalAptitudeAttributes(crew, slot, attributes);
 
             if ((attributes.containsKey(ATTR_NAME)) && !attributes.get(ATTR_NAME).isBlank()) {
                 crew.setName(attributes.get(ATTR_NAME), slot);
@@ -1523,6 +1949,20 @@ public class MULParser {
             if ((attributes.containsKey(ATTR_CLAN_PILOT)) && !attributes.get(ATTR_CLAN_PILOT).isBlank()) {
                 crew.setClanPilot(Boolean.parseBoolean(attributes.get(ATTR_CLAN_PILOT)), slot);
             }
+
+            // This is the seam MekHQ hands personal equipment across on: a campaign issues a kit to a person,
+            // writes its name here, and MegaMek reads it back when the battle starts. An older file simply has no
+            // attribute and the crew member goes without.
+            if ((attributes.containsKey(ATTR_ARMOR_KIT)) && !attributes.get(ATTR_ARMOR_KIT).isBlank()) {
+                crew.setArmorKitName(attributes.get(ATTR_ARMOR_KIT), slot);
+            }
+
+            // The sidearm and the Small Arms skill cross on the same seam. A blank or absent attribute leaves the
+            // crew member unarmed and firing with their gunnery on foot, which is what every older file means.
+            if ((attributes.containsKey(ATTR_SIDEARM)) && !attributes.get(ATTR_SIDEARM).isBlank()) {
+                crew.setSidearmName(attributes.get(ATTR_SIDEARM), slot);
+            }
+            setSmallArmsAttribute(crew, slot, attributes);
 
             if ((attributes.containsKey(ATTR_CAT_PORTRAIT)) && !attributes.get(ATTR_CAT_PORTRAIT).isBlank()) {
                 crew.getPortrait(slot).setCategory(attributes.get(ATTR_CAT_PORTRAIT));
@@ -1702,8 +2142,8 @@ public class MULParser {
                           .append(loc).append(".\n");
                 } else {
                     entity.setInternal(pointsVal, loc);
-                    if (entity instanceof Infantry) {
-                        ((Infantry) entity).damageOrRestoreFieldWeapons();
+                    if (entity instanceof ConvInfantry infantry) {
+                        infantry.damageOrRestoreFieldWeapons();
                         entity.applyDamage();
                     }
                 }
@@ -1727,6 +2167,13 @@ public class MULParser {
         }
     }
 
+    private void parseArmoredSlotState(CriticalSlot slot, String armorHit) {
+        if (Boolean.parseBoolean(armorHit) && (slot.isOriginalArmored() || slot.isArmorable())) {
+            slot.setArmored(true);
+            slot.hitArmored();
+        }
+    }
+
     /**
      * Parse a slot tag for the given Entity and location.
      *
@@ -1740,6 +2187,8 @@ public class MULParser {
         String capacity = slotTag.getAttribute(ATTR_CAPACITY);
         String hit = slotTag.getAttribute(ATTR_IS_HIT);
         String destroyed = slotTag.getAttribute(ATTR_IS_DESTROYED);
+        String armorHit = slotTag.getAttribute(ATTR_ARMOR_HIT);
+        String damageTaken = slotTag.getAttribute(ATTR_DAMAGE_TAKEN);
         String repairable = (slotTag.getAttribute(ATTR_IS_REPAIRABLE).isBlank() ? "true"
               : slotTag.getAttribute(ATTR_IS_REPAIRABLE));
         String munition = slotTag.getAttribute(ATTR_MUNITION);
@@ -1748,6 +2197,8 @@ public class MULParser {
         String quirks = slotTag.getAttribute(ATTR_QUIRKS);
         String trooperMiss = slotTag.getAttribute(ATTR_TROOPER_MISS);
         String rfmg = slotTag.getAttribute(ATTR_RFMG);
+        String autocannonHit = slotTag.getAttribute(ATTR_AUTOCANNON_HIT);
+        String directionalMountLocked = slotTag.getAttribute(ATTR_DIRECTIONAL_MOUNT_LOCKED);
         String bayIndex = slotTag.getAttribute(ATTR_WEAPONS_BAY_INDEX);
 
         // Did we find required attributes?
@@ -1885,6 +2336,7 @@ public class MULParser {
                 }
                 return locAmmoCount;
             }
+            parseArmoredSlotState(slot, armorHit);
 
             // Is the slot for a critical system?
             if (slot.getType() == CriticalSlot.TYPE_SYSTEM) {
@@ -1935,9 +2387,33 @@ public class MULParser {
                 // Hit and destroy the mounted, according to the flags.
                 mounted.setDestroyed(hitFlag || destFlag);
 
+                if ((mounted instanceof MiscMounted miscMounted) &&
+                      mounted.getType().hasFlag(MiscType.F_MODULAR_ARMOR) &&
+                      !damageTaken.isBlank()) {
+                    int damageTakenVal = MathUtility.parseInt(damageTaken, -1);
+                    if ((damageTakenVal < 0) || (damageTakenVal > miscMounted.getBaseDamageCapacity())) {
+                        warning.append("Found invalid modular armor damageTaken value for slot: ")
+                              .append(damageTaken)
+                              .append(".\n");
+                    } else {
+                        miscMounted.setDamageTaken(damageTakenVal);
+                        miscMounted.setHit(damageTakenVal >= miscMounted.getBaseDamageCapacity());
+                    }
+                }
+
                 mounted.setRepairable(repairFlag);
 
                 mounted.setRapidFire(Boolean.parseBoolean(rfmg));
+
+                // Non-crit-slot combat damage flags (CORE first autocannon crit, locked Directional Torso Mount) that
+                // the writer stored on the slot; blank when the attribute was absent, leaving the default false.
+                if (!autocannonHit.isBlank()) {
+                    mounted.setAutocannonHit(Boolean.parseBoolean(autocannonHit));
+                }
+
+                if (!directionalMountLocked.isBlank()) {
+                    mounted.setDirectionalMountLocked(Boolean.parseBoolean(directionalMountLocked));
+                }
 
                 // Is the mounted a type of ammo?
                 if (mounted instanceof AmmoMounted) {
@@ -2259,6 +2735,70 @@ public class MULParser {
     }
 
     /**
+     * Restores the damage a JumpShip, WarShip or space station carries beyond its integrity values: K-F drive
+     * component and L-F battery hits, and damaged grav decks and docking collars.
+     */
+    private void parseJumpshipCrit(Element jumpshipCritTag, Entity entity) {
+        if (!(entity instanceof Jumpship jumpship)) {
+            warning.append("Found JumpShip damage for ").append(entity.getShortName())
+                  .append(", which is not a JumpShip.\n");
+            return;
+        }
+        if (isHitListed(jumpshipCritTag, ATTR_KF_HELIUM_TANK)) {
+            jumpship.setKFHeliumTankHit(true);
+        }
+        if (isHitListed(jumpshipCritTag, ATTR_KF_DRIVE_COIL)) {
+            jumpship.setKFDriveCoilHit(true);
+        }
+        if (isHitListed(jumpshipCritTag, ATTR_KF_FIELD_INITIATOR)) {
+            jumpship.setKFFieldInitiatorHit(true);
+        }
+        if (isHitListed(jumpshipCritTag, ATTR_KF_CHARGING_SYSTEM)) {
+            jumpship.setKFChargingSystemHit(true);
+        }
+        if (isHitListed(jumpshipCritTag, ATTR_KF_DRIVE_CONTROLLER)) {
+            jumpship.setKFDriveControllerHit(true);
+        }
+        if (isHitListed(jumpshipCritTag, ATTR_LF_BATTERY)) {
+            jumpship.setLFBatteryHit(true);
+        }
+        for (int deckIndex : parseNumberList(jumpshipCritTag.getAttribute(ATTR_DAMAGED_GRAV_DECKS))) {
+            jumpship.setGravDeckDamageFlag(deckIndex, 1);
+        }
+        for (int collarNumber : parseNumberList(jumpshipCritTag.getAttribute(ATTR_DAMAGED_DOCKING_COLLARS))) {
+            DockingCollar collar = jumpship.getCollarById(collarNumber);
+            if (collar == null) {
+                warning.append("No docking collar ").append(collarNumber).append(" on ")
+                      .append(entity.getShortName()).append(".\n");
+            } else {
+                collar.setDamaged(true);
+            }
+        }
+    }
+
+    private static boolean isHitListed(Element critTag, String attribute) {
+        return !critTag.getAttribute(attribute).isBlank();
+    }
+
+    /**
+     * @return the numbers in a comma-separated list; any entry that is not a number is skipped with a warning
+     */
+    private List<Integer> parseNumberList(String numbers) {
+        List<Integer> parsedNumbers = new ArrayList<>();
+        if (numbers.isBlank()) {
+            return parsedNumbers;
+        }
+        for (String number : numbers.split(",")) {
+            try {
+                parsedNumbers.add(Integer.parseInt(number.trim()));
+            } catch (NumberFormatException exception) {
+                warning.append("Skipped \"").append(number).append("\" in a list of numbers.\n");
+            }
+        }
+        return parsedNumbers;
+    }
+
+    /**
      * Parse cargo bay and door the given <code>Entity</code>. Borrowed all this from the code that handles vehicle
      * stabilizer crits by location.
      *
@@ -2558,7 +3098,7 @@ public class MULParser {
         String value = OMenTag.getAttribute(ATTR_NUMBER);
         try {
             int newMen = Integer.parseInt(value);
-            entity.initializeInternal(newMen, Infantry.LOC_INFANTRY);
+            entity.initializeInternal(newMen, ConvInfantry.LOC_INFANTRY);
         } catch (Exception ignored) {
             warning.append("Invalid internal value in original number of men tag.\n");
         }
@@ -2575,6 +3115,37 @@ public class MULParser {
             entity.setTransportId(id);
         } catch (Exception e) {
             warning.append("Invalid transport id in conveyance tag.\n");
+        }
+    }
+
+    /**
+     * Parses the trailers a tractor tows, in order from front to back.
+     * <p>
+     * The ids read here are the ones the saving game used. They are stored as-is, exactly like the conveyance id above,
+     * and translated to real ids once the units have been added to a game and their server-side ids are known. Only the
+     * tractor records the train; each trailer's own tractor and hitch are rebuilt from this list.
+     * </p>
+     */
+    private void parseTowedUnits(Element towedUnitsTag, Entity entity) {
+        NodeList towedNodes = towedUnitsTag.getChildNodes();
+
+        for (int nodeIndex = 0; nodeIndex < towedNodes.getLength(); nodeIndex++) {
+            Node currNode = towedNodes.item(nodeIndex);
+
+            if (currNode.getParentNode() != towedUnitsTag || (currNode.getNodeType() != Node.ELEMENT_NODE)) {
+                continue;
+            }
+
+            Element currEle = (Element) currNode;
+            if (!currEle.getNodeName().equalsIgnoreCase(ELE_TOWED_UNIT)) {
+                continue;
+            }
+
+            try {
+                entity.addTowedUnit(Integer.parseInt(currEle.getAttribute(ATTR_ID)));
+            } catch (Exception ignored) {
+                warning.append("Invalid id in TowedUnit tag.\n");
+            }
         }
     }
 
@@ -2792,6 +3363,29 @@ public class MULParser {
     }
 
     /**
+     * @return the MegaMek version this MUL was saved in, or {@code null} if the file did not carry a parseable version
+     */
+    public @Nullable Version getFileVersion() {
+        return fileVersion;
+    }
+
+    /**
+     * @return true if the MUL was saved in a MegaMek version newer than the one currently running. Such a file is never
+     *       loaded, so {@link #getEntities()} and the other result accessors will be empty.
+     */
+    public boolean isNewerVersion() {
+        return newerVersion;
+    }
+
+    /**
+     * @return true if the MUL was saved in an older MegaMek version than the one currently running, or does not carry a
+     *       parseable version. The file is still parsed, but correct behavior is not guaranteed.
+     */
+    public boolean isOlderVersion() {
+        return olderVersion;
+    }
+
+    /**
      * Returns a list of all the Entity's parsed from the input, should be called after <code>parse</code>. This is for
      * entities that we want to be loaded into the chat lounge, so functional
      *
@@ -2875,8 +3469,8 @@ public class MULParser {
         // mark armor, internal as destroyed
         en.setArmor(IArmorState.ARMOR_DESTROYED, loc, false);
         en.setInternal(IArmorState.ARMOR_DESTROYED, loc);
-        if (en instanceof Infantry) {
-            ((Infantry) en).damageOrRestoreFieldWeapons();
+        if (en instanceof ConvInfantry infantry) {
+            infantry.damageOrRestoreFieldWeapons();
             en.applyDamage();
         }
         if (en.hasRearArmor(loc)) {

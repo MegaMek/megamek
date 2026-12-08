@@ -48,12 +48,15 @@ import java.util.Set;
 import java.util.Vector;
 import java.util.stream.Collectors;
 
+import megamek.codeUtilities.StringUtility;
 import megamek.common.QuirkEntry;
+import megamek.common.SourceBooks;
 import megamek.common.TechConstants;
 import megamek.common.battleArmor.BattleArmor;
 import megamek.common.bays.*;
 import megamek.common.board.CubeCoords;
 import megamek.common.enums.Faction;
+import megamek.common.enums.TechBase;
 import megamek.common.equipment.*;
 import megamek.common.exceptions.LocationFullException;
 import megamek.common.options.IOption;
@@ -68,6 +71,9 @@ import megamek.logging.MMLogger;
 
 public class BLKFile {
     private static final MMLogger logger = MMLogger.create(BLKFile.class);
+
+    public static final String UNIT_FILE_UUID = "UUID";
+    public static final String REFIT_FROM_UUID = "refitFromUUID";
 
     BuildingBlock dataFile;
 
@@ -87,6 +93,12 @@ public class BLKFile {
     public static final int EXTERNAL = 13;
 
     private static final String COMSTAR_BAY = "c*";
+
+    /** Force Generator availability block, e.g. a line of "FS:5,LA:3". One entry per line. */
+    private static final String BLOCK_AVAILABILITY = "availability";
+    /** Force Generator mission roles block, e.g. "fire_support,urban". */
+    private static final String BLOCK_MISSION_ROLES = "missionroles";
+
     private static final int TRANSPORTER_FIELDS = 6;
 
     /**
@@ -116,6 +128,16 @@ public class BLKFile {
     }
 
     protected void setBasicEntityData(Entity entity) throws EntityLoadingException {
+        if (dataFile.exists(REFIT_FROM_UUID)) {
+            entity.setRefitFromUUID(dataFile.getDataAsString(REFIT_FROM_UUID)[0]);
+        }
+        if (dataFile.exists(UNIT_FILE_UUID)) {
+            String unitFileUUID = dataFile.getDataAsString(UNIT_FILE_UUID)[0];
+            if (!StringUtility.isNullOrBlank(unitFileUUID)) {
+                entity.setUnitFileUUID(unitFileUUID.trim());
+            }
+        }
+
         if (!dataFile.exists("Name")) {
             throw new EntityLoadingException("Could not find name block.");
         }
@@ -128,6 +150,7 @@ public class BLKFile {
         } else {
             entity.setModel("");
         }
+        entity.storeOriginalUnitData();
 
         if (dataFile.exists(MtfFile.MUL_ID)) {
             entity.setMulId(dataFile.getDataAsInt(MtfFile.MUL_ID)[0]);
@@ -137,8 +160,21 @@ public class BLKFile {
             entity.setUnitRole(UnitRole.parseRole(dataFile.getDataAsString("role")[0]));
         }
 
+        if (dataFile.exists(BLOCK_AVAILABILITY)) {
+            entity.setForceGeneratorAvailability(ForceGeneratorAvailability.parseAll(
+                  List.of(dataFile.getDataAsString(BLOCK_AVAILABILITY)), entity.getShortNameRaw()));
+        }
+
+        if (dataFile.exists(BLOCK_MISSION_ROLES)) {
+            entity.setMissionRoles(dataFile.getDataAsString(BLOCK_MISSION_ROLES)[0]);
+        }
+
         if (dataFile.exists("source")) {
-            entity.setSource(dataFile.getDataAsString("source")[0]);
+            entity.setSource(SourceBooks.formatSourceList(List.of(dataFile.getDataAsString("source"))));
+        }
+
+        if (dataFile.exists("published")) {
+            entity.setPublished(SourceBooks.formatSourceList(List.of(dataFile.getDataAsString("published"))));
         }
 
         if (dataFile.exists("faction")) {
@@ -209,9 +245,13 @@ public class BLKFile {
         };
     }
 
+    protected EquipmentType getEquipmentType(Entity entity, String equipmentName) {
+        return EquipmentType.get(equipmentName, entity.isMixedTech() ? null : entity.getTechBase());
+    }
+
     protected void loadEquipment(Entity t, String sName, int nLoc) throws EntityLoadingException {
         String[] saEquip = dataFile.getDataAsString(sName + " Equipment");
-        if (saEquip == null) {
+        if (saEquip == null || saEquip.length == 0 || saEquip[0].isEmpty()) {
             return;
         }
 
@@ -285,7 +325,7 @@ public class BLKFile {
                     equipName = equipName.substring(0, equipName.length() - 4).trim();
                 }
 
-                EquipmentType etype = EquipmentType.get(equipName);
+                EquipmentType etype = getEquipmentType(t, equipName);
 
                 if (etype == null) {
                     // try w/ prefix
@@ -388,7 +428,29 @@ public class BLKFile {
             }
             String equipName = s.trim();
 
-            EquipmentType etype = EquipmentType.get(equipName);
+            // Backward compatibility: strip suffixes that older versions of
+            // encodeEquipmentLine() wrote into the slotless_equipment block.
+            int numShots = 0;
+            int shotsIndex = equipName.indexOf(":Shots");
+            if (shotsIndex > 0) {
+                int shotsEndIndex = equipName.indexOf("#", shotsIndex);
+                if (shotsEndIndex <= 0) {
+                    throw new EntityLoadingException(
+                          "Improperly formatted ammo count for equipment: " + equipName);
+                }
+                try {
+                    numShots = Integer.parseInt(
+                          equipName.substring(shotsIndex + ":Shots".length(), shotsEndIndex));
+                } catch (NumberFormatException ex) {
+                    throw new EntityLoadingException(
+                          "Improperly formatted ammo count for equipment: " + equipName, ex);
+                }
+                equipName = equipName.substring(0, shotsIndex);
+            }
+            equipName = equipName.replace(":Body", "").replace(":LA", "")
+                  .replace(":RA", "").replace(":TU", "").replace(":OMNI", "");
+
+            EquipmentType etype = getEquipmentType(t, equipName);
             if (etype == null) {
                 etype = EquipmentType.get(prefix + equipName);
             }
@@ -404,7 +466,12 @@ public class BLKFile {
                     }
                 }
                 try {
-                    t.addEquipment(etype, Entity.LOC_NONE);
+                    Mounted<?> mount = t.addEquipment(etype, Entity.LOC_NONE);
+                    if (numShots > 0 && (mount.getType() instanceof AmmoType)) {
+                        mount.setShotsLeft(numShots);
+                        mount.setOriginalShots(numShots);
+                        mount.setSize(numShots * ((AmmoType) mount.getType()).getKgPerShot() / 1000.0);
+                    }
                 } catch (LocationFullException ex) {
                     throw new EntityLoadingException(ex.getMessage());
                 }
@@ -460,6 +527,7 @@ public class BLKFile {
             if (dataFile.exists("armor_tech_rating")) {
                 sv.setArmorTechRating(dataFile.getDataAsInt("armor_tech_rating")[0]);
             }
+            normalizeAllTechBaseArmor(sv);
         }
     }
 
@@ -531,7 +599,7 @@ public class BLKFile {
             for (String line : dataFile.getDataAsString("systemManufacturers")) {
                 String[] fields = line.split(":");
                 System comp = System.parse(fields[0]);
-                if ((null != comp) && (fields.length > 1)) {
+                if ((comp != null) && (fields.length > 1)) {
                     e.getFluff().setSystemManufacturer(comp, fields[1]);
                 }
             }
@@ -541,7 +609,7 @@ public class BLKFile {
             for (String line : dataFile.getDataAsString("systemModels")) {
                 String[] fields = line.split(":");
                 System comp = System.parse(fields[0]);
-                if ((null != comp) && (fields.length > 1)) {
+                if ((comp != null) && (fields.length > 1)) {
                     e.getFluff().setSystemModel(comp, fields[1]);
                 }
             }
@@ -588,6 +656,10 @@ public class BLKFile {
             throw new EntityLoadingException("Could not find year block.");
         }
         e.setYear(dataFile.getDataAsInt("year")[0]);
+
+        if (dataFile.exists("originalBuildYear")) {
+            e.setOriginalBuildYear(dataFile.getDataAsInt("originalBuildYear")[0]);
+        }
 
         if (!dataFile.exists("type")) {
             throw new EntityLoadingException("Could not find type block.");
@@ -672,6 +744,10 @@ public class BLKFile {
     public static BuildingBlock getBlock(Entity t) throws EntitySavingException {
         BuildingBlock blk = new BuildingBlock();
         blk.createNewBlock();
+        blk.writeBlockData(UNIT_FILE_UUID, t.getUnitFileUUID());
+        if (t.getRefitFromUUID() != null) {
+            blk.writeBlockData(REFIT_FROM_UUID, t.getRefitFromUUID());
+        }
 
         if (t instanceof BattleArmor) {
             blk.writeBlockData("UnitType", "BattleArmor");
@@ -723,7 +799,7 @@ public class BLKFile {
             blk.writeBlockData(MtfFile.MUL_ID, t.getMulId());
         }
         blk.writeBlockData("year", t.getYear());
-        if (t.getOriginalBuildYear() >= 0) {
+        if (t.getOriginalBuildYear() > 0 && t.getOriginalBuildYear() != t.getYear()) {
             blk.writeBlockData("originalBuildYear", t.getOriginalBuildYear());
         }
         String type = getType(t);
@@ -731,6 +807,19 @@ public class BLKFile {
 
         if (t.hasRole()) {
             blk.writeBlockData("role", t.getRole().toString());
+        }
+
+        List<ForceGeneratorAvailability> availabilityList = t.getForceGeneratorAvailability();
+        if (!availabilityList.isEmpty()) {
+            List<String> availabilityLines = new ArrayList<>();
+            for (ForceGeneratorAvailability availability : availabilityList) {
+                availabilityLines.add(availability.toFileFormat());
+            }
+            blk.writeBlockData(BLOCK_AVAILABILITY, availabilityLines);
+        }
+
+        if (!t.getMissionRoles().isBlank()) {
+            blk.writeBlockData(BLOCK_MISSION_ROLES, t.getMissionRoles());
         }
 
         List<String> quirkList = t.getQuirks()
@@ -744,6 +833,7 @@ public class BLKFile {
             blk.writeBlockData("quirks", String.join("\n", quirkList));
         }
 
+        EquipmentLayout layout = equipmentLayout(t);
         List<String> weaponQuirkList = new ArrayList<>();
         for (Mounted<?> equipment : t.getEquipment()) {
             for (IOption weaponQuirk : equipment.getQuirks().activeQuirks()) {
@@ -751,7 +841,7 @@ public class BLKFile {
                       ":" +
                       t.getLocationAbbr(equipment.getLocation()) +
                       ":" +
-                      t.slotNumber(equipment) +
+                      layout.slotNumber(t, equipment) +
                       ":" +
                       equipment.getType().getInternalName());
             }
@@ -760,8 +850,8 @@ public class BLKFile {
             blk.writeBlockData("weaponQuirks", String.join("\n", weaponQuirkList));
         }
 
-        if ((t instanceof Infantry) && ((Infantry) t).getMount() != null) {
-            blk.writeBlockData("motion_type", ((Infantry) t).getMount().toString());
+        if ((t instanceof ConvInfantry infantry) && infantry.isMounted()) {
+            blk.writeBlockData("motion_type", infantry.getMount().toString());
         } else if (!t.isHandheldWeapon() && !(t instanceof GunEmplacement)) {
             blk.writeBlockData("motion_type", t.getMovementModeAsString());
         }
@@ -884,80 +974,22 @@ public class BLKFile {
             blk.writeBlockData("armor_tech", t.getArmorTechLevel(1));
         }
 
-        Vector<Vector<String>> eq = new Vector<>(numLocs);
-
         for (int i = 0; i < numLocs; i++) {
-            eq.add(new Vector<>());
-        }
-        for (Mounted<?> m : t.getEquipment()) {
-            // Ignore Mounted's that represent a WeaponGroup
-            // BA anti-personnel weapon are written just after the mount
-            if (m.isWeaponGroup() || m.isAPMMounted() || (m.getType() instanceof InfantryAttack)) {
-                continue;
-            }
-
-            // Infantry primary and secondary are written separately
-            if (t.isConventionalInfantry() && m.getType() instanceof InfantryWeapon) {
-                continue;
-            }
-
-            // Ignore ammo for one-shot launchers
-            if ((m.getLinkedBy() != null) && (m.getLinkedBy().isOneShot())) {
-                continue;
-            }
-
-            if (m.getType() instanceof BayWeapon) {
-                int loc = m.getLocation();
-                if (loc == Entity.LOC_NONE) {
-                    continue;
-                }
-                boolean rear = m.isRearMounted();
-                List<WeaponMounted> bayWeapons = ((WeaponMounted) m).getBayWeapons();
-                for (int i = 0; i < bayWeapons.size(); i++) {
-                    String name = bayWeapons.get(i).getType().getInternalName();
-                    if (i == 0) {
-                        name = "(B) " + name;
-                    }
-                    if (rear) {
-                        name = "(R) " + name;
-                    }
-                    eq.get(loc).add(name);
-                }
-                for (AmmoMounted a : ((WeaponMounted) m).getBayAmmo()) {
-                    String name = a.getType().getInternalName();
-                    name += ":" + a.getBaseShotsLeft();
-                    if (rear) {
-                        name = "(R) " + name;
-                    }
-                    eq.get(loc).add(name);
-                }
-                continue;
-            }
-
-            if (t.usesWeaponBays() && ((m.getType() instanceof WeaponType) || (m.getType() instanceof AmmoType))) {
-                continue;
-            }
-
-            String name = encodeEquipmentLine(m);
-            int loc = m.getLocation();
-            if (loc != Entity.LOC_NONE) {
-                eq.get(loc).add(name);
-            }
-            if ((m.getLinked() != null) && m.getLinked().isAPMMounted()) {
-                eq.get(loc).add(encodeEquipmentLine(m.getLinked()));
-            }
-        }
-        for (int i = 0; i < numLocs; i++) {
-            blk.writeBlockData(t.getLocationName(i) + " Equipment", eq.get(i));
+            blk.writeBlockData(t.getLocationName(i) + " Equipment", layout.lines().get(i));
         }
 
-        // Write slotless equipment (LOC_NONE) - e.g., cockpit modifications like DNI
+        // Write slotless equipment (LOC_NONE) - e.g., cockpit modifications like DNI.
+        // Use the internal name only; positional suffixes like :Shots#, :Body, :LA
+        // are not meaningful for LOC_NONE and loadSlotlessEquipment() does not expect them.
+        // Skip auto-created one-shot ammo (linkedBy != null) since it is recreated by
+        // addOneShotAmmo() when the parent weapon loads.
         Vector<String> slotlessEquipment = new Vector<>();
         for (Mounted<?> m : t.getEquipment()) {
             if (m.getLocation() == Entity.LOC_NONE && !m.isWeaponGroup() && !m.isAPMMounted()
                   && !(m.getType() instanceof InfantryAttack)
-                  && !(m.getType() instanceof BayWeapon)) {
-                slotlessEquipment.add(encodeEquipmentLine(m));
+                  && !(m.getType() instanceof BayWeapon)
+                  && !(m.getType() instanceof AmmoType && m.getLinkedBy() != null)) {
+                slotlessEquipment.add(m.getType().getInternalName());
             }
         }
         if (!slotlessEquipment.isEmpty()) {
@@ -1039,113 +1071,136 @@ public class BLKFile {
             blk.writeBlockData("source", t.getSource());
         }
 
+        if (!t.getPublished().isBlank()) {
+            blk.writeBlockData("published", t.getPublished());
+        }
+
         if (t.getTechFaction() != Faction.NONE) {
             blk.writeBlockData("faction", t.getTechFaction().getCode());
         }
 
-        if (t instanceof BattleArmor ba) {
-            if (ba.getChassisType() == BattleArmor.CHASSIS_TYPE_BIPED) {
-                blk.writeBlockData("chassis", "biped");
+        switch (t) {
+            case BattleArmor ba -> {
+                if (ba.getChassisType() == BattleArmor.CHASSIS_TYPE_BIPED) {
+                    blk.writeBlockData("chassis", "biped");
 
-            } else if (ba.getChassisType() == BattleArmor.CHASSIS_TYPE_QUAD) {
-                blk.writeBlockData("chassis", "quad");
-                if (ba.getTurretCapacity() > 0) {
-                    blk.writeBlockData("turret",
-                          (ba.hasModularTurretMount() ? "Modular:" : "Standard:") + ba.getTurretCapacity());
+                } else if (ba.getChassisType() == BattleArmor.CHASSIS_TYPE_QUAD) {
+                    blk.writeBlockData("chassis", "quad");
+                    if (ba.getTurretCapacity() > 0) {
+                        blk.writeBlockData("turret",
+                              (ba.hasModularTurretMount() ? "Modular:" : "Standard:") + ba.getTurretCapacity());
+                    }
+                }
+                if (ba.isExoskeleton()) {
+                    blk.writeBlockData("exoskeleton", "true");
+                }
+                if (ba.isClan() && ba.isExoskeleton() && ba.isClanExoWithoutHarJel()) {
+                    blk.writeBlockData("clan_exo_without_harjel", "true");
+                }
+                blk.writeBlockData("jumpingMP", ba.getOriginalJumpMP());
+                blk.writeBlockData("armor", new int[] { ba.getArmor(1) });
+                blk.writeBlockData("Trooper Count", (int) t.getWeight());
+                blk.writeBlockData("weightclass", ba.getWeightClass());
+            }
+            case ConvInfantry infantry -> {
+                blk.writeBlockData("squad_size", infantry.getSquadSize());
+                blk.writeBlockData("squadn", infantry.getSquadCount());
+                if (infantry.getSecondaryWeaponsPerSquad() > 0) {
+                    blk.writeBlockData("secondn", infantry.getSecondaryWeaponsPerSquad());
+                }
+                if (infantry.getPrimaryWeapon() != null){
+                    blk.writeBlockData("Primary", infantry.getPrimaryWeapon().getInternalName());
+                }
+                if (infantry.getSecondaryWeapon() != null){
+                    blk.writeBlockData("Secondary", infantry.getSecondaryWeapon().getInternalName());
+                }
+                if (infantry.getDisposableWeapon() != null){
+                    blk.writeBlockData("disposableWeapon", infantry.getDisposableWeapon().getInternalName());
+                }
+                // Standard is the default, so only an Inferno declaration needs writing (TW p. 143)
+                if (infantry.firesInfernoSrms()) {
+                    blk.writeBlockData(BLKInfantryFile.SRM_MUNITION, BLKInfantryFile.SRM_MUNITION_INFERNO);
+                }
+                if (infantry.getCustomArmorName() != null) {
+                    blk.writeBlockData("armor_name", infantry.getCustomArmorName());
+                }
+                if (infantry.getCustomArmorDamageDivisor() != 1) {
+                    blk.writeBlockData("armordivisor", Double.toString(infantry.getCustomArmorDamageDivisor()));
+                }
+                if (infantry.isArmorEncumbering()) {
+                    blk.writeBlockData("encumberingarmor", "true");
+                }
+                if (infantry.hasSpaceSuit()) {
+                    blk.writeBlockData("spacesuit", "true");
+                }
+                if (infantry.hasDEST()) {
+                    blk.writeBlockData("dest", "true");
+                }
+                if (infantry.hasSneakCamo()) {
+                    blk.writeBlockData("sneakcamo", "true");
+                }
+                if (infantry.hasSneakIR()) {
+                    blk.writeBlockData("sneakir", "true");
+                }
+                if (infantry.hasSneakECM()) {
+                    blk.writeBlockData("sneakecm", "true");
+                }
+                if (infantry.hasSpecialization()) {
+                    blk.writeBlockData("specialization", infantry.getSpecializations());
+                }
+                ArrayList<String> augmentations = new ArrayList<>();
+                for (Enumeration<IOption> e = infantry.getCrew().getOptions(PilotOptions.MD_ADVANTAGES);
+                      e.hasMoreElements(); ) {
+                    final IOption o = e.nextElement();
+                    if (o.booleanValue()) {
+                        augmentations.add(o.getName());
+                    }
+                }
+                if (!augmentations.isEmpty()) {
+                    blk.writeBlockData("augmentation", augmentations.toArray(new String[0]));
+                }
+
+                // Prosthetic Enhancement (Enhanced Limbs) - IO p.84
+                if (infantry.hasProstheticEnhancement1()) {
+                    blk.writeBlockData("prostheticEnhancement1", infantry.getProstheticEnhancement1().toString());
+                    if (infantry.getProstheticEnhancement1Count() > 0) {
+                        blk.writeBlockData("prostheticEnhancement1Count", infantry.getProstheticEnhancement1Count());
+                    }
+                }
+                if (infantry.hasProstheticEnhancement2()) {
+                    blk.writeBlockData("prostheticEnhancement2", infantry.getProstheticEnhancement2().toString());
+                    if (infantry.getProstheticEnhancement2Count() > 0) {
+                        blk.writeBlockData("prostheticEnhancement2Count", infantry.getProstheticEnhancement2Count());
+                    }
+                }
+
+                // Extraneous (Enhanced) Limbs - IO p.84
+                // Each pair always provides 2 items, so no count needed
+                if (infantry.hasExtraneousPair1()) {
+                    blk.writeBlockData("extraneousPair1", infantry.getExtraneousPair1().toString());
+                }
+                if (infantry.hasExtraneousPair2()) {
+                    blk.writeBlockData("extraneousPair2", infantry.getExtraneousPair2().toString());
                 }
             }
-            if (ba.isExoskeleton()) {
-                blk.writeBlockData("exoskeleton", "true");
-            }
-            blk.writeBlockData("jumpingMP", ba.getOriginalJumpMP());
-            blk.writeBlockData("armor", new int[] { ba.getArmor(1) });
-            blk.writeBlockData("Trooper Count", (int) t.getWeight());
-            blk.writeBlockData("weightclass", ba.getWeightClass());
-        } else if (t instanceof Infantry infantry) {
-            blk.writeBlockData("squad_size", infantry.getSquadSize());
-            blk.writeBlockData("squadn", infantry.getSquadCount());
-            if (infantry.getSecondaryWeaponsPerSquad() > 0) {
-                blk.writeBlockData("secondn", infantry.getSecondaryWeaponsPerSquad());
-            }
-            if (null != infantry.getPrimaryWeapon()) {
-                blk.writeBlockData("Primary", infantry.getPrimaryWeapon().getInternalName());
-            }
-            if (null != infantry.getSecondaryWeapon()) {
-                blk.writeBlockData("Secondary", infantry.getSecondaryWeapon().getInternalName());
-            }
-
-            if (infantry.getCustomArmorDamageDivisor() != 1) {
-                blk.writeBlockData("armordivisor", Double.toString(infantry.getCustomArmorDamageDivisor()));
-            }
-            if (infantry.isArmorEncumbering()) {
-                blk.writeBlockData("encumberingarmor", "true");
-            }
-            if (infantry.hasSpaceSuit()) {
-                blk.writeBlockData("spacesuit", "true");
-            }
-            if (infantry.hasDEST()) {
-                blk.writeBlockData("dest", "true");
-            }
-            if (infantry.hasSneakCamo()) {
-                blk.writeBlockData("sneakcamo", "true");
-            }
-            if (infantry.hasSneakIR()) {
-                blk.writeBlockData("sneakir", "true");
-            }
-            if (infantry.hasSneakECM()) {
-                blk.writeBlockData("sneakecm", "true");
-            }
-            if (infantry.hasSpecialization()) {
-                blk.writeBlockData("specialization", infantry.getSpecializations());
-            }
-            ArrayList<String> augmentations = new ArrayList<>();
-            for (Enumeration<IOption> e = infantry.getCrew().getOptions(PilotOptions.MD_ADVANTAGES);
-                  e.hasMoreElements(); ) {
-                final IOption o = e.nextElement();
-                if (o.booleanValue()) {
-                    augmentations.add(o.getName());
+            case GunEmplacement gunEmplacement -> {
+                if (!gunEmplacement.hasNoTurret()) {
+                    blk.writeBlockData("turret", 1);
                 }
             }
-            if (!augmentations.isEmpty()) {
-                blk.writeBlockData("augmentation", augmentations.toArray(new String[0]));
-            }
-
-            // Prosthetic Enhancement (Enhanced Limbs) - IO p.84
-            if (infantry.hasProstheticEnhancement1()) {
-                blk.writeBlockData("prostheticEnhancement1", infantry.getProstheticEnhancement1().toString());
-                if (infantry.getProstheticEnhancement1Count() > 0) {
-                    blk.writeBlockData("prostheticEnhancement1Count", infantry.getProstheticEnhancement1Count());
+            case AbstractBuildingEntity abstractBuildingEntity -> {
+                blk.writeBlockData("building_class", abstractBuildingEntity.getBldgClass());
+                blk.writeBlockData("building_type", abstractBuildingEntity.getBuildingType().getTypeValue());
+                blk.writeBlockData("height", abstractBuildingEntity.getInternalBuilding().getBuildingHeight());
+                blk.writeBlockData("cf", abstractBuildingEntity.getInternalBuilding().getCurrentCF(CubeCoords.ZERO));
+                if (abstractBuildingEntity.hasExplicitCrewCount()) {
+                    blk.writeBlockData("crew", abstractBuildingEntity.getNCrew());
                 }
-            }
-            if (infantry.hasProstheticEnhancement2()) {
-                blk.writeBlockData("prostheticEnhancement2", infantry.getProstheticEnhancement2().toString());
-                if (infantry.getProstheticEnhancement2Count() > 0) {
-                    blk.writeBlockData("prostheticEnhancement2Count", infantry.getProstheticEnhancement2Count());
-                }
-            }
 
-            // Extraneous (Enhanced) Limbs - IO p.84
-            // Each pair always provides 2 items, so no count needed
-            if (infantry.hasExtraneousPair1()) {
-                blk.writeBlockData("extraneousPair1", infantry.getExtraneousPair1().toString());
+                blk.writeBlockData("coords",
+                      abstractBuildingEntity.getInternalBuilding().getCoordsList().toArray(new CubeCoords[0]));
             }
-            if (infantry.hasExtraneousPair2()) {
-                blk.writeBlockData("extraneousPair2", infantry.getExtraneousPair2().toString());
-            }
-        } else if (t instanceof GunEmplacement gunEmplacement) {
-            if (!gunEmplacement.hasNoTurret()) {
-                blk.writeBlockData("turret", 1);
-            }
-        } else if (t instanceof AbstractBuildingEntity abstractBuildingEntity) {
-            blk.writeBlockData("building_class", abstractBuildingEntity.getBldgClass());
-            blk.writeBlockData("building_type", abstractBuildingEntity.getBuildingType().getTypeValue());
-            blk.writeBlockData("height", abstractBuildingEntity.getInternalBuilding().getBuildingHeight());
-            blk.writeBlockData("cf", abstractBuildingEntity.getInternalBuilding().getCurrentCF(CubeCoords.ZERO));
-
-            blk.writeBlockData("coords",
-                  abstractBuildingEntity.getInternalBuilding().getCoordsList().toArray(new CubeCoords[0]));
-        } else {
-            blk.writeBlockData("tonnage", t.getWeight());
+            default -> blk.writeBlockData("tonnage", t.getWeight());
         }
 
         if (t.getUseManualBV()) {
@@ -1353,11 +1408,129 @@ public class BLKFile {
         return quirk.getName();
     }
 
-    private static String encodeEquipmentLine(Mounted<?> m) {
-        String name = m.getType().getInternalName();
-        if (m.getEntity() instanceof AbstractBuildingEntity) {
+    /**
+     * The equipment lines of each location as the file lists them, and the equipment the reader mounts from them in
+     * the same order, which is the order of their critical slots: a weapon bay takes the slot after its first weapon.
+     */
+    private record EquipmentLayout(List<Vector<String>> lines, List<List<Mounted<?>>> mounts) {
+        private void add(int location, String line, Mounted<?> mounted) {
+            lines.get(location).add(line);
+            mounts.get(location).add(mounted);
+        }
+
+        /** @return The slot the equipment is read into: its place in its location's list, two slots per line on a gun emplacement */
+        private int slotNumber(Entity entity, Mounted<?> mounted) {
+            int index = (mounted.getLocation() < 0) ? -1 : mounts.get(mounted.getLocation()).indexOf(mounted);
+            if (index < 0) {
+                return entity.slotNumber(mounted);
+            }
+            return (entity instanceof GunEmplacement) ? (2 * index) : index;
+        }
+    }
+
+    private static EquipmentLayout equipmentLayout(Entity entity) {
+        EquipmentLayout layout = new EquipmentLayout(new ArrayList<>(), new ArrayList<>());
+        for (int location = 0; location < entity.locations(); location++) {
+            layout.lines().add(new Vector<>());
+            layout.mounts().add(new ArrayList<>());
+        }
+        for (Mounted<?> mount : entity.getEquipment()) {
+            // Ignore Mounted's that represent a WeaponGroup
+            // BA anti-personnel weapon are written just after the mount
+            if (mount.isWeaponGroup() || mount.isAPMMounted() || (mount.getType() instanceof InfantryAttack)) {
+                continue;
+            }
+
+            // Infantry primary and secondary are written separately
+            if (entity.isConventionalInfantry() && mount.getType() instanceof InfantryWeapon) {
+                continue;
+            }
+
+            // Ignore ammo for one-shot launchers
+            if ((mount.getLinkedBy() != null) && (mount.getLinkedBy().isOneShot())) {
+                continue;
+            }
+
+            // A weapon enhancement links to the nearest weapon above it, so it is written right after its weapon
+            if (isWrittenWithItsWeapon(entity, mount)) {
+                continue;
+            }
+
+            if (mount.getType() instanceof BayWeapon) {
+                int location = mount.getLocation();
+                if (location == Entity.LOC_NONE) {
+                    continue;
+                }
+                boolean rear = mount.isRearMounted();
+                List<WeaponMounted> bayWeapons = ((WeaponMounted) mount).getBayWeapons();
+                for (int index = 0; index < bayWeapons.size(); index++) {
+                    String name = bayWeapons.get(index).getType().getInternalName();
+                    if (index == 0) {
+                        name = "(B) " + name;
+                    }
+                    if (rear) {
+                        name = "(R) " + name;
+                    }
+                    layout.add(location, name, bayWeapons.get(index));
+                    if (index == 0) {
+                        // Reading the first weapon of a bay mounts the bay
+                        layout.mounts().get(location).add(mount);
+                    }
+                    addEnhancements(layout, bayWeapons.get(index));
+                }
+                for (AmmoMounted ammo : ((WeaponMounted) mount).getBayAmmo()) {
+                    String name = ammo.getType().getInternalName();
+                    name += ":" + ammo.getBaseShotsLeft();
+                    if (rear) {
+                        name = "(R) " + name;
+                    }
+                    layout.add(location, name, ammo);
+                }
+                continue;
+            }
+
+            if (entity.usesWeaponBays() && ((mount.getType() instanceof WeaponType) || (mount.getType() instanceof AmmoType))) {
+                continue;
+            }
+
+            String name = encodeEquipmentLine(mount);
+            int location = mount.getLocation();
+            if (location != Entity.LOC_NONE) {
+                layout.add(location, name, mount);
+                addEnhancements(layout, mount);
+            }
+            if ((mount.getLinked() != null) && mount.getLinked().isAPMMounted()) {
+                layout.add(location, encodeEquipmentLine(mount.getLinked()), mount.getLinked());
+            }
+        }
+        return layout;
+    }
+
+    /** @return True for a weapon enhancement that {@link #addEnhancements} writes after its weapon */
+    private static boolean isWrittenWithItsWeapon(Entity entity, Mounted<?> mount) {
+        Mounted<?> weapon = mount.getLinked();
+        if ((weapon == null) || !weapon.getEnhancements().contains(mount)) {
+            return false;
+        }
+        // A unit with weapon bays writes only the weapons in its bays
+        Mounted<?> written = entity.usesWeaponBays() ? entity.whichBay(weapon.getEquipmentNum()) : weapon;
+        return (written != null) && (written.getLocation() != Entity.LOC_NONE);
+    }
+
+    /** Writes the enhancements of a weapon right after it, so that they link to it again when the file is read */
+    private static void addEnhancements(EquipmentLayout layout, Mounted<?> weapon) {
+        for (Mounted<?> enhancement : weapon.getEnhancements()) {
+            if (enhancement.getLocation() != Entity.LOC_NONE) {
+                layout.add(enhancement.getLocation(), encodeEquipmentLine(enhancement), enhancement);
+            }
+        }
+    }
+
+    private static String encodeEquipmentLine(Mounted<?> mount) {
+        String name = mount.getType().getInternalName();
+        if (mount.getEntity() instanceof AbstractBuildingEntity) {
             // Append the facing for VGLs or if mounted on an AbstractBuildingEntity
-            name += switch (m.getFacing()) {
+            name += switch (mount.getFacing()) {
                 case 0 -> " (F)";
                 case 1 -> " (FR)";
                 case 2 -> " (RR)";
@@ -1367,52 +1540,52 @@ public class BLKFile {
                 default -> "";
             };
         }
-        if (m.isRearMounted()) {
+        if (mount.isRearMounted()) {
             name = "(R) " + name;
         }
-        if (m.isSponsonTurretMounted()) {
+        if (mount.isSponsonTurretMounted()) {
             name = name + "(ST)";
         }
-        if (m.isMekTurretMounted()) {
+        if (mount.isMekTurretMounted()) {
             name = name + "(T)";
         }
-        if (m.isPintleTurretMounted()) {
+        if (mount.isPintleTurretMounted()) {
             name = name + "(PT)";
         }
-        if (m.isDWPMounted()) {
+        if (mount.isDWPMounted()) {
             name += ":DWP";
         }
-        if (m.isSquadSupportWeapon()) {
+        if (mount.isSquadSupportWeapon()) {
             name += ":SSWM";
         }
-        if (m.isAPMMounted()) {
+        if (mount.isAPMMounted()) {
             name += ":APM";
         }
-        if (m.isOmniPodMounted()) {
+        if (mount.isOmniPodMounted()) {
             name += ":OMNI";
         }
-        if (m.getBaMountLoc() == BattleArmor.MOUNT_LOC_BODY) {
+        if (mount.getBaMountLoc() == BattleArmor.MOUNT_LOC_BODY) {
             name += ":Body";
         }
-        if (m.getBaMountLoc() == BattleArmor.MOUNT_LOC_LEFT_ARM) {
+        if (mount.getBaMountLoc() == BattleArmor.MOUNT_LOC_LEFT_ARM) {
             name += ":LA";
         }
-        if (m.getBaMountLoc() == BattleArmor.MOUNT_LOC_RIGHT_ARM) {
+        if (mount.getBaMountLoc() == BattleArmor.MOUNT_LOC_RIGHT_ARM) {
             name += ":RA";
         }
-        if (m.getBaMountLoc() == BattleArmor.MOUNT_LOC_TURRET) {
+        if (mount.getBaMountLoc() == BattleArmor.MOUNT_LOC_TURRET) {
             name += ":TU";
         }
         // For BattleArmor and ProtoMeks, we need to save how many shots are in this
         // location, but they have different formats, yay!
-        if ((m.getEntity() instanceof BattleArmor || m.getEntity() instanceof HandheldWeapon) &&
-              (m.getType() instanceof AmmoType)) {
-            name += ":Shots" + m.getBaseShotsLeft() + "#";
-        } else if (m.getEntity() instanceof ProtoMek && (m.getType() instanceof AmmoType)) {
-            name += " (" + m.getBaseShotsLeft() + ")";
-        } else if (m.getType().isVariableSize() ||
-              (m.getEntity().isSupportVehicle() && (m.getType() instanceof InfantryWeapon))) {
-            name += ":SIZE:" + m.getSize();
+        if ((mount.getEntity() instanceof BattleArmor || mount.getEntity() instanceof HandheldWeapon) &&
+              (mount.getType() instanceof AmmoType)) {
+            name += ":Shots" + mount.getBaseShotsLeft() + "#";
+        } else if (mount.getEntity() instanceof ProtoMek && (mount.getType() instanceof AmmoType)) {
+            name += " (" + mount.getBaseShotsLeft() + ")";
+        } else if (mount.getType().isVariableSize() ||
+              (mount.getEntity().isSupportVehicle() && (mount.getType() instanceof InfantryWeapon))) {
+            name += ":SIZE:" + mount.getSize();
         }
         return name;
     }
@@ -1569,31 +1742,39 @@ public class BLKFile {
                             break;
                         case "crewquarters":
                             pbi = new ParsedBayInfo(numbers, usedBayNumbers);
-                            e.addTransporter(new CrewQuartersCargoBay(pbi.getSize(), pbi.getDoors()), isPod);
+                            e.addTransporter(new CrewQuartersCargoBay(pbi.getSize(),
+                                  pbi.getDoors(),
+                                  pbi.getBayNumber()), isPod);
                             break;
                         case "steeragequarters":
                             pbi = new ParsedBayInfo(numbers, usedBayNumbers);
-                            e.addTransporter(new SteerageQuartersCargoBay(pbi.getSize(), pbi.getDoors()), isPod);
+                            e.addTransporter(new SteerageQuartersCargoBay(pbi.getSize(),
+                                  pbi.getDoors(),
+                                  pbi.getBayNumber()), isPod);
                             break;
                         case "2ndclassquarters":
                             pbi = new ParsedBayInfo(numbers, usedBayNumbers);
-                            e.addTransporter(new SecondClassQuartersCargoBay(pbi.getSize(), pbi.getDoors()), isPod);
+                            e.addTransporter(new SecondClassQuartersCargoBay(pbi.getSize(),
+                                  pbi.getDoors(),
+                                  pbi.getBayNumber()), isPod);
                             break;
                         case "1stclassquarters":
                             pbi = new ParsedBayInfo(numbers, usedBayNumbers);
-                            e.addTransporter(new FirstClassQuartersCargoBay(pbi.getSize(), pbi.getDoors()), isPod);
+                            e.addTransporter(new FirstClassQuartersCargoBay(pbi.getSize(),
+                                  pbi.getDoors(),
+                                  pbi.getBayNumber()), isPod);
                             break;
                         case "pillionseats":
                             pbi = new ParsedBayInfo(numbers, usedBayNumbers);
-                            e.addTransporter(new PillionSeatCargoBay(pbi.getSize()), isPod);
+                            e.addTransporter(new PillionSeatCargoBay(pbi.getSize(), pbi.getBayNumber()), isPod);
                             break;
                         case "standardseats":
                             pbi = new ParsedBayInfo(numbers, usedBayNumbers);
-                            e.addTransporter(new StandardSeatCargoBay(pbi.getSize()), isPod);
+                            e.addTransporter(new StandardSeatCargoBay(pbi.getSize(), pbi.getBayNumber()), isPod);
                             break;
                         case "ejectionseats":
                             pbi = new ParsedBayInfo(numbers, usedBayNumbers);
-                            e.addTransporter(new EjectionSeatCargoBay(pbi.getSize()), isPod);
+                            e.addTransporter(new EjectionSeatCargoBay(pbi.getSize(), pbi.getBayNumber()), isPod);
                             break;
                         case "dockingcollar":
                             // Add values for collars so they can be parsed and assigned a 'bay' number
@@ -1829,6 +2010,43 @@ public class BLKFile {
             entity.setArmorTechLevel(dataFile.getDataAsInt("armor_tech")[0]);
         } else {
             entity.setArmorTechLevel(entity.getStaticTechLevel().getCompoundTechLevel(entity.isClan()));
+        }
+        normalizeAllTechBaseArmor(entity);
+    }
+
+    /**
+     * Normalizes ALL-tech-base armor tech levels when the file specifies an IS/Clan tech base that
+     * doesn't match the unit, while preserving the underlying rules level (e.g., IS Advanced -> Clan Advanced).
+     */
+    private void normalizeAllTechBaseArmor(Entity entity) {
+        ArmorType armor = ArmorType.forEntity(entity);
+        if (!entity.isMixedTech() && !entity.hasPatchworkArmor() && (armor != null)
+              && (armor.getTechAdvancement().getTechBase() == TechBase.ALL)) {
+            int armorTechLevel = entity.getArmorTechLevel(entity.firstArmorIndex());
+            int normalizedTechLevel = switch (armorTechLevel) {
+                case TechConstants.T_INTRO_BOX_SET, TechConstants.T_IS_TW_NON_BOX, TechConstants.T_IS_TW_ALL ->
+                    entity.isClan() ? TechConstants.T_CLAN_TW : armorTechLevel;
+                case TechConstants.T_IS_ADVANCED ->
+                    entity.isClan() ? TechConstants.T_CLAN_ADVANCED : armorTechLevel;
+                case TechConstants.T_IS_EXPERIMENTAL ->
+                    entity.isClan() ? TechConstants.T_CLAN_EXPERIMENTAL : armorTechLevel;
+                case TechConstants.T_IS_UNOFFICIAL ->
+                    entity.isClan() ? TechConstants.T_CLAN_UNOFFICIAL : armorTechLevel;
+                case TechConstants.T_ALL_IS -> entity.isClan() ? TechConstants.T_ALL_CLAN : armorTechLevel;
+                case TechConstants.T_CLAN_TW ->
+                    entity.isClan() ? armorTechLevel : TechConstants.T_IS_TW_NON_BOX;
+                case TechConstants.T_CLAN_ADVANCED ->
+                    entity.isClan() ? armorTechLevel : TechConstants.T_IS_ADVANCED;
+                case TechConstants.T_CLAN_EXPERIMENTAL ->
+                    entity.isClan() ? armorTechLevel : TechConstants.T_IS_EXPERIMENTAL;
+                case TechConstants.T_CLAN_UNOFFICIAL ->
+                    entity.isClan() ? armorTechLevel : TechConstants.T_IS_UNOFFICIAL;
+                case TechConstants.T_ALL_CLAN -> entity.isClan() ? armorTechLevel : TechConstants.T_ALL_IS;
+                default -> armorTechLevel;
+            };
+            if (normalizedTechLevel != armorTechLevel) {
+                entity.setArmorTechLevel(normalizedTechLevel);
+            }
         }
     }
 

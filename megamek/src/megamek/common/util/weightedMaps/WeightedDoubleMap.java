@@ -38,7 +38,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
 
-import megamek.common.annotations.Nullable;
+import jakarta.annotation.Nullable;
 
 /**
  * Constructs a table of values each with a double weight that makes them more or less likely to be selected at random
@@ -68,6 +68,7 @@ public class WeightedDoubleMap<T> extends AbstractWeightedMap<Double, T> {
     /**
      * @return an optional random item from the weighted map, or Optional empty if it is empty
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public Optional<T> randomOptionalItem(T[] except) {
         double randomKey = getRandomKey();
         double cumulativeWeight = 0.0;

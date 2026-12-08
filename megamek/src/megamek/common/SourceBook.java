@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2025-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -32,10 +32,23 @@
  */
 package megamek.common;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+import jakarta.annotation.Nullable;
+
 /**
  * This class is used to store information about an individual sourcebook such as TRO: 3039.
+ *
+ * <p>Unknown fields in a sourcebook file are ignored, so a field added to the data files later cannot stop an
+ * older client from loading the book.</p>
  */
 @SuppressWarnings("unused") // Methods used by Jackson during deserialization
+@JsonInclude(JsonInclude.Include.NON_NULL)
+@JsonIgnoreProperties(ignoreUnknown = true)
+@JsonPropertyOrder({ "id", "sku", "title", "abbrev", "image", "url", "ispublished", "canon", "published",
+                     "description", "mul_url" })
 public class SourceBook {
 
     private String title;
@@ -44,7 +57,9 @@ public class SourceBook {
     private String abbrev;
     private String image;
     private String url;
-    private String ispublished;
+    private boolean ispublished = false;
+    private boolean canon = false;
+    private String published;
     private String description;
     private String mul_url;
 
@@ -55,7 +70,7 @@ public class SourceBook {
         return title;
     }
 
-    private void setTitle(String title) {
+    public void setTitle(String title) {
         this.title = title;
     }
 
@@ -66,7 +81,7 @@ public class SourceBook {
         return id;
     }
 
-    private void setId(int id) {
+    public void setId(int id) {
         this.id = id;
     }
 
@@ -77,7 +92,7 @@ public class SourceBook {
         return sku;
     }
 
-    private void setSku(String sku) {
+    public void setSku(String sku) {
         this.sku = sku;
     }
 
@@ -88,23 +103,73 @@ public class SourceBook {
         return abbrev;
     }
 
-    private void setAbbrev(String abbrev) {
+    public void setAbbrev(String abbrev) {
         this.abbrev = abbrev;
     }
 
     // image URLs, currently bad quality
-    private void setImage(String image) {
+    public String getImage() {
+        return image;
+    }
+
+    public void setImage(String image) {
         this.image = image;
     }
 
     // shop page URls
-    private void setUrl(String url) {
+    public String getUrl() {
+        return url;
+    }
+
+    public void setUrl(String url) {
         this.url = url;
     }
 
     // some books are apparently unpublished or were at some point
-    private void setIspublished(String ispublished) {
+    public boolean getIspublished() {
+        return ispublished;
+    }
+
+    public void setIspublished(boolean ispublished) {
         this.ispublished = ispublished;
+    }
+
+    /**
+     * @return true if this sourcebook is canon
+     */
+    public boolean isCanon() {
+        return canon;
+    }
+
+    public void setCanon(boolean canon) {
+        this.canon = canon;
+    }
+
+    /**
+     * @return The date this book was first published, as precise as is known: "2016", "2016-02" or "2016-02-10".
+     *       A reprint keeps the date of its first printing. {@code null} if unknown.
+     */
+    public @Nullable String getPublished() {
+        return published;
+    }
+
+    public void setPublished(String published) {
+        this.published = published;
+    }
+
+    /**
+     * @return The link to show for this book: the shop page if there is one, else the Master Unit List page.
+     *       {@code null} if the book has neither.
+     */
+    @JsonIgnore
+    public @Nullable String getLinkUrl() {
+        if ((url != null) && !url.isBlank()) {
+            return url;
+        }
+        if ((mul_url != null) && !mul_url.isBlank()) {
+            return mul_url;
+        }
+        return null;
     }
 
     /**
@@ -114,7 +179,7 @@ public class SourceBook {
         return description;
     }
 
-    private void setDescription(String description) {
+    public void setDescription(String description) {
         this.description = description;
     }
 
@@ -125,7 +190,7 @@ public class SourceBook {
         return mul_url;
     }
 
-    private void setMul_url(String mul_url) {
+    public void setMul_url(String mul_url) {
         this.mul_url = mul_url;
     }
 }

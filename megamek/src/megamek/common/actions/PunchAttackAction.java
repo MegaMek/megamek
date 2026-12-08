@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2000-2004 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2002-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2002-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -37,17 +37,11 @@ package megamek.common.actions;
 import java.io.Serial;
 
 import megamek.client.ui.Messages;
-import megamek.common.CriticalSlot;
 import megamek.common.Hex;
 import megamek.common.ToHitData;
 import megamek.common.compute.Compute;
 import megamek.common.compute.ComputeArc;
 import megamek.common.compute.ComputeSideTable;
-import megamek.common.equipment.EquipmentType;
-import megamek.common.equipment.MiscMounted;
-import megamek.common.equipment.MiscType;
-import megamek.common.equipment.Mounted;
-import megamek.common.equipment.enums.MiscTypeFlag;
 import megamek.common.game.Game;
 import megamek.common.interfaces.ILocationExposureStatus;
 import megamek.common.options.OptionsConstants;
@@ -199,8 +193,8 @@ public class PunchAttackAction extends PhysicalAttackAction {
             return "Target elevation not in range";
         }
 
-        // Prone 'Mechs can only be punched if they are one level higher than the attacker
-        // See BMM 7th Printing, Physical Attacks and Prone 'Mechs
+        // Prone 'Meks can only be punched if they are one level higher than the attacker
+        // See BMM 7th Printing, Physical Attacks and Prone 'Meks
         if ((target instanceof Entity) && ((Entity) target).isProne()) {
             int attackerLevel = attHex.getLevel() + ae.getElevation();
             if (targetElevation != attackerLevel + 1) {
@@ -208,9 +202,9 @@ public class PunchAttackAction extends PhysicalAttackAction {
             }
         }
 
-        // Cannot punch with an arm that has an active shield on it.
-        if (ae.hasActiveShield(armLoc)) {
-            return "Cannot punch with shield in active mode";
+        // Cannot punch with an arm that has an raised shield on it.
+        if (ae.hasRaisedShield(armLoc)) {
+            return "Cannot punch with a raised shield";
         }
 
         if (!ae.canFireWeapon(armLoc)) {
@@ -263,7 +257,7 @@ public class PunchAttackAction extends PhysicalAttackAction {
 
         toHit = new ToHitData(base, "base");
 
-        toHit.addModifier(0, "Punch");
+        toHit.addModifier(Game.rulesManager.getRulesPhysical().getPunchModifier(), "Punch");
 
         PhysicalAttackAction.setCommonModifiers(toHit, game, ae, target);
 
@@ -328,17 +322,12 @@ public class PunchAttackAction extends PhysicalAttackAction {
         final boolean hasClaws = ((Mek) ae).hasClaw(armLoc);
         final boolean hasHandActuator = ae.hasSystem(Mek.ACTUATOR_HAND, armLoc);
         // Missing hand actuator is cumulative with missing lower arm actuator
-        if (!hasClaws && !ae.hasWorkingSystem(Mek.ACTUATOR_HAND, armLoc) 
+        if (!hasClaws && !ae.hasWorkingSystem(Mek.ACTUATOR_HAND, armLoc)
               && (((arm == PunchAttackAction.RIGHT) && !ae.hasQuirk(OptionsConstants.QUIRK_POS_BARREL_FIST_RA))
               || ((arm == PunchAttackAction.LEFT) && !ae.hasQuirk(OptionsConstants.QUIRK_POS_BARREL_FIST_LA)))) {
             toHit.addModifier(1, "Hand actuator missing or destroyed");
         } else if (hasClaws) {
-            // PLAYTEST3 claw modifier removed
-            if (!game.getOptions().booleanOption(OptionsConstants.PLAYTEST_3)) {
-                toHit.addModifier(1, "Using Claws");
-            } else {
-                toHit.addModifier(0, "Using Claws");
-            }
+            toHit.addModifier(Game.rulesManager.getRulesPhysical().getClawToHitModifier(), "Using Claws");
         }
 
         if (hasHandActuator
@@ -346,6 +335,11 @@ public class PunchAttackAction extends PhysicalAttackAction {
               || ((arm == PunchAttackAction.LEFT)
               && ae.hasQuirk(OptionsConstants.QUIRK_POS_BATTLE_FIST_LA)))) {
             toHit.addModifier(-1, "BattleFist");
+        }
+
+        // Overhead Arms quirk (BMM p.85): arm-mounted physical attacks suffer a +2 to-hit penalty.
+        if (ae.hasQuirk(OptionsConstants.QUIRK_POS_OVERHEAD_ARMS)) {
+            toHit.addModifier(2, Messages.getString("PhysicalAttackAction.OverheadArms"));
         }
 
         // elevation
@@ -398,6 +392,15 @@ public class PunchAttackAction extends PhysicalAttackAction {
           boolean targetInfantry, boolean zweihandering) {
         final int armLoc = (arm == PunchAttackAction.RIGHT) ? Mek.LOC_RIGHT_ARM
               : Mek.LOC_LEFT_ARM;
+
+        /* Ordering is very important here. As per Core p.87/88.
+         * The Order is:
+         * 1) Base Value
+         * 2) Equipment modified (eg: TSM, Talons, Shield)
+         * 3) Actuator modifiers (eg: Destroyed actuators)
+         *
+         * Rounding applies for each step which divides unless otherwise noted.
+         */
         int damage = (int) Math.ceil(entity.getWeight() / 10.0);
 
         // Rules state tonnage/7 for claws
@@ -405,70 +408,47 @@ public class PunchAttackAction extends PhysicalAttackAction {
             damage = (int) Math.ceil(entity.getWeight() / 7.0);
         }
 
-        // PLAYTEST3 shields boost punching power. We only need to find the first shield entry to figure it out.
-        if (entity.hasShield() && entity.getGame().getOptions().booleanOption(OptionsConstants.PLAYTEST_3)) {
-            for (int slot = 0; slot < entity.getNumberOfCriticalSlots(armLoc); slot++) {
-                CriticalSlot cs = entity.getCritical(armLoc, slot);
+        // Add Damage with a shield to the base
+        damage += Game.rulesManager.getRulesPhysical().getShieldDamageBoost(entity, armLoc);
 
-                if (cs == null) {
-                    continue;
-                }
-
-                if (cs.getType() != CriticalSlot.TYPE_EQUIPMENT) {
-                    continue;
-                }
-
-                Mounted<?> m = cs.getMount();
-                EquipmentType type = m.getType();
-                if ((type instanceof MiscType) && ((MiscType) type).isShield()) {
-                    if ((((MiscMounted) m).getDamageAbsorption(entity, armLoc) > 0) && (((MiscMounted) m).getCurrentDamageCapacity(entity, armLoc) > 0)) {
-                        if (type.hasFlag(MiscTypeFlag.S_SHIELD_LARGE)) {
-                            damage += 3;
-                            break;
-                        } else if (type.hasFlag(MiscTypeFlag.S_SHIELD_MEDIUM)) {
-                            damage += 2;
-                            break;
-                        } else if (type.hasFlag(MiscTypeFlag.S_SHIELD_SMALL)) {
-                            damage += 1;
-                            break;
-                        }
-                    } else {
-                        // Shield DA or DC is 0, so no bonus
-                        break;
-                    }
-                }
-            }
-        }
-        
-        // CamOps, pg. 82
+        // CamOps, pg. 82 add damage to the base
         if (zweihandering) {
             damage += (int) Math.floor(entity.getWeight() / 10.0);
         }
 
-        float multiplier = 1.0f;
+        // add TSM
+        if (((Mek) entity).hasActiveTSM()) {
+            damage *= 2;
+        }
 
+        // Reduce by actuators
         if (!entity.hasWorkingSystem(Mek.ACTUATOR_UPPER_ARM, armLoc)) {
-            multiplier /= 2.0f;
+            damage = (int) Math.floor(damage / 2.0f);
         }
         if (!entity.hasWorkingSystem(Mek.ACTUATOR_LOWER_ARM, armLoc)) {
-            multiplier /= 2.0f;
+            damage = (int) Math.floor(damage / 2.0f);
         }
+        // Should be no punching with a bad shoulder, but just in case
         if (!entity.hasWorkingSystem(Mek.ACTUATOR_SHOULDER, armLoc)) {
-            damage = 0;
+            return 0;
         }
-        if (((Mek) entity).hasActiveTSM()) {
-            multiplier *= 2.0f;
-        }
-        int toReturn = (int) Math.floor(damage * multiplier)
-              + entity.modifyPhysicalDamageForMeleeSpecialist();
-        // underwater damage is half, round up (see bug 1110692)
+
+        // underwater damage is half, round down Core p.77
         if (entity.getLocationStatus(armLoc) == ILocationExposureStatus.WET) {
-            toReturn = (int) Math.ceil(toReturn * 0.5f);
+            damage = (int) Math.floor(damage / 2.0f);
         }
+
         if (targetInfantry) {
-            toReturn = Math.max(1, toReturn / 10);
+            damage = (int) Math.ceil(damage / 10.0f);
         }
-        return toReturn;
+
+        // Minimum amount
+        damage = Math.max(1, damage);
+
+        // Melee specialist adds 1 damage to all melee attacks.
+        damage += entity.modifyPhysicalDamageForMeleeSpecialist();
+
+        return damage;
     }
 
     @Override

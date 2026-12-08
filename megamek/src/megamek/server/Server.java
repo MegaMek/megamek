@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2000-2005 - Ben Mazur (bmazur@sev.org)
  * Copyright (c) 2013 - Edward Cullen (eddy@obsessedcomputers.co.uk)
- * Copyright (C) 2002-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2002-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -44,6 +44,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
@@ -59,17 +60,22 @@ import java.util.function.Consumer;
 import java.util.zip.GZIPInputStream;
 
 import com.thoughtworks.xstream.XStream;
+import jakarta.annotation.Nullable;
 import megamek.MMConstants;
 import megamek.SuiteConstants;
 import megamek.Version;
+import megamek.client.ui.Messages;
 import megamek.client.ui.util.PlayerColour;
 import megamek.codeUtilities.StringUtility;
 import megamek.common.Player;
-import megamek.common.annotations.Nullable;
+import megamek.common.board.Board;
 import megamek.common.commandLine.AbstractCommandLineParser.ParseException;
+import megamek.common.equipment.Minefield;
+import megamek.common.equipment.ObjectiveMarker;
 import megamek.common.game.Game;
 import megamek.common.game.IGame;
 import megamek.common.icons.Camouflage;
+import megamek.common.loaders.MapSettings;
 import megamek.common.net.connections.AbstractConnection;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.events.DisconnectedEvent;
@@ -85,6 +91,8 @@ import megamek.common.util.EmailService;
 import megamek.common.util.SerializationHelper;
 import megamek.logging.MMLogger;
 import megamek.server.commands.ServerCommand;
+import megamek.server.status.ServerStatus;
+import megamek.server.status.ServerStatusService;
 
 /**
  * @author Ben Mazur
@@ -134,7 +142,7 @@ public class Server implements Runnable {
     }
 
     private class PacketPump implements Runnable {
-        boolean shouldStop;
+        volatile boolean shouldStop;
 
         PacketPump() {
             shouldStop = false;
@@ -147,19 +155,25 @@ public class Server implements Runnable {
         @Override
         public void run() {
             while (!shouldStop) {
-                while (!packetQueue.isEmpty()) {
-                    ReceivedPacket rp = packetQueue.poll();
+                ReceivedPacket rp;
+                // Checking for packets and waiting for them under one lock: a packet queued between an unlocked check
+                // and the wait was left unhandled until the next one came, and a game of bots only, whose last Done
+                // of a phase is the only packet due, waited for it forever
+                synchronized (packetQueue) {
+                    while (packetQueue.isEmpty() && !shouldStop) {
+                        try {
+                            packetQueue.wait();
+                        } catch (InterruptedException ignored) {
+                            // If we are interrupted, just keep going, generally this happens after we are signalled
+                            // to stop.
+                        }
+                    }
+                    rp = packetQueue.poll();
+                }
+                if (rp != null) {
                     synchronized (serverLock) {
                         handle(rp.getConnectionId(), rp.getPacket());
                     }
-                }
-
-                try {
-                    synchronized (packetQueue) {
-                        packetQueue.wait();
-                    }
-                } catch (InterruptedException ignored) {
-                    // If we are interrupted, just keep going, generally this happens after we are signalled to stop.
                 }
             }
         }
@@ -197,6 +211,9 @@ public class Server implements Runnable {
 
     private Timer serverBrowserUpdateTimer = null;
 
+    /** The {@code -statusport} web service; {@code null} unless a dedicated server asked for it. */
+    private volatile @Nullable ServerStatusService statusService = null;
+
     /**
      * Used to ensure only one thread at a time is accessing this particular instance of the server.
      */
@@ -223,10 +240,9 @@ public class Server implements Runnable {
 
     public static final int SERVER_CONN = Integer.MIN_VALUE;
 
-    private final ConnectionListener connectionListener = new ConnectionListener() {
+    private final PacketPauseGate pauseGate = new PacketPauseGate();
 
-        private boolean isPaused = false;
-        private final List<ReceivedPacket> pausedWaitingList = new ArrayList<>();
+    private final ConnectionListener connectionListener = new ConnectionListener() {
 
         /**
          * Called when it is sensed that a connection has terminated.
@@ -251,7 +267,7 @@ public class Server implements Runnable {
 
             // if there's a player for this connection, remove it too
             Player player = getPlayer(conn.getId());
-            if (null != player) {
+            if (player != null) {
                 Server.this.disconnected(player);
             }
         }
@@ -272,28 +288,24 @@ public class Server implements Runnable {
                     handle(rp.getConnectionId(), rp.getPacket());
                     break;
                 case PAUSE:
-                    if (!isPaused) {
+                    if (pauseGate.pause()) {
                         LOGGER.info("Pause packet received - pausing packet handling");
                         sendServerChat("Game is paused.");
                     }
-                    isPaused = true;
                     break;
                 case UNPAUSE:
-                    if (isPaused) {
+                    if (pauseGate.isPaused()) {
                         LOGGER.info("Unpause packet received - resuming packet handling");
                         sendServerChat("Game is resumed.");
                     }
-                    isPaused = false;
+                    List<ReceivedPacket> releasedPackets = pauseGate.unpause();
                     synchronized (packetQueue) {
-                        packetQueue.addAll(pausedWaitingList);
+                        packetQueue.addAll(releasedPackets);
                         packetQueue.notifyAll();
                     }
-                    pausedWaitingList.clear();
                     break;
                 default:
-                    if (isPaused) {
-                        pausedWaitingList.add(rp);
-                    } else {
+                    if (!pauseGate.holdIfPaused(rp)) {
                         synchronized (packetQueue) {
                             packetQueue.add(rp);
                             packetQueue.notifyAll();
@@ -490,6 +502,28 @@ public class Server implements Runnable {
     }
 
     /**
+     * Starts the status web service ({@code GET /status}) that reports whether anyone is playing. Used by a dedicated
+     * server started with {@code -statusport}; it stops when the server dies.
+     *
+     * @param address where to listen, from {@link ServerStatusService#parseAddress(String)}
+     *
+     * @throws IOException if the address can't be bound
+     */
+    public void startStatusService(InetSocketAddress address) throws IOException {
+        if (statusService != null) {
+            statusService.stop();
+        }
+        statusService = ServerStatusService.start(address, this::getStatus);
+    }
+
+    /**
+     * @return a snapshot of what this server is doing right now, with counts only and no player names
+     */
+    public ServerStatus getStatus() {
+        return ServerStatus.of(getGame(), connections.size(), isPassworded(), SuiteConstants.VERSION.toString());
+    }
+
+    /**
      * @return true if the password matches
      */
     public boolean isPassword(Object guess) {
@@ -549,6 +583,11 @@ public class Server implements Runnable {
             mailer.shutdown();
         }
 
+        if (statusService != null) {
+            statusService.stop();
+            statusService = null;
+        }
+
         // Unregister Server Browser Setup
         if (serverBrowserUpdateTimer != null) {
             serverBrowserUpdateTimer.cancel();
@@ -588,6 +627,7 @@ public class Server implements Runnable {
     /**
      * Returns a free entity id. Perhaps this should be in Game instead.
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public int getFreeEntityId() {
         return getGame().getNextEntityId();
     }
@@ -603,7 +643,7 @@ public class Server implements Runnable {
         }
 
         Player gamePlayer = getGame().getPlayer(connId);
-        if (null != gamePlayer) {
+        if (gamePlayer != null) {
             gamePlayer.setColour(player.getColour());
             gamePlayer.setStartingPos(player.getStartingPos());
             gamePlayer.setStartWidth(player.getStartWidth());
@@ -614,12 +654,13 @@ public class Server implements Runnable {
             gamePlayer.setStartingAnySEy(player.getStartingAnySEy());
             gamePlayer.setTeam(player.getTeam());
             gamePlayer.setCamouflage(player.getCamouflage().clone());
-            gamePlayer.setNbrMFConventional(player.getNbrMFConventional());
-            gamePlayer.setNbrMFCommand(player.getNbrMFCommand());
-            gamePlayer.setNbrMFVibra(player.getNbrMFVibra());
-            gamePlayer.setNbrMFActive(player.getNbrMFActive());
-            gamePlayer.setNbrMFInferno(player.getNbrMFInferno());
-            gamePlayer.setNbrMFEMP(player.getNbrMFEMP());
+
+            // minefields
+            for (int minefieldIndex = 0; minefieldIndex < Minefield.TYPE_SIZE; minefieldIndex++) {
+                gamePlayer.setMinefieldCount(minefieldIndex, player.getMinefieldCount(minefieldIndex));
+            }
+
+            gamePlayer.setNbrFortifiedHexes(player.getNbrFortifiedHexes());
             if (gamePlayer.getConstantInitBonus() != player.getConstantInitBonus()) {
                 sendServerChat("Player " +
                       gamePlayer.getName() +
@@ -632,6 +673,9 @@ public class Server implements Runnable {
             gamePlayer.setConstantInitBonus(player.getConstantInitBonus());
             gamePlayer.setEmail(player.getEmail());
             gamePlayer.setGroundObjectsToPlace(new ArrayList<>(player.getGroundObjectsToPlace()));
+            // the owner of a victory hex designation drives its color, visibility and reset return, so it
+            // is always the player whose list carried it - never a client-supplied value
+            ObjectiveMarker.claimDesignations(gamePlayer.getGroundObjectsToPlace(), gamePlayer.getId());
         }
     }
 
@@ -663,20 +707,52 @@ public class Server implements Runnable {
         return oldName;
     }
 
+    /**
+     * Tells every player already in the game that someone was refused for running a different version. Only the
+     * name is passed on, never the address: that stays in the server log for the host.
+     *
+     * <p>The refused connection is still pending, so it is not among the connections this reaches.</p>
+     *
+     * @param refusedConnection the connection that was refused
+     *
+     * @author Illiani
+     * @since 0.51.01
+     */
+    private void notifyPlayersOfRefusedConnection(RefusedConnection refusedConnection) {
+        send(new Packet(PacketCommand.PLAYER_REFUSED_DIFFERENT_VERSION,
+              refusedConnection.playerName(),
+              refusedConnection.clientVersion(),
+              refusedConnection.serverVersion()));
+    }
+
     private boolean receivePlayerVersion(Packet packet, int connId) throws InvalidPacketDataException {
         final Version version = (Version) packet.getObject(0);
+        final Version serverVersion = SuiteConstants.VERSION;
 
-        if (!SuiteConstants.VERSION.is(version)) {
+        if (!serverVersion.is(version)) {
+            // Clients from 0.51.01 onwards send their player name alongside the version, so the other players can be
+            // told who was refused. Older clients send the version alone. The address goes to the server log only,
+            // never to the other players.
+            final AbstractConnection pendingConnection = getPendingConnection(connId);
+            final RefusedConnection refusedConnection = RefusedConnection.fromReceived(packet.getObject(1),
+                  (pendingConnection == null) ? null : pendingConnection.getInetAddress(),
+                  version,
+                  serverVersion);
+            final String playerName = refusedConnection.hasPlayerName()
+                  ? refusedConnection.playerName()
+                  : "unknown player";
+
             final String message = String.format("Client/Server Version Mismatch -- Client: %s, Server: %s",
                   version,
-                  SuiteConstants.VERSION);
-            LOGGER.error(message);
+                  serverVersion);
+            LOGGER.error("Refused connection from {} ({}): {}", playerName, refusedConnection.address(), message);
 
-            final Player player = getPlayer(connId);
             sendServerChat(String.format("For %s, Server reports:%s%s",
-                  ((player == null) ? "unknown player" : player.getName()),
+                  playerName,
                   System.lineSeparator(),
                   message));
+
+            notifyPlayersOfRefusedConnection(refusedConnection);
             return false;
         }
 
@@ -729,7 +805,7 @@ public class Server implements Runnable {
 
         // if it is not the lounge phase, this player becomes an observer
         Player player = getPlayer(connId);
-        if (!getGame().getPhase().isLounge() && (null != player) && (getGame().getEntitiesOwnedBy(player) < 1)) {
+        if (!getGame().getPhase().isLounge() && (player != null) && (getGame().getEntitiesOwnedBy(player) < 1)) {
             player.setObserver(true);
         }
 
@@ -770,7 +846,7 @@ public class Server implements Runnable {
 
         // Get the player *again*, because they may have disconnected.
         player = getPlayer(connId);
-        if (null != player) {
+        if (player != null) {
             String who = String.format("%s connected from %s", player.getName(), getClient(connId).getInetAddress());
             message = String.format("s: player #%d, %s", connId, who);
             LOGGER.info(message);
@@ -891,6 +967,23 @@ public class Server implements Runnable {
     }
 
     /**
+     * Ends any pause as the game returns to the lobby. A pause holds every incoming packet except chat, and the reset
+     * command is chat, so a game reset while paused used to reach the lobby still paused: Done presses, unit changes
+     * and settings were all held and never acted on. The held packets belong to the game that just ended and are
+     * thrown away.
+     */
+    public void endPauseForLobby() {
+        if (!pauseGate.isPaused()) {
+            LOGGER.debug("[LobbyReset] entering the lobby: the game was not paused");
+            return;
+        }
+        int discardedPackets = pauseGate.endPauseForLobby();
+        LOGGER.info("[LobbyReset] the game was paused when it returned to the lobby: resumed packet handling and "
+              + "discarded {} packet(s) held from the old game", discardedPackets);
+        sendServerChat(Messages.getString("Server.pauseEndedByLobby"));
+    }
+
+    /**
      * send a packet to the connection tells it load a locally saved game
      *
      * @param connId The <code>int</code> connection id to send to
@@ -943,6 +1036,7 @@ public class Server implements Runnable {
 
             XStream xStream = SerializationHelper.getLoadSaveGameXStream();
             newGame = (Game) xStream.fromXML(gzi);
+            newGame.initializeAfterLoad();
         } catch (Exception e) {
             message = String.format("Unable to load file: %s", f);
             LOGGER.error(e, message);
@@ -950,6 +1044,13 @@ public class Server implements Runnable {
         }
 
         setGame(newGame);
+        newGame.getForces().logTopLevelOrder("Loaded saved game");
+
+        // Saves created before mapName tracking was added land here with Board.BOARD_NAME_UNNAMED.
+        // Reconstruct the name from the saved MapSettings so the Ruler title and other UI surfaces
+        // identify the map. Only fills in when the board has the placeholder; saves with an explicit
+        // name keep theirs.
+        backfillBoardNameFromMapSettings(newGame);
 
         if (!sendInfo) {
             return true;
@@ -960,6 +1061,50 @@ public class Server implements Runnable {
             sendCurrentInfo(conn.getId());
         }
         return true;
+    }
+
+    /**
+     * If the deserialized game's board has the placeholder map name (saves predate the name fix),
+     * reconstructs a display name from the saved MapSettings' selected board file names. The actual
+     * board hex data is unchanged; only the displayable name is filled in.
+     */
+    private static void backfillBoardNameFromMapSettings(Game game) {
+        Board board = game.getBoard();
+        if (board == null || !Board.BOARD_NAME_UNNAMED.equals(board.getBoardName())) {
+            return;
+        }
+        MapSettings ms = game.getMapSettings();
+        if (ms == null) {
+            return;
+        }
+        List<String> selected = ms.getBoardsSelectedVector();
+        if (selected == null || selected.isEmpty()) {
+            return;
+        }
+        LinkedHashSet<String> names = new LinkedHashSet<>();
+        for (String raw : selected) {
+            if (raw == null) {
+                continue;
+            }
+            String name = raw;
+            if (name.startsWith(Board.BOARD_REQUEST_ROTATION)) {
+                name = name.substring(Board.BOARD_REQUEST_ROTATION.length());
+            }
+            // Skip placeholders that don't correspond to an on-disk file
+            if (MapSettings.BOARD_GENERATED.equals(name)
+                  || MapSettings.BOARD_RANDOM.equals(name)
+                  || name.startsWith(MapSettings.BOARD_SURPRISE)) {
+                continue;
+            }
+            if (!name.isBlank()) {
+                names.add(name);
+            }
+        }
+        if (names.isEmpty()) {
+            return;
+        }
+        String reconstructed = names.size() == 1 ? names.iterator().next() : String.join(" + ", names);
+        board.setMapName(reconstructed);
     }
 
     public void saveGame(String fileName) {
@@ -1116,8 +1261,7 @@ public class Server implements Runnable {
      */
     private void transmitPlayerConnect(AbstractConnection connection) {
         for (Player player : getGame().getPlayersList()) {
-            var connectionId = connection.getId();
-            connection.send(createPlayerConnectPacket(player, player.getId() != connectionId));
+            connection.send(createPlayerConnectPacket(player, connection.getId()));
         }
     }
 
@@ -1126,24 +1270,46 @@ public class Server implements Runnable {
      */
     private void transmitPlayerConnect(Player player) {
         for (var connection : connections) {
-            var playerId = player.getId();
-            connection.send(createPlayerConnectPacket(player, playerId != connection.getId()));
+            connection.send(createPlayerConnectPacket(player, connection.getId()));
         }
     }
 
     /**
-     * Creates a packet informing that the player has connected
+     * Creates a packet informing that the player has connected. When the packet is for another player's
+     * connection, the player data is sent as a redacted copy (see {@link #redactedCopyFor(Player, int)}).
+     *
+     * @param player                the player whose data is sent
+     * @param recipientConnectionId the id of the connection the packet is sent to
      */
-    private Packet createPlayerConnectPacket(Player player, boolean isPrivate) {
+    private Packet createPlayerConnectPacket(Player player, int recipientConnectionId) {
         var playerId = player.getId();
-        var destPlayer = player;
-        if (isPrivate) {
-            // Sending the player's data to another player's
-            // connection, need to redact any private data
-            destPlayer = player.copy();
-            destPlayer.redactPrivateData();
-        }
+        var destPlayer = (playerId == recipientConnectionId) ? player : redactedCopyFor(player, recipientConnectionId);
         return new Packet(PacketCommand.PLAYER_ADD, playerId, destPlayer);
+    }
+
+    /**
+     * Creates the copy of a player's data that may be sent to another player's connection: private data is
+     * redacted, and lobby objective designations (victory hexes) are stripped unless the recipient is allowed to
+     * see them - they are a side's mission plan, visible only to the owner's team and a game master (see
+     * {@link ObjectiveMarker#isDesignationVisibleTo(Player, Player)}).
+     *
+     * @param player                the player whose data is being sent
+     * @param recipientConnectionId the id of the connection (= player id) receiving the data
+     *
+     * @return the redacted copy to send
+     */
+    private Player redactedCopyFor(Player player, int recipientConnectionId) {
+        Player destPlayer = player.copy();
+        destPlayer.redactPrivateData();
+        Player recipient = getGame().getPlayer(recipientConnectionId);
+        boolean designationsVisible = (recipient != null)
+              && ObjectiveMarker.isDesignationVisibleTo(player, recipient);
+        // a player's other carryables-to-place (briefcases etc.) were never sent to other players before
+        // the ground objects rode the player copy - keep them private: the copy carries only the victory
+        // hex designations the recipient is allowed to see
+        destPlayer.getGroundObjectsToPlace().removeIf(carryable ->
+              !(carryable instanceof ObjectiveMarker) || !designationsVisible);
+        return destPlayer;
     }
 
     /**
@@ -1152,14 +1318,7 @@ public class Server implements Runnable {
     void transmitPlayerUpdate(Player player) {
         for (var connection : connections) {
             var playerId = player.getId();
-            var destPlayer = player;
-
-            if (playerId != connection.getId()) {
-                // Sending the player's data to another player's
-                // connection, need to redact any private data
-                destPlayer = player.copy();
-                destPlayer.redactPrivateData();
-            }
+            var destPlayer = (playerId == connection.getId()) ? player : redactedCopyFor(player, connection.getId());
             connection.send(new Packet(PacketCommand.PLAYER_UPDATE, playerId, destPlayer));
         }
     }
@@ -1274,7 +1433,7 @@ public class Server implements Runnable {
         Player player = getGame().getPlayer(connId);
 
         // Check player. Please note, the connection may be pending.
-        if ((null == player) && (null == getPendingConnection(connId))) {
+        if ((player == null) && (getPendingConnection(connId) == null)) {
             String message = String.format("Server does not recognize player at connection %d", connId);
             LOGGER.error(message);
             return;
@@ -1308,9 +1467,20 @@ public class Server implements Runnable {
                     receivePlayerName(packet, connId);
                     break;
                 case PLAYER_UPDATE:
+                    Player playerBeforeUpdate = getPlayer(connId);
+                    int teamBeforeUpdate = (playerBeforeUpdate != null)
+                          ? playerBeforeUpdate.getTeam()
+                          : Player.TEAM_NONE;
                     receivePlayerInfo(packet, connId);
                     validatePlayerInfo(connId);
-                    transmitPlayerUpdate(getPlayer(connId));
+                    Player updatedPlayer = getPlayer(connId);
+                    if ((updatedPlayer != null) && (updatedPlayer.getTeam() != teamBeforeUpdate)) {
+                        // a team change alters who may see whose victory hex designations - re-send
+                        // everyone so each client gets the data its new relations allow
+                        transmitAllPlayerUpdates();
+                    } else {
+                        transmitPlayerUpdate(getPlayer(connId));
+                    }
                     break;
                 case CHAT:
                     String chat = packet.getStringValue(0);
@@ -1344,7 +1514,11 @@ public class Server implements Runnable {
                 case LOAD_GAME:
                     try {
                         sendServerChat(getPlayer(connId).getName() + " loaded a new game.");
-                        setGame((Game) packet.getObject(0));
+                        Game receivedGame = (Game) packet.getObject(0);
+                        if (receivedGame != null) {
+                            receivedGame.initializeAfterLoad();
+                        }
+                        setGame(receivedGame);
                         for (AbstractConnection conn : connections) {
                             sendCurrentInfo(conn.getId());
                         }
@@ -1361,8 +1535,16 @@ public class Server implements Runnable {
                         GAME_LOCK.unlock();
                     }
             }
-        } catch (InvalidPacketDataException e) {
-            LOGGER.error("Invalid packet data:", e);
+        } catch (InvalidPacketDataException invalidPacketData) {
+            LOGGER.error("Invalid packet data:", invalidPacketData);
+        } catch (RuntimeException handlerFailure) {
+            // A packet handler that throws must not take the thread down with it. Both callers of this method
+            // run on threads the server cannot lose: the packet pump, whose loop would end and leave the server
+            // silently ignoring every further packet from every client, and the connection receive thread that
+            // dispatches immediate packets. Logging and dropping the offending packet keeps the game running
+            // and leaves a stack trace to diagnose from.
+            LOGGER.error(handlerFailure, "Uncaught exception handling {} packet from connection {} - the packet "
+                  + "was dropped", packet.command(), connId);
         }
     }
 

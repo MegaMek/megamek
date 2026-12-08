@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2004,2005 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2007-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2007-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -37,6 +37,7 @@ package megamek.common.weapons.infantry;
 import java.io.Serial;
 import java.util.Vector;
 
+import jakarta.annotation.Nullable;
 import megamek.common.Messages;
 import megamek.common.Report;
 import megamek.common.ToHitData;
@@ -50,10 +51,12 @@ import megamek.common.equipment.WeaponType;
 import megamek.common.game.Game;
 import megamek.common.loaders.EntityLoadingException;
 import megamek.common.options.OptionsConstants;
+import megamek.common.units.ConvInfantry;
 import megamek.common.units.Entity;
 import megamek.common.units.IBuilding;
 import megamek.common.units.Infantry;
 import megamek.common.units.InfantryMount;
+import megamek.common.units.Targetable;
 import megamek.common.weapons.DamageType;
 import megamek.common.weapons.handlers.WeaponHandler;
 import megamek.logging.MMLogger;
@@ -121,6 +124,9 @@ public class InfantryWeaponHandler extends WeaponHandler {
             troopersHit = ((Infantry) attackingEntity).getShootingStrength();
         } else if (!(attackingEntity instanceof Infantry)) {
             troopersHit = 1;
+        } else if (allShotsHit()) {
+            // Every shot hits a building at point-blank range or adjacent (TW p. 171), so every trooper hits
+            troopersHit = ((Infantry) attackingEntity).getShootingStrength();
         } else {
             troopersHit = Compute.missilesHit(((Infantry) attackingEntity)
                   .getShootingStrength(), nHitMod);
@@ -139,7 +145,7 @@ public class InfantryWeaponHandler extends WeaponHandler {
         // Only applies if the unit has the MD_PL_ENHANCED or MD_PL_I_ENHANCED ability
         double prostheticBonusDamage = 0;
         StringBuilder prostheticEnhancementNames = new StringBuilder();
-        if (attackingEntity instanceof Infantry infantry) {
+        if (attackingEntity instanceof ConvInfantry infantry) {
             boolean isInSameHex = nRange == 0;
             boolean hasProsthetics = infantry.hasProstheticEnhancement();
             boolean hasEnhancedAbility = infantry.hasAbility(OptionsConstants.MD_PL_ENHANCED)
@@ -166,7 +172,7 @@ public class InfantryWeaponHandler extends WeaponHandler {
                     if (damageApplies && enhancement2.hasDamageBonus()) {
                         prostheticBonusDamage += enhancement2.getDamagePerTrooper()
                               * infantry.getProstheticEnhancement2Count();
-                        if (prostheticEnhancementNames.length() > 0) {
+                        if (!prostheticEnhancementNames.isEmpty()) {
                             prostheticEnhancementNames.append(", ");
                         }
                         prostheticEnhancementNames.append(enhancement2.getDisplayName());
@@ -182,7 +188,7 @@ public class InfantryWeaponHandler extends WeaponHandler {
         // Only applies if the unit has the MD_PL_EXTRA_LIMBS ability
         double extraneousBonusDamage = 0;
         StringBuilder extraneousEnhancementNames = new StringBuilder();
-        if ((attackingEntity instanceof Infantry infantry) && (nRange == 0)
+        if ((attackingEntity instanceof ConvInfantry infantry) && (nRange == 0)
               && infantry.hasExtraneousLimbs()
               && infantry.hasAbility(OptionsConstants.MD_PL_EXTRA_LIMBS)) {
             boolean targetIsConventionalInfantry = target.isConventionalInfantry();
@@ -203,7 +209,7 @@ public class InfantryWeaponHandler extends WeaponHandler {
                 boolean damageApplies = !enhancement2.isConventionalInfantryOnly() || targetIsConventionalInfantry;
                 if (damageApplies && enhancement2.hasDamageBonus()) {
                     extraneousBonusDamage += enhancement2.getDamagePerTrooper() * 2; // 2 items per pair
-                    if (extraneousEnhancementNames.length() > 0) {
+                    if (!extraneousEnhancementNames.isEmpty()) {
                         extraneousEnhancementNames.append(", ");
                     }
                     extraneousEnhancementNames.append(enhancement2.getDisplayName());
@@ -231,24 +237,31 @@ public class InfantryWeaponHandler extends WeaponHandler {
         int tailDamageDealt = (int) Math.round(tailBonusDamage * troopersHit);
 
         // beast-mounted infantry get range 0 bonus damage per platoon
-        if ((attackingEntity instanceof Infantry) && (nRange == 0)) {
-            InfantryMount mount = ((Infantry) attackingEntity).getMount();
+        int mountBurstDamageDealt = 0;
+        if ((attackingEntity instanceof ConvInfantry infantry) && (nRange == 0)) {
+            InfantryMount mount = infantry.getMount();
             if (mount != null) {
                 if (!target.isConventionalInfantry()) {
                     damageDealt += mount.vehicleDamage();
                 } else if (mount.getBurstDamageDice() > 0) {
-                    damageDealt += Compute.d6(mount.getBurstDamageDice());
+                    mountBurstDamageDealt = Compute.d6(mount.getBurstDamageDice());
+                    damageDealt += mountBurstDamageDealt;
                 }
             }
         }
 
-        // conventional infantry weapons with high damage get treated as if they have
-        // the infantry burst mod
-        if (target.isConventionalInfantry() &&
-              (weaponType.hasFlag(WeaponType.F_INF_BURST) ||
-                    (attackingEntity.isConventionalInfantry()
-                          && ((Infantry) attackingEntity).primaryWeaponDamageCapped()))) {
-            damageDealt += Compute.d6();
+        // A Heavy Burst weapon adds 1D6 damage against conventional infantry. A platoon whose primary weapon is
+        // over the damage cap gains that feature outright (TM p. 152), so the cap has to be read off the ATTACKING
+        // platoon; reading it off the target made the bonus depend on what the victim happened to be carrying.
+        int heavyBurstDamageDealt = 0;
+        // Kept as instanceof, not isConventionalInfantry(): CombatVehicleEscapePod is a ConvInfantry subclass that
+        // answers false, so switching would silently drop the bonus against escape pods.
+        if ((target instanceof ConvInfantry)
+              && (weaponType.hasFlag(WeaponType.F_INF_BURST)
+                    || ((attackingEntity instanceof ConvInfantry attackingInfantry)
+                          && attackingInfantry.primaryWeaponDamageCapped()))) {
+            heavyBurstDamageDealt = Compute.d6();
+            damageDealt += heavyBurstDamageDealt;
         }
         if ((target instanceof Infantry) && ((Infantry) target).isMechanized()) {
             damageDealt /= 2;
@@ -260,6 +273,8 @@ public class InfantryWeaponHandler extends WeaponHandler {
         if (weaponType.hasFlag(WeaponType.F_INF_NONPENETRATING)) {
             damageType = DamageType.NONPENETRATING;
         }
+        // A non-penetrating attack does nothing to an armored target, so there is no damage figure to report
+        boolean stoppedByArmor = isStoppedByArmor(target);
         Report r = new Report(3325);
         r.subject = subjectId;
         if (attackingEntity instanceof Infantry) {
@@ -269,8 +284,12 @@ public class InfantryWeaponHandler extends WeaponHandler {
             r.add("");
             r.add("");
         }
-        r.add(toHit.getTableDesc() + ", causing " + damageDealt
-              + " damage.");
+        if (stoppedByArmor) {
+            r.add(toHit.getTableDesc() + ".");
+        } else {
+            r.add(toHit.getTableDesc() + ", causing " + damageDealt
+                  + " damage.");
+        }
         r.newlines = 0;
         vPhaseReport.addElement(r);
 
@@ -280,11 +299,13 @@ public class InfantryWeaponHandler extends WeaponHandler {
               - tsmDamageDealt
               - prostheticDamageDealt
               - extraneousDamageDealt
-              - tailDamageDealt;
-        boolean hasTsm = tsmDamageDealt > 0;
-        boolean hasProsthetic = prostheticDamageDealt > 0;
-        boolean hasExtraneous = extraneousDamageDealt > 0;
-        boolean hasTail = tailDamageDealt > 0;
+              - tailDamageDealt
+              - heavyBurstDamageDealt
+              - mountBurstDamageDealt;
+        boolean hasTsm = !stoppedByArmor && (tsmDamageDealt > 0);
+        boolean hasProsthetic = !stoppedByArmor && (prostheticDamageDealt > 0);
+        boolean hasExtraneous = !stoppedByArmor && (extraneousDamageDealt > 0);
+        boolean hasTail = !stoppedByArmor && (tailDamageDealt > 0);
 
         if (hasTsm || hasProsthetic || hasExtraneous || hasTail) {
             // Build combined enhancement names for reporting
@@ -293,13 +314,13 @@ public class InfantryWeaponHandler extends WeaponHandler {
                 allEnhancementNames.append(prostheticEnhancementNames);
             }
             if (hasExtraneous) {
-                if (allEnhancementNames.length() > 0) {
+                if (!allEnhancementNames.isEmpty()) {
                     allEnhancementNames.append(", ");
                 }
                 allEnhancementNames.append(extraneousEnhancementNames);
             }
             if (hasTail) {
-                if (allEnhancementNames.length() > 0) {
+                if (!allEnhancementNames.isEmpty()) {
                     allEnhancementNames.append(", ");
                 }
                 allEnhancementNames.append(Messages.getString("Compute.ProstheticTail"));
@@ -337,6 +358,23 @@ public class InfantryWeaponHandler extends WeaponHandler {
             }
         }
 
+        // The burst dice are rolled, not derived from the weapon, so without a line of their own the player has
+        // no way to tell a high roll from a hard-hitting platoon.
+        if (heavyBurstDamageDealt > 0) {
+            Report heavyBurstReport = new Report(3422);
+            heavyBurstReport.subject = subjectId;
+            heavyBurstReport.indent(2);
+            heavyBurstReport.add(heavyBurstDamageDealt);
+            vPhaseReport.addElement(heavyBurstReport);
+        }
+        if (mountBurstDamageDealt > 0) {
+            Report mountBurstReport = new Report(3423);
+            mountBurstReport.subject = subjectId;
+            mountBurstReport.indent(2);
+            mountBurstReport.add(mountBurstDamageDealt);
+            vPhaseReport.addElement(mountBurstReport);
+        }
+
         if (target.isConventionalInfantry()) {
             // this is a little strange, but I can't just do this in calcDamagePerHit
             // because
@@ -346,6 +384,38 @@ public class InfantryWeaponHandler extends WeaponHandler {
             return 1;
         }
         return damageDealt;
+    }
+
+    /**
+     * Reports a non-penetrating attack on an armored target once, rather than once for every damage grouping. Such an
+     * attack does no damage to anything but a conventional infantry platoon, which is where
+     * {@link megamek.server.totalWarfare.TWDamageManager} applies it.
+     */
+    @Override
+    protected void handleEntityDamage(Entity entityTarget, Vector<Report> vPhaseReport, IBuilding bldg, int hits,
+          int nCluster, int bldgAbsorbs) {
+        if (isStoppedByArmor(entityTarget)) {
+            if (firstHit) {
+                Report report = new Report(6051);
+                report.subject = entityTarget.getId();
+                report.indent(2);
+                vPhaseReport.addElement(report);
+            }
+            return;
+        }
+        super.handleEntityDamage(entityTarget, vPhaseReport, bldg, hits, nCluster, bldgAbsorbs);
+    }
+
+    /**
+     * @param attackTarget the target of this attack
+     *
+     * @return {@code true} if this is a non-penetrating attack on a unit that is not a conventional infantry platoon,
+     *       so it does no damage
+     */
+    protected boolean isStoppedByArmor(@Nullable Targetable attackTarget) {
+        return (damageType == DamageType.NONPENETRATING)
+              && (attackTarget instanceof Entity)
+              && !(attackTarget instanceof ConvInfantry);
     }
 
     // we need to figure out AV damage to aerospace for AA weapons
@@ -359,9 +429,9 @@ public class InfantryWeaponHandler extends WeaponHandler {
         int av;
         // Sigh, another rules oversight - nobody bothered to figure this out
         // To be consistent with other cluster weapons we will assume 60% hit
-        if (attackingEntity.isConventionalInfantry()) {
-            double damage = ((Infantry) attackingEntity).getDamagePerTrooper();
-            av = (int) Math.round(damage * 0.6 * ((Infantry) attackingEntity).getShootingStrength());
+        if (attackingEntity instanceof ConvInfantry infantry) {
+            double damage = infantry.getDamagePerTrooper();
+            av = (int) Math.round(damage * 0.6 * infantry.getShootingStrength());
         } else {
             // Small fixed wing support
             av = super.calcAttackValue();
@@ -405,10 +475,10 @@ public class InfantryWeaponHandler extends WeaponHandler {
      * Utility function to calculate variable damage based only on the firing entity.
      */
     public static double calculateBaseDamage(Entity ae, Mounted<?> weapon, WeaponType weaponType) {
-        if (ae.isConventionalInfantry()) {
+        if (ae instanceof ConvInfantry infantry) {
             // for conventional infantry, we have to calculate primary and secondary weapons
             // to get damage per trooper
-            return ((Infantry) ae).getDamagePerTrooper();
+            return infantry.getDamagePerTrooper();
         } else if (ae.isSupportVehicle()) {
             // Damage for some weapons depends on what type of ammo is being used
             if ((weapon.getLinked() != null)

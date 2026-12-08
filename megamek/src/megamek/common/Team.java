@@ -41,8 +41,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import jakarta.annotation.Nullable;
 import megamek.client.ratgenerator.FactionRecord;
-import megamek.common.annotations.Nullable;
 import megamek.common.game.Game;
 import megamek.common.game.IGame;
 import megamek.common.game.InitiativeBonusBreakdown;
@@ -139,7 +139,7 @@ public final class Team extends TurnOrdered {
         // If Team Initiative is not turned on, id will be 0 for all teams,
         // however the players accurately store their team id
         if (!players.isEmpty()) {
-            return players.get(0).getTeam();
+            return players.getFirst().getTeam();
         } else {
             return id;
         }
@@ -214,7 +214,7 @@ public final class Team extends TurnOrdered {
         if (this == object) {
             return true;
         }
-        if ((null == object) || (getClass() != object.getClass())) {
+        if ((object == null) || (getClass() != object.getClass())) {
             return false;
         }
         final Team other = (Team) object;
@@ -325,7 +325,7 @@ public final class Team extends TurnOrdered {
             enemy = false;
         } else if (players.isEmpty()) {
             enemy = false;
-        } else if (t.players().stream().noneMatch(p -> p.isEnemyOf(players.get(0)))) {
+        } else if (t.players().stream().noneMatch(p -> p.isEnemyOf(players.getFirst()))) {
             enemy = false;
         }
         return enemy;

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2022-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -40,22 +40,28 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import javax.swing.event.ListSelectionEvent;
 import javax.swing.event.ListSelectionListener;
 
+import jakarta.annotation.Nullable;
 import megamek.client.Client;
 import megamek.client.event.BoardViewEvent;
 import megamek.client.ui.Messages;
 import megamek.client.ui.clientGUI.ClientGUI;
 import megamek.client.ui.clientGUI.boardview.BoardView;
 import megamek.client.ui.clientGUI.boardview.IBoardView;
+import megamek.client.ui.clientGUI.boardview.overlay.ToastLevel;
+import megamek.client.ui.dialogs.phaseDisplay.TargetChoiceDialog;
 import megamek.client.ui.util.KeyCommandBind;
 import megamek.client.ui.util.MegaMekController;
 import megamek.client.ui.widget.MegaMekButton;
 import megamek.client.ui.widget.MekPanelTabStrip;
 import megamek.common.actions.GhostTargetAction;
+import megamek.common.board.Coords;
 import megamek.common.enums.GamePhase;
 import megamek.common.equipment.MiscMounted;
 import megamek.common.event.GamePhaseChangeEvent;
@@ -64,6 +70,7 @@ import megamek.common.event.entity.GameEntityChangeEvent;
 import megamek.common.game.Game;
 import megamek.common.units.Entity;
 import megamek.common.units.Mek;
+import megamek.common.units.Targetable;
 import megamek.logging.MMLogger;
 
 /**
@@ -154,7 +161,7 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
     private String ghostTargetConfirmation = null;
 
     /** Local record of a ghost target assignment before it's sent to the server. */
-    private record PendingGhostTarget(int sourceId, int equipId, int targetId,
+    private record PendingGhostTarget(int sourceId, int equipmentId, int targetId,
           boolean isFriendly, String description) {}
 
     /**
@@ -205,9 +212,10 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
     /**
      * Have the panel register itself as a listener wherever it's needed.
      * <p>
-     * According to http://www-106.ibm.com/developerworks/java/library/j-jtp0618.html it is a major bad no-no to perform
-     * these registrations before the constructor finishes, so this function has to be called after the panel is
-     * created. Please note, this restriction only applies to listeners for objects that aren't on the panel itself.
+     * According to <a href="http://www-106.ibm.com/developerworks/java/library/j-jtp0618.html">IBM</a> it is a major
+     * bad no-no to perform these registrations before the constructor finishes, so this function has to be called after
+     * the panel is created. Please note, this restriction only applies to listeners for objects that aren't on the
+     * panel itself.
      */
     public void initializeListeners() {
         game().addGameListener(this);
@@ -232,10 +240,8 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
     private void selectEntity(int en) {
         // clear any previously considered actions
         if (en != cen) {
+            resetGhostTargets();
             ghostTargetMode = false;
-            ghostTargetConfirmation = null;
-            usedGhostTargetEquipment.clear();
-            pendingGhostTargets.clear();
             refreshAll();
         }
         Client client = clientgui.getClient();
@@ -247,14 +253,14 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
 
             // If the selected entity is not on the board, use the next one.
             // ASSUMPTION: there will always be *at least one* entity on map.
-            if (null == currentEntity().getPosition()) {
+            if (currentEntity().getPosition() == null) {
 
                 // Walk through the list of entities for this player.
                 for (int nextId = client.getNextEntityNum(en); nextId != en; nextId = client.getNextEntityNum(nextId)) {
 
                     Entity nextEntity = client.getEntity(nextId);
 
-                    if (nextEntity != null && null != nextEntity.getPosition()) {
+                    if (nextEntity != null && nextEntity.getPosition() != null) {
                         cen = nextId;
                         break;
                     }
@@ -262,7 +268,7 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
                 } // Check the player's next entity.
 
                 // We were *supposed* to have found an on-board entity.
-                if (null == currentEntity().getPosition()) {
+                if (currentEntity().getPosition() == null) {
                     logger.error("Could not find an on-board entity: {}", en);
                     return;
                 }
@@ -292,11 +298,11 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
 
         if (ghostTargetMode) {
             setStatusBarText(Messages.getString("PrephaseDisplay.ghostTargetMode"));
-        } else if (ghostTargetConfirmation != null) {
-            setStatusBarText(ghostTargetConfirmation);
         } else {
-            setStatusBarText(
-                  Messages.getFormattedString("PrephaseDisplay.its_your_turn", phase.toString(), ce.getDisplayName()));
+            setStatusBarText(Objects.requireNonNullElseGet(ghostTargetConfirmation,
+                  () -> Messages.getFormattedString("PrephaseDisplay.its_your_turn",
+                        phase.toString(),
+                        ce.getDisplayName())));
         }
 
         boolean isRevealing = !ce.getHiddenActivationPhase().isUnknown();
@@ -307,9 +313,14 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
 
         // Ghost Target button: enabled when entity has ghost target equipment (even if already assigned,
         // to allow re-targeting). Also enabled if there are pending assignments to allow changes.
-        boolean showGhostTarget = isStandardGhostTargetMode() && phase.isPreFiring()
-              && (hasAvailableGhostTargetEquipment(ce) || !pendingGhostTargets.isEmpty());
+        boolean isStandardMode = isStandardGhostTargetMode();
+        boolean isPreFiring = phase.isPreFiring();
+        boolean hasAvailableEquipment = hasAvailableGhostTargetEquipment(ce);
+        boolean hasPendingAssignments = !pendingGhostTargets.isEmpty();
+        boolean showGhostTarget = isStandardMode && isPreFiring
+              && (hasAvailableEquipment || hasPendingAssignments);
         setGhostTargetEnabled(showGhostTarget);
+        updateGhostTargetButtonText();
     }
 
     @Override
@@ -317,9 +328,10 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
         disableButtons();
 
         // Send all pending ghost target actions to the server
-        for (PendingGhostTarget pgt : pendingGhostTargets.values()) {
+        for (PendingGhostTarget pendingGhostTarget : pendingGhostTargets.values()) {
             clientgui.getClient().sendGhostTargetAction(
-                  pgt.sourceId(), pgt.equipId(), pgt.targetId());
+                  pendingGhostTarget.sourceId(), pendingGhostTarget.equipmentId(),
+                  pendingGhostTarget.targetId());
         }
 
         clientgui.getClient().sendPrePhaseData(cen);
@@ -346,6 +358,8 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
             endMyTurn();
             return;
         }
+        // only ring once it is clear the turn needs the player; an auto-completed turn above stays silent
+        clientgui.bingMyTurn();
 
         if (GUIP.getAutoSelectNextUnit()) {
             selectEntity(firstEntity);
@@ -357,12 +371,14 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
 
         setupButtonPanel();
         refreshButtons();
+        startTimer();
     }
 
     /**
      * Does end turn stuff.
      */
     private void endMyTurn() {
+        stopTimer();
         cen = Entity.NONE;
         ghostTargetMode = false;
         ghostTargetConfirmation = null;
@@ -449,9 +465,9 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
         } else if (b.getType() == BoardViewEvent.BOARD_HEX_CLICKED) {
             b.getBoardView().select(b.getCoords());
 
-            // In ghost target mode, find a unit at the clicked hex and assign it
+            // In ghost target mode, pick a unit at the clicked hex (with a chooser for stacked units) and assign it
             if (ghostTargetMode && (b.getCoords() != null)) {
-                Entity target = findEntityAtCoords(b.getCoords());
+                Entity target = chooseGhostTarget(b.getCoords(), b.getBoardId());
                 if (target != null) {
                     assignGhostTarget(target);
                 }
@@ -474,6 +490,7 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
         if (game().getPhase().isSimultaneous(game())
               && (e.getPreviousPlayerId() != clientgui.getClient().getLocalPlayerNumber())
               && (game().getTurnIndex() != 0)) {
+            setStatusBarText(getRemainingPlayerWithTurns());
             return;
         }
 
@@ -494,7 +511,7 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
                           "PrephaseDisplay.its_others_turn",
                           phase.toString(), e.getPlayer().getName()));
                 }
-
+                clientgui.bingOthersTurn();
             }
         }
     }
@@ -572,15 +589,63 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
         clientgui.getMenuBar().setEnabled(PrephaseCommand.PREPHASE_GHOST_TARGET.getCmd(), enabled);
     }
 
+    /**
+     * Updates the Ghost Target button text to show how many equipment assignments remain, e.g. "Ghost Target (2)" when
+     * 2 equipment pieces are still available. Shows no count when all equipment has been assigned.
+     */
+    private void updateGhostTargetButtonText() {
+        String baseText = Messages.getString("PrephaseDisplay.prephaseGhostTarget");
+        Entity ce = currentEntity();
+        if (ce == null) {
+            buttons.get(PrephaseCommand.PREPHASE_GHOST_TARGET).setText(baseText);
+            return;
+        }
+        int remaining = countAvailableGhostTargetEquipment(ce);
+        String text = (remaining > 0) ? baseText + " (" + remaining + ")" : baseText;
+        buttons.get(PrephaseCommand.PREPHASE_GHOST_TARGET).setText(text);
+    }
+
+    /**
+     * Counts the number of ghost-target-capable equipment pieces on the entity that haven't been assigned yet this
+     * turn.
+     */
+    private int countAvailableGhostTargetEquipment(Entity entity) {
+        int count = 0;
+        for (MiscMounted equipment : entity.getMisc()) {
+            int equipmentNumber = entity.getEquipmentNum(equipment);
+            boolean isUsed = usedGhostTargetEquipment.contains(equipmentNumber);
+            if (!isUsed && entity.isGhostTargetCapable(equipment)) {
+                count++;
+            }
+        }
+        // Cockpit Command Console
+        if ((entity instanceof Mek mek)
+              && !usedGhostTargetEquipment.contains(GhostTargetAction.CCC_EQUIPMENT_ID)
+              && (mek.getCockpitType() == Mek.COCKPIT_COMMAND_CONSOLE
+              || mek.getCockpitType() == Mek.COCKPIT_SUPERHEAVY_COMMAND_CONSOLE
+              || mek.getCockpitType() == Mek.COCKPIT_SMALL_COMMAND_CONSOLE)) {
+            count++;
+        }
+        return count;
+    }
+
     private void toggleGhostTargetMode() {
         ghostTargetMode = !ghostTargetMode;
-        // Allow re-targeting: clear used equipment tracking so the player can reassign
-        if (ghostTargetMode && !pendingGhostTargets.isEmpty()) {
-            usedGhostTargetEquipment.clear();
-            pendingGhostTargets.clear();
-            ghostTargetConfirmation = null;
+        // If re-entering ghost target mode with all equipment assigned, clear to allow re-targeting
+        if (ghostTargetMode && !pendingGhostTargets.isEmpty() && !hasAvailableGhostTargetEquipment(currentEntity())) {
+            resetGhostTargets();
         }
         refreshButtons();
+    }
+
+    /**
+     * Clears all pending ghost target assignments and resets the button text.
+     */
+    private void resetGhostTargets() {
+        usedGhostTargetEquipment.clear();
+        pendingGhostTargets.clear();
+        ghostTargetConfirmation = null;
+        updateGhostTargetButtonText();
     }
 
     /**
@@ -601,15 +666,17 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
         // Conventional infantry is immune to ghost targets
         if (targetEntity.isConventionalInfantry()) {
             logger.debug("Ghost target rejected: {} is conventional infantry", targetEntity.getDisplayName());
-            setStatusBarText(Messages.getString("PrephaseDisplay.ghostTargetInfantryImmune"));
+            clientgui.addToast(ToastLevel.WARNING,
+                  Messages.getString("PrephaseDisplay.ghostTargetInfantryImmune"), targetEntity);
             return;
         }
 
         // Find the first available ghost-target-capable equipment not yet used this turn
-        int equipId = findAvailableGhostTargetEquipment(source);
-        if (equipId < 0 && equipId != GhostTargetAction.CCC_EQUIPMENT_ID) {
+        int equipmentId = findAvailableGhostTargetEquipment(source);
+        if (equipmentId < 0 && equipmentId != GhostTargetAction.CCC_EQUIPMENT_ID) {
             logger.debug("Ghost target rejected: no available equipment on {}", source.getDisplayName());
-            setStatusBarText(Messages.getString("PrephaseDisplay.ghostTargetNoEquipment"));
+            clientgui.addToast(ToastLevel.WARNING,
+                  Messages.getString("PrephaseDisplay.ghostTargetNoEquipment"), source);
             ghostTargetMode = false;
             refreshButtons();
             return;
@@ -619,8 +686,9 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
         int distance = source.getPosition().distance(targetEntity.getPosition());
         if (distance > 6) {
             logger.debug("Ghost target rejected: {} is {} hexes away (max 6)", targetEntity.getDisplayName(), distance);
-            setStatusBarText(Messages.getFormattedString("PrephaseDisplay.ghostTargetOutOfRange",
-                  targetEntity.getDisplayName()));
+            clientgui.addToast(ToastLevel.WARNING,
+                  Messages.getFormattedString("PrephaseDisplay.ghostTargetOutOfRange",
+                        targetEntity.getDisplayName()), targetEntity);
             return;
         }
 
@@ -631,28 +699,44 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
               : Messages.getString("PrephaseDisplay.ghostTargetJam");
 
         // Store locally - not sent to server until Done is clicked
-        String desc = source.getDisplayName() + " -> " + targetEntity.getDisplayName() + " (" + effectType + ")";
-        pendingGhostTargets.put(equipId, new PendingGhostTarget(
-              source.getId(), equipId, targetEntity.getId(), isFriendly, desc));
+        String description = source.getDisplayName() + " -> " + targetEntity.getDisplayName() + " (" + effectType + ")";
+        pendingGhostTargets.put(equipmentId, new PendingGhostTarget(
+              source.getId(), equipmentId, targetEntity.getId(), isFriendly, description));
 
         // Track this equipment as used
-        usedGhostTargetEquipment.add(equipId);
+        usedGhostTargetEquipment.add(equipmentId);
+
+        // Toast confirmation
+        clientgui.addToast(ToastLevel.SUCCESS,
+              Messages.getFormattedString("PrephaseDisplay.ghostTargetAssigned",
+                    source.getDisplayName(), targetEntity.getDisplayName(), effectType),
+              targetEntity);
 
         // Build status bar showing all pending assignments for this entity
-        StringBuilder sb = new StringBuilder(Messages.getString("PrephaseDisplay.ghostTargetStatusPrefix"));
+        StringBuilder statusBuilder = new StringBuilder(
+              Messages.getString("PrephaseDisplay.ghostTargetStatusPrefix"));
         boolean first = true;
-        for (PendingGhostTarget pgt : pendingGhostTargets.values()) {
+        for (PendingGhostTarget pendingGhostTarget : pendingGhostTargets.values()) {
             if (!first) {
-                sb.append(Messages.getString("PrephaseDisplay.ghostTargetStatusSeparator"));
+                statusBuilder.append(Messages.getString("PrephaseDisplay.ghostTargetStatusSeparator"));
             }
-            sb.append(pgt.description());
+            statusBuilder.append(pendingGhostTarget.description());
             first = false;
         }
-        sb.append(Messages.getString("PrephaseDisplay.ghostTargetStatusSuffix"));
-        ghostTargetConfirmation = sb.toString();
+        statusBuilder.append(Messages.getString("PrephaseDisplay.ghostTargetStatusSuffix"));
+        ghostTargetConfirmation = statusBuilder.toString();
 
-        // Exit ghost target mode (can re-enter to assign additional equipment or change target)
-        ghostTargetMode = false;
+        // Update button text to show assignment count
+        updateGhostTargetButtonText();
+
+        // If more equipment is available, stay in ghost target mode for quick assignment
+        if (hasAvailableGhostTargetEquipment(source)) {
+            setStatusBarText(ghostTargetConfirmation + " "
+                  + Messages.getString("PrephaseDisplay.ghostTargetMore"));
+        } else {
+            // No more equipment - exit ghost target mode
+            ghostTargetMode = false;
+        }
         refreshButtons();
     }
 
@@ -663,13 +747,13 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
      * @return the equipment index, or -1 if none available
      */
     private int findAvailableGhostTargetEquipment(Entity entity) {
-        for (MiscMounted m : entity.getMisc()) {
-            int equipNum = entity.getEquipmentNum(m);
-            if (usedGhostTargetEquipment.contains(equipNum)) {
+        for (MiscMounted equipment : entity.getMisc()) {
+            int equipmentNumber = entity.getEquipmentNum(equipment);
+            if (usedGhostTargetEquipment.contains(equipmentNumber)) {
                 continue;
             }
-            if (entity.isGhostTargetCapable(m)) {
-                return equipNum;
+            if (entity.isGhostTargetCapable(equipment)) {
+                return equipmentNumber;
             }
         }
 
@@ -689,20 +773,41 @@ public class PrephaseDisplay extends StatusBarPhaseDisplay implements ListSelect
      * Checks if the entity has any ghost-target-capable equipment that hasn't been used this turn.
      */
     private boolean hasAvailableGhostTargetEquipment(Entity entity) {
-        int equipId = findAvailableGhostTargetEquipment(entity);
-        return equipId >= 0 || equipId == GhostTargetAction.CCC_EQUIPMENT_ID;
+        int equipmentId = findAvailableGhostTargetEquipment(entity);
+        return equipmentId >= 0 || equipmentId == GhostTargetAction.CCC_EQUIPMENT_ID;
     }
 
     /**
-     * Finds the first deployed entity at the given coordinates.
+     * Returns the ghost target the player wants to assign at the clicked hex. When several units are stacked in
+     * the hex, a selection dialog is shown so a specific unit can be picked (for example a Demolisher sitting
+     * underneath a tank); otherwise the single deployed unit is returned. The current entity is offered too, since
+     * a unit may ghost target itself (TO:AR p.100). Eligibility checks (infantry immunity, range, available
+     * equipment) are left to {@link #assignGhostTarget(Entity)} so the player still receives the matching feedback.
+     *
+     * @param coords  the clicked hex
+     * @param boardId the board the hex belongs to
+     *
+     * @return the chosen target entity, or null if the hex holds no eligible unit or the player cancels the
+     *       selection dialog
      */
-    private Entity findEntityAtCoords(megamek.common.board.Coords coords) {
-        for (Entity entity : game().inGameTWEntities()) {
-            if (entity.isDeployed() && coords.equals(entity.getPosition())) {
-                return entity;
-            }
+    private @Nullable Entity chooseGhostTarget(Coords coords, int boardId) {
+        List<Entity> candidates = new ArrayList<>(game().getEntitiesVector(coords, boardId));
+        candidates.removeIf(entity -> (entity == null) || !entity.isDeployed());
+
+        if (candidates.isEmpty()) {
+            return null;
         }
-        return null;
+        if (candidates.size() == 1) {
+            return candidates.getFirst();
+        }
+
+        // Stacked units: let the player choose which one to ghost target.
+        List<Targetable> targets = new ArrayList<>(candidates);
+        Targetable choice = TargetChoiceDialog.showSingleChoiceDialog(clientgui.getFrame(),
+              "PrephaseDisplay.ghostTargetChoiceDialog.title",
+              Messages.getString("PrephaseDisplay.ghostTargetChoiceDialog.message", coords.getBoardNum()),
+              targets, clientgui, null);
+        return (choice instanceof Entity chosen) ? chosen : null;
     }
 
     private boolean isStandardGhostTargetMode() {

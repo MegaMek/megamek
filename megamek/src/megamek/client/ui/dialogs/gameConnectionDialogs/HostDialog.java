@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2006-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2006-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -45,6 +45,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingConstants;
+import javax.swing.UIManager;
 
 import megamek.client.ui.Messages;
 import megamek.server.Server;
@@ -97,6 +98,12 @@ public class HostDialog extends AbstractGameConnectionDialog {
         serverPassField = new JTextField(getClientPreferences().getLastServerPass(), 16);
         serverPassLabel.setLabelFor(serverPassField);
         serverPassField.addActionListener(this);
+        String serverPassTooltip = Messages.getString("MegaMek.serverPass.tooltip");
+        serverPassLabel.setToolTipText(serverPassTooltip);
+        serverPassField.setToolTipText(serverPassTooltip);
+        JLabel serverPassNote = new JLabel(Messages.getString("MegaMek.serverPass.note"));
+        serverPassNote.setForeground(UIManager.getColor("Label.disabledForeground"));
+        serverPassNote.setToolTipText(serverPassTooltip);
 
         setPortField(new JTextField(getClientPreferences().getLastServerPort() + "", 4));
         portLabel.setLabelFor(getPortField());
@@ -128,6 +135,7 @@ public class HostDialog extends AbstractGameConnectionDialog {
 
         addOptionRow(middlePanel, c, playerNameLabel, getPlayerNameField());
         addOptionRow(middlePanel, c, serverPassLabel, serverPassField);
+        addOptionRow(middlePanel, c, new JLabel(), serverPassNote);
         addOptionRow(middlePanel, c, portLabel, getPortField());
 
         c.gridwidth = GridBagConstraints.REMAINDER;

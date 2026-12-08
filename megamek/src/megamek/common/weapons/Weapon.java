@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2004, 2005 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2007-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2007-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -39,9 +39,9 @@ import static megamek.common.game.IGame.LOGGER;
 import java.io.Serial;
 import java.io.Serializable;
 
+import jakarta.annotation.Nullable;
 import megamek.common.ToHitData;
 import megamek.common.actions.WeaponAttackAction;
-import megamek.common.annotations.Nullable;
 import megamek.common.equipment.AmmoType;
 import megamek.common.equipment.WeaponType;
 import megamek.common.game.Game;
@@ -107,6 +107,7 @@ public abstract class Weapon extends WeaponType implements Serializable {
     public static final String MODE_RAC_FIVE_SHOT = "5-shot";
     public static final String MODE_RAC_SIX_SHOT = "6-shot";
 
+    public static final String MODE_GAUSS_POWERED_UP = "Powered Up";
     public static final String MODE_GAUSS_POWERED_DOWN = "Powered Down";
 
     public static final String MODE_MISSILE_INDIRECT = "Indirect";
@@ -151,7 +152,7 @@ public abstract class Weapon extends WeaponType implements Serializable {
         // Flamers are spread out over all sorts of weapon types not limited to FlamerWeapon.
         // So modes are handled here.
         if (hasFlag(WeaponType.F_FLAMER)) {
-            if (!gameOptions.booleanOption(OptionsConstants.BASE_FLAMER_HEAT)) {
+            if (!Game.rulesManager.getRulesWeapons().flamerHeatAndDamage(gameOptions.booleanOption(OptionsConstants.BASE_FLAMER_HEAT))) {
                 addMode(MODE_FLAMER_DAMAGE);
                 addMode(MODE_FLAMER_HEAT);
             } else {
@@ -162,9 +163,7 @@ public abstract class Weapon extends WeaponType implements Serializable {
 
         // Capital weapons are spread out over all sorts of weapons.
         if (isCapital()) {
-            if ((getAtClass() != WeaponType.CLASS_CAPITAL_MISSILE)
-                  && (getAtClass() != WeaponType.CLASS_TELE_MISSILE)
-                  && (getAtClass() != WeaponType.CLASS_AR10)) {
+            if (canBracketFire()) {
 
                 if ((this instanceof CapitalLaserBayWeapon)
                       || (this instanceof SubCapLaserBayWeapon)) {
@@ -191,7 +190,8 @@ public abstract class Weapon extends WeaponType implements Serializable {
                     clearModes();
                 }
 
-            } else {
+            } else if (getAtClass() == WeaponType.CLASS_CAPITAL_MISSILE
+                  || getAtClass() == WeaponType.CLASS_TELE_MISSILE || getAtClass() == WeaponType.CLASS_AR10) {
                 if (getAtClass() == WeaponType.CLASS_TELE_MISSILE) {
                     setInstantModeSwitch(true);
                     addMode(MODE_NORMAL);

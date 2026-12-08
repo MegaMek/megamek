@@ -35,6 +35,7 @@ package megamek.common;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -46,18 +47,29 @@ import static org.mockito.Mockito.when;
 import megamek.common.board.Coords;
 import megamek.common.board.CubeCoords;
 import megamek.common.enums.BuildingType;
+import megamek.common.equipment.EquipmentType;
+import megamek.common.equipment.EquipmentTypeLookup;
+import megamek.common.exceptions.LocationFullException;
 import megamek.common.game.Game;
 import megamek.common.options.GameOptions;
 import megamek.common.options.IOption;
 import megamek.common.options.OptionsConstants;
 import megamek.common.options.PilotOptions;
 import megamek.common.rolls.TargetRoll;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.core.CoreRulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
 import megamek.common.units.BipedMek;
 import megamek.common.units.BuildingEntity;
 import megamek.common.units.Crew;
 import megamek.common.units.CrewType;
 import megamek.common.units.Entity;
+import megamek.common.units.EntityMovementMode;
 import megamek.common.units.Mek;
+import megamek.common.units.Tank;
+import megamek.common.units.VTOL;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -173,6 +185,49 @@ public class LosEffectsTest extends GameBoardTestCase {
               hex 0305 0 "" ""
               end"""
         );
+
+        // Board with an erupting geyser (level 2) in the intervening hex 0103
+        initializeBoard("01_BY_05_ERUPTING_GEYSER_INTERVENING", """
+              size 1 5
+              hex 0101 0 "" ""
+              hex 0102 0 "" ""
+              hex 0103 0 "geyser:2" ""
+              hex 0104 0 "" ""
+              hex 0105 0 "" ""
+              end"""
+        );
+
+        // Board with a dormant geyser (level 1) in the intervening hex 0103
+        initializeBoard("01_BY_05_DORMANT_GEYSER_INTERVENING", """
+              size 1 5
+              hex 0101 0 "" ""
+              hex 0102 0 "" ""
+              hex 0103 0 "geyser:1" ""
+              hex 0104 0 "" ""
+              hex 0105 0 "" ""
+              end"""
+        );
+
+        // Board of Depth 2 water at level 0, for LOS across the water surface (bug #9113)
+        initializeBoard("01_BY_03_DEEP_WATER", """
+              size 1 3
+              hex 0101 0 "water:2" ""
+              hex 0102 0 "water:2" ""
+              hex 0103 0 "water:2" ""
+              end"""
+        );
+
+        // Board with an erupting geyser (level 2) in the target's own hex 0105
+        initializeBoard("01_BY_05_ERUPTING_GEYSER_AT_TARGET", """
+              size 1 5
+              hex 0101 0 "" ""
+              hex 0102 0 "" ""
+              hex 0103 0 "" ""
+              hex 0104 0 "" ""
+              hex 0105 0 "geyser:2" ""
+              end"""
+        );
+
     }
 
     @BeforeEach
@@ -540,7 +595,8 @@ public class LosEffectsTest extends GameBoardTestCase {
             assertTrue(result.hasLoS, "hasLoS should be true (combined woods+smoke = 2)");
 
             ToHitData thd = result.losModifiers(game);
-            assertFalse(thd.getValue() == TargetRoll.IMPOSSIBLE,
+            assertNotEquals(TargetRoll.IMPOSSIBLE,
+                  thd.getValue(),
                   "losModifiers should NOT return IMPOSSIBLE when combined < 3");
         }
 
@@ -729,6 +785,324 @@ public class LosEffectsTest extends GameBoardTestCase {
             assertNotNull(result, "LosEffects should not be null");
             assertFalse(result.blocked, "LOS should not be blocked by level 3 terrain when firing from level 4");
             assertTrue(result.hasLoS, "Should have line of sight");
+        }
+    }
+
+    /**
+     * Tests for the TacOps erupting-geyser rule: an erupting geyser is treated as ultra-heavy woods for the purpose of
+     * determining line of sight into or through its hex.
+     */
+    @Nested
+    @DisplayName("Erupting Geyser LOS Blocking Tests")
+    class EruptingGeyserBlockingTests {
+
+        private LosEffects.AttackInfo buildGroundAttackInfo(Coords attackPos, Coords targetPos,
+              int attackAbsHeight, int targetAbsHeight) {
+            LosEffects.AttackInfo ai = new LosEffects.AttackInfo();
+            ai.attackPos = attackPos;
+            ai.targetPos = targetPos;
+            ai.attackAbsHeight = attackAbsHeight;
+            ai.targetAbsHeight = targetAbsHeight;
+            ai.attOnLand = true;
+            ai.targetOnLand = true;
+            ai.targetEntity = true;
+            return ai;
+        }
+
+        @Test
+        @DisplayName("erupting geyser in an intervening hex blocks LOS (treated as ultra-heavy woods)")
+        void shouldBlockLos_EruptingGeyserIntervening() {
+            setBoard("01_BY_05_ERUPTING_GEYSER_INTERVENING");
+            LosEffects.AttackInfo ai = buildGroundAttackInfo(new Coords(0, 0), new Coords(0, 4), 0, 0);
+
+            LosEffects result = LosEffects.calculateLos(game, ai);
+
+            assertNotNull(result);
+            assertEquals(1, result.ultraWoods, "Erupting geyser should count as 1 ultra woods");
+            assertFalse(result.hasLoS, "hasLoS should be false through an erupting geyser");
+
+            ToHitData thd = result.losModifiers(game);
+            assertEquals(TargetRoll.IMPOSSIBLE, thd.getValue(),
+                  "losModifiers should return IMPOSSIBLE through an erupting geyser");
+        }
+
+        @Test
+        @DisplayName("dormant geyser in an intervening hex does NOT block LOS")
+        void shouldNotBlockLos_DormantGeyserIntervening() {
+            setBoard("01_BY_05_DORMANT_GEYSER_INTERVENING");
+            LosEffects.AttackInfo ai = buildGroundAttackInfo(new Coords(0, 0), new Coords(0, 4), 0, 0);
+
+            LosEffects result = LosEffects.calculateLos(game, ai);
+
+            assertNotNull(result);
+            assertEquals(0, result.ultraWoods, "Dormant geyser should not count as ultra woods");
+            assertTrue(result.hasLoS, "hasLoS should be true through a dormant geyser");
+
+            ToHitData thd = result.losModifiers(game);
+            assertNotEquals(TargetRoll.IMPOSSIBLE, thd.getValue(),
+                  "losModifiers should NOT return IMPOSSIBLE through a dormant geyser");
+        }
+
+        @Test
+        @DisplayName("target standing in an erupting geyser cannot be seen (LOS into the hex blocked)")
+        void shouldBlockLos_TargetInEruptingGeyser() {
+            setBoard("01_BY_05_ERUPTING_GEYSER_AT_TARGET");
+            LosEffects.AttackInfo ai = buildGroundAttackInfo(new Coords(0, 0), new Coords(0, 4), 0, 0);
+
+            LosEffects result = LosEffects.calculateLos(game, ai);
+
+            assertNotNull(result);
+            assertEquals(1, result.ultraWoods, "Target's own erupting geyser should count as 1 ultra woods");
+            assertFalse(result.hasLoS, "hasLoS should be false for a target engulfed by an erupting geyser");
+
+            ToHitData thd = result.losModifiers(game);
+            assertEquals(TargetRoll.IMPOSSIBLE, thd.getValue(),
+                  "losModifiers should return IMPOSSIBLE for a target engulfed by an erupting geyser");
+        }
+
+        @Test
+        @DisplayName("target raised above the geyser plume remains visible")
+        void shouldNotBlockLos_TargetAboveEruptingGeyserPlume() {
+            setBoard("01_BY_05_ERUPTING_GEYSER_AT_TARGET");
+            // Plume rises 3 levels above the hex (level 0), so a unit at absolute height 4 is above it.
+            LosEffects.AttackInfo ai = buildGroundAttackInfo(new Coords(0, 0), new Coords(0, 4), 4, 4);
+
+            LosEffects result = LosEffects.calculateLos(game, ai);
+
+            assertNotNull(result);
+            assertEquals(0, result.ultraWoods, "A target above the plume should not be engulfed");
+            assertTrue(result.hasLoS, "hasLoS should be true for a target raised above the geyser plume");
+        }
+    }
+
+    /**
+     * Tests for the VTOL Mast Mount spotting rule (issue #8385). A Mast Mount treats the VTOL's onboard sensors as
+     * 1 elevation higher for spotting only (TacOps), letting a VTOL hovering behind cover spot over it. The +1 must
+     * apply only when {@code spotting} is true, and never for a unit without a working Mast Mount.
+     */
+    @Nested
+    @DisplayName("VTOL Mast Mount Spotting Tests (Issue #8385)")
+    class MastMountSpottingTests {
+        private static GameOptions mockGameOptions;
+
+        @BeforeAll
+        static void initEquipment() {
+            EquipmentType.initializeTypes();
+        }
+
+        @BeforeEach
+        void setUp() {
+            setBoard("03_BY_05_CENTER_HILLS");
+            mockGameOptions = mock(GameOptions.class);
+            game.setOptions(mockGameOptions);
+            when(mockGameOptions.booleanOption(anyString())).thenReturn(false);
+        }
+
+        private VTOL createVtol(Coords position, int elevation, boolean withMastMount) {
+            VTOL vtol = new VTOL();
+            vtol.setGame(game);
+            vtol.setChassis("Mantis");
+            vtol.setModel("ECCM");
+            vtol.setMovementMode(EntityMovementMode.VTOL);
+            vtol.setCrew(new Crew(CrewType.SINGLE));
+            vtol.setId(1);
+            vtol.setOwnerId(player.getId());
+            vtol.setPosition(position);
+            vtol.setElevation(elevation);
+            if (withMastMount) {
+                try {
+                    vtol.addEquipment(EquipmentType.get(EquipmentTypeLookup.MAST_MOUNT), VTOL.LOC_ROTOR);
+                } catch (LocationFullException exception) {
+                    throw new IllegalStateException("Could not mount Mast Mount on test VTOL", exception);
+                }
+            }
+            return vtol;
+        }
+
+        private Mek createGroundTarget(Coords position) {
+            Mek target = new BipedMek();
+            target.setGame(game);
+            target.setChassis("Target");
+            target.setModel("TGT");
+            target.setCrew(new Crew(CrewType.SINGLE));
+            target.setId(2);
+            target.setOwnerId(player.getId());
+            target.setPosition(position);
+            return target;
+        }
+
+        // Attacker fires from 0305 toward 0301 across the level-3 hill at 0303. At eye height 3 the hill
+        // strictly blocks the line; the Mast Mount's +1 spotting elevation (eye 4) clears it.
+        private static final Coords ATTACKER_POS = new Coords(0, 4);
+        private static final Coords TARGET_POS = new Coords(2, 0);
+        private static final int BLOCKED_EYE_HEIGHT = 3;
+
+        @Test
+        @DisplayName("mast-mount VTOL spotting over a level-3 hill: the +1 elevation clears the block")
+        void shouldSpotOverHill_WithMastMount() {
+            VTOL vtol = createVtol(ATTACKER_POS, 0, true);
+            Mek target = createGroundTarget(TARGET_POS);
+            game.addEntity(vtol);
+            game.addEntity(target);
+            int boardId = vtol.getBoardId();
+
+            boolean directCanSee = LosEffects.calculateLOS(game, vtol, target,
+                  ATTACKER_POS, TARGET_POS, BLOCKED_EYE_HEIGHT, boardId, false).canSee();
+            boolean spottingCanSee = LosEffects.calculateLOS(game, vtol, target,
+                  ATTACKER_POS, TARGET_POS, BLOCKED_EYE_HEIGHT, boardId, true).canSee();
+
+            assertFalse(directCanSee,
+                  "Without the spotting +1, the level-3 hill blocks the VTOL eye at height 3");
+            assertTrue(spottingCanSee,
+                  "Mast Mount +1 spotting elevation should clear the level-3 hill");
+        }
+
+        @Test
+        @DisplayName("VTOL without a mast mount is unaffected by the spotting flag")
+        void shouldNotChangeLos_WithoutMastMount() {
+            VTOL vtol = createVtol(ATTACKER_POS, 0, false);
+            Mek target = createGroundTarget(TARGET_POS);
+            game.addEntity(vtol);
+            game.addEntity(target);
+            int boardId = vtol.getBoardId();
+
+            boolean directCanSee = LosEffects.calculateLOS(game, vtol, target,
+                  ATTACKER_POS, TARGET_POS, BLOCKED_EYE_HEIGHT, boardId, false).canSee();
+            boolean spottingCanSee = LosEffects.calculateLOS(game, vtol, target,
+                  ATTACKER_POS, TARGET_POS, BLOCKED_EYE_HEIGHT, boardId, true).canSee();
+
+            assertFalse(spottingCanSee, "A plain VTOL gets no +1, so the level-3 hill still blocks it");
+            assertEquals(directCanSee, spottingCanSee,
+                  "The spotting flag must not change LOS for a unit without a Mast Mount");
+        }
+    }
+
+    /**
+     * TW p.102: units above the water, such as hovercraft, never have LOS to a submerged unit, even in the same hex.
+     * Surface naval vessels and WiGEs landed on the water (naval for LOS, TW p.55) keep their LOS (Underwater Line of
+     * Sight Table, TW p.108). Issue #9113.
+     */
+    @Nested
+    @DisplayName("Surface to submerged LOS Tests (Issue #9113)")
+    class SurfaceToSubmergedLosTests {
+        private static final Coords SURFACE_POSITION = new Coords(0, 0);
+        private static final Coords SUBMERGED_POSITION = new Coords(0, 1);
+
+        private RulesManager originalRulesManager;
+
+        @BeforeEach
+        void setUp() {
+            setBoard("01_BY_03_DEEP_WATER");
+            GameOptions mockGameOptions = mock(GameOptions.class);
+            game.setOptions(mockGameOptions);
+            when(mockGameOptions.booleanOption(anyString())).thenReturn(false);
+            originalRulesManager = Game.rulesManager;
+            Game.rulesManager = new TWRulesManager();
+        }
+
+        @AfterEach
+        void tearDown() {
+            Game.rulesManager = originalRulesManager;
+        }
+
+        private Tank createSurfaceVehicle(EntityMovementMode movementMode, Coords position) {
+            Tank vehicle = new Tank();
+            vehicle.setGame(game);
+            vehicle.setChassis("Surface");
+            vehicle.setModel(movementMode.name());
+            vehicle.setMovementMode(movementMode);
+            vehicle.setCrew(new Crew(CrewType.CREW));
+            vehicle.setId(1);
+            vehicle.setOwnerId(player.getId());
+            vehicle.setPosition(position);
+            vehicle.setElevation(0);
+            game.addEntity(vehicle);
+            return vehicle;
+        }
+
+        private Mek createSubmergedMek(Coords position) {
+            Mek submergedMek = new BipedMek();
+            submergedMek.setGame(game);
+            submergedMek.setChassis("Submerged");
+            submergedMek.setModel("SUB");
+            submergedMek.setCrew(new Crew(CrewType.SINGLE));
+            submergedMek.setId(2);
+            submergedMek.setOwnerId(player.getId());
+            submergedMek.setPosition(position);
+            // Standing on the bottom of Depth 2 water: fully submerged
+            submergedMek.setElevation(-2);
+            game.addEntity(submergedMek);
+            return submergedMek;
+        }
+
+        @Test
+        @DisplayName("a hovercraft on the water has no LOS to a submerged Mek")
+        void hovercraftCannotSeeSubmergedMek() {
+            Tank hovercraft = createSurfaceVehicle(EntityMovementMode.HOVER, SURFACE_POSITION);
+            Mek submergedMek = createSubmergedMek(SUBMERGED_POSITION);
+
+            LosEffects lineOfSight = LosEffects.calculateLOS(game, hovercraft, submergedMek);
+
+            assertFalse(lineOfSight.canSee(), "A hovercraft is above the water and cannot see a submerged unit");
+            assertTrue(lineOfSight.isBlockedByWater(), "The water surface should be what blocks the LOS");
+        }
+
+        @Test
+        @DisplayName("a submerged Mek has no LOS to a hovercraft on the water")
+        void submergedMekCannotSeeHovercraft() {
+            Tank hovercraft = createSurfaceVehicle(EntityMovementMode.HOVER, SURFACE_POSITION);
+            Mek submergedMek = createSubmergedMek(SUBMERGED_POSITION);
+
+            LosEffects lineOfSight = LosEffects.calculateLOS(game, submergedMek, hovercraft);
+
+            assertFalse(lineOfSight.canSee(), "Depth 2 water blocks LOS to and from a submerged Mek");
+            assertTrue(lineOfSight.isBlockedByWater(), "The water surface should be what blocks the LOS");
+        }
+
+        @Test
+        @DisplayName("a hovercraft has no LOS to a submerged Mek in its own hex")
+        void hovercraftCannotSeeSubmergedMekInSameHex() {
+            Tank hovercraft = createSurfaceVehicle(EntityMovementMode.HOVER, SURFACE_POSITION);
+            Mek submergedMek = createSubmergedMek(SURFACE_POSITION);
+
+            LosEffects lineOfSight = LosEffects.calculateLOS(game, hovercraft, submergedMek);
+
+            assertFalse(lineOfSight.canSee(), "TW p.102: no LOS even when both occupy the same water hex");
+        }
+
+        @Test
+        @DisplayName("a surface naval vessel keeps its LOS to a submerged Mek")
+        void surfaceNavalVesselCanSeeSubmergedMek() {
+            Tank navalVessel = createSurfaceVehicle(EntityMovementMode.NAVAL, SURFACE_POSITION);
+            Mek submergedMek = createSubmergedMek(SUBMERGED_POSITION);
+
+            LosEffects lineOfSight = LosEffects.calculateLOS(game, navalVessel, submergedMek);
+
+            assertTrue(lineOfSight.canSee(),
+                  "Underwater LOS Table: a surface naval attacker can see an underwater target");
+        }
+
+        @Test
+        @DisplayName("a WiGE landed on the water is naval for LOS and keeps its LOS to a submerged Mek")
+        void landedWigeCanSeeSubmergedMek() {
+            Tank landedWige = createSurfaceVehicle(EntityMovementMode.WIGE, SURFACE_POSITION);
+            Mek submergedMek = createSubmergedMek(SUBMERGED_POSITION);
+
+            LosEffects lineOfSight = LosEffects.calculateLOS(game, landedWige, submergedMek);
+
+            assertTrue(lineOfSight.canSee(), "TW p.55: a WiGE landed on water is treated as a naval vessel for LOS");
+        }
+
+        @Test
+        @DisplayName("Core rules: a hovercraft cannot shoot across the water line at a submerged Mek")
+        void hovercraftShotBlockedByWaterUnderCoreRules() {
+            Game.rulesManager = new CoreRulesManager();
+            Tank hovercraft = createSurfaceVehicle(EntityMovementMode.HOVER, SURFACE_POSITION);
+            Mek submergedMek = createSubmergedMek(SUBMERGED_POSITION);
+
+            LosEffects lineOfSight = LosEffects.calculateLOS(game, hovercraft, submergedMek);
+
+            assertTrue(lineOfSight.isShotBlockedByWater(), "Core p.62: attacks cannot cross the water line");
         }
     }
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2020-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -32,7 +32,6 @@
  */
 package megamek.client.ui.panels.phaseDisplay.lobby;
 
-import static megamek.client.ui.util.UIUtil.alternateTableBGColor;
 import static megamek.client.ui.util.UIUtil.fontHTML;
 import static megamek.client.ui.util.UIUtil.uiGreen;
 
@@ -55,14 +54,15 @@ import megamek.client.ui.tileset.EntityImage;
 import megamek.client.ui.tileset.MMStaticDirectoryManager;
 import megamek.client.ui.util.UIUtil;
 import megamek.common.Configuration;
-import megamek.common.units.Entity;
-import megamek.common.game.InGameObject;
-import megamek.common.loaders.MapSettings;
 import megamek.common.Player;
-import megamek.common.annotations.Nullable;
+import megamek.common.force.Force;
+import megamek.common.game.InGameObject;
 import megamek.common.icons.Camouflage;
 import megamek.common.icons.Portrait;
+import megamek.common.loaders.MapSettings;
 import megamek.common.options.OptionsConstants;
+import megamek.common.preference.PreferenceManager;
+import megamek.common.units.Entity;
 import megamek.common.util.ImageUtil;
 import megamek.common.util.fileUtils.MegaMekFile;
 import megamek.logging.MMLogger;
@@ -72,10 +72,11 @@ public class MekTableModel extends AbstractTableModel {
 
     // region Variable Declarations
     private enum COLS {
-        UNIT, PILOT, PLAYER, BV
+        UNIT, PILOT, PLAYER, FORMATION, BV
     }
 
     public static final int COL_UNIT = COLS.UNIT.ordinal();
+    public static final int COL_FORMATION = COLS.FORMATION.ordinal();
     public static final int COL_PILOT = COLS.PILOT.ordinal();
     public static final int COL_PLAYER = COLS.PLAYER.ordinal();
     public static final int COL_BV = COLS.BV.ordinal();
@@ -115,6 +116,15 @@ public class MekTableModel extends AbstractTableModel {
     private final ArrayList<String> pilotTooltips = new ArrayList<>();
     /** The displayed contents of the Player column. */
     private final ArrayList<String> playerCells = new ArrayList<>();
+    /** The displayed contents of the Formation column. */
+    private final ArrayList<String> formationCells = new ArrayList<>();
+    /** The tooltips of the Formation column: the whole formation chain with full names. */
+    private final ArrayList<String> formationTooltips = new ArrayList<>();
+    /**
+     * The formation of the row last added, so a row in the same formation shows only its name; {@code null} when that
+     * row showed no formation.
+     */
+    private Integer previousFormationId;
     // endregion Variable Declarations
 
     // region Constructors
@@ -149,6 +159,9 @@ public class MekTableModel extends AbstractTableModel {
         } else if (col == COLS.UNIT.ordinal()) {
             return unitCells.get(row);
 
+        } else if (col == COLS.FORMATION.ordinal()) {
+            return formationCells.get(row);
+
         } else {
             return "";
         }
@@ -168,6 +181,9 @@ public class MekTableModel extends AbstractTableModel {
         unitCells.clear();
         pilotCells.clear();
         playerCells.clear();
+        formationCells.clear();
+        formationTooltips.clear();
+        previousFormationId = null;
         fireTableDataChanged();
     }
 
@@ -181,6 +197,9 @@ public class MekTableModel extends AbstractTableModel {
         playerCells.clear();
         unitCells.clear();
         pilotCells.clear();
+        formationCells.clear();
+        formationTooltips.clear();
+        previousFormationId = null;
         for (InGameObject entity : entities) {
             addCellData(entity);
         }
@@ -230,6 +249,30 @@ public class MekTableModel extends AbstractTableModel {
               .booleanOption(OptionsConstants.RPG_RPG_GUNNERY);
         unitCells.add(LobbyMekCellFormatter.unitTableEntry(entity, chatLounge, false, chatLounge.isCompact()));
         pilotCells.add(LobbyMekCellFormatter.pilotTableEntry(entity, chatLounge.isCompact(), hideEntity, rpgSkills));
+        addFormationCell(entity, hideEntity);
+    }
+
+    /**
+     * Adds the Formation column content for the given entity, the latest row. While "Group by Formation" is on, a row
+     * in the same formation as the row above shows only the formation's name; otherwise rows only sit together by
+     * chance and each shows its whole chain.
+     */
+    private void addFormationCell(InGameObject entity, boolean hideEntity) {
+        if (hideEntity || !(entity instanceof Entity unit)) {
+            formationCells.add("");
+            formationTooltips.add(null);
+            previousFormationId = null;
+            return;
+        }
+        int formationId = unit.getForceId();
+        boolean grouped = PreferenceManager.getClientPreferences().getLobbyGroupByFormation()
+              || chatLounge.isSortingByFormation();
+        boolean firstOfBlock = !grouped || (formationId == Force.NO_FORCE)
+              || !Integer.valueOf(formationId).equals(previousFormationId);
+        formationCells.add(LobbyMekCellFormatter.formationTableEntry(unit, chatLounge, chatLounge.isCompact(),
+              firstOfBlock));
+        formationTooltips.add(LobbyMekCellFormatter.formationTooltip(unit, chatLounge));
+        previousFormationId = formationId;
     }
 
     /** Returns the tooltip for the given row and column from the tooltip cache. */
@@ -257,6 +300,8 @@ public class MekTableModel extends AbstractTableModel {
             return result + Messages.getString("ChatLounge.colPlayer");
         } else if (column == COLS.BV.ordinal()) {
             return result + Messages.getString("ChatLounge.colBV");
+        } else if (column == COLS.FORMATION.ordinal()) {
+            return result + Messages.getString("ChatLounge.colFormation");
         } else {
             return "??";
         }
@@ -284,7 +329,7 @@ public class MekTableModel extends AbstractTableModel {
         result.append(UIUtil.fontHTML(owner.getColour().getColour())).append(owner.getName())
               .append("</FONT>").append(fontHTML()).append(sep).append("</FONT>")
               .append(UIUtil.fontHTML(isEnemy ? Color.RED : uiGreen()))
-              .append(Player.TEAM_NAMES[owner.getTeam()]);
+              .append(owner.getTeamName());
         return result.toString();
     }
 
@@ -304,36 +349,22 @@ public class MekTableModel extends AbstractTableModel {
     public class Renderer extends DefaultTableCellRenderer {
 
         @Override
-        public Component getTableCellRendererComponent(final JTable table,
-              final @Nullable Object value,
-              final boolean isSelected,
-              final boolean hasFocus,
-              final int row, final int column) {
-            final InGameObject entity = getEntityAt(row);
-            if ((entity == null) || (value == null)) {
-                return null;
+        public Component getTableCellRendererComponent(final JTable table, Object value, boolean isSelected,
+              boolean hasFocus, int row, final int column) {
+
+            final InGameObject unit = getEntityAt(row);
+            if ((unit == null) || (value == null)) {
+                return super.getTableCellRendererComponent(table, "", isSelected, hasFocus, row, column);
             }
 
             setIconTextGap(UIUtil.scaleForGUI(10));
-            setText("<HTML>" + value);
+            super.getTableCellRendererComponent(table, "<HTML>" + value, isSelected, hasFocus, row, column);
             boolean compact = chatLounge.isCompact();
             if (compact) {
                 setIcon(null);
             }
 
-            if (isSelected) {
-                setForeground(table.getSelectionForeground());
-                setBackground(table.getSelectionBackground());
-            } else {
-                setForeground(table.getForeground());
-                Color background = table.getBackground();
-                if (row % 2 != 0) {
-                    background = alternateTableBGColor();
-                }
-                setBackground(background);
-            }
-
-            Player owner = ownerOf(entity);
+            Player owner = ownerOf(unit);
             boolean localGM = clientGui.getClient().getLocalPlayer().isGameMaster();
             boolean showAsUnknown = !localGM && clientGui.getClient().getLocalPlayer().isEnemyOf(owner)
                   && clientGui.getClient().getGame().getOptions().booleanOption(OptionsConstants.BASE_BLIND_DROP);
@@ -353,10 +384,10 @@ public class MekTableModel extends AbstractTableModel {
             } else {
                 if (column == COLS.UNIT.ordinal()) {
                     setToolTipText(unitTooltips.get(row));
-                    if (entity instanceof Entity) {
-                        final Camouflage camouflage = ((Entity) entity).getCamouflageOrElseOwners();
-                        final Image base = MMStaticDirectoryManager.getMekTileset().imageFor((Entity) entity);
-                        final Image icon = new EntityImage(base, camouflage, this, (Entity) entity).loadPreviewImage(
+                    if (unit instanceof Entity entity) {
+                        final Camouflage camouflage = entity.getCamouflageOrElseOwners();
+                        final Image base = MMStaticDirectoryManager.getMekTileset().imageFor(entity);
+                        final Image icon = new EntityImage(base, camouflage, this, entity).loadPreviewImage(
                               true);
                         if (!compact) {
                             setIcon(icon, size);
@@ -368,19 +399,17 @@ public class MekTableModel extends AbstractTableModel {
                     }
                 } else if (column == COLS.PILOT.ordinal()) {
                     setToolTipText(pilotTooltips.get(row));
-                    if (!compact && (entity instanceof Entity)) {
-                        setIcon(new ImageIcon(((Entity) entity).getCrew().getPortrait(0).getImage(size)));
+                    if (!compact && (unit instanceof Entity entity)) {
+                        setIcon(new ImageIcon(entity.getCrew().getPortrait(0).getImage(size)));
                     }
+                } else if (column == COLS.FORMATION.ordinal()) {
+                    setToolTipText(formationTooltips.get(row));
                 } else {
                     setToolTipText(null);
                 }
             }
 
-            if (column == COLS.BV.ordinal()) {
-                setHorizontalAlignment(JLabel.CENTER);
-            } else {
-                setHorizontalAlignment(JLabel.LEFT);
-            }
+            setHorizontalAlignment(column == COLS.BV.ordinal() ? JLabel.CENTER : JLabel.LEFT);
 
             return this;
         }

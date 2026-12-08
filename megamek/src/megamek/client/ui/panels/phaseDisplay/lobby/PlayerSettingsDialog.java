@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2000-2004 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2020-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2020-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -62,11 +62,11 @@ import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.text.DefaultFormatterFactory;
 import javax.swing.text.NumberFormatter;
 
+import jakarta.annotation.Nullable;
 import megamek.MMConstants;
 import megamek.client.Client;
 import megamek.client.bot.BotClient;
 import megamek.client.bot.princess.BehaviorSettings;
-import megamek.client.bot.princess.Princess;
 import megamek.client.generator.ReconfigurationParameters;
 import megamek.client.generator.TeamLoadOutGenerator;
 import megamek.client.ratgenerator.FactionRecord;
@@ -90,12 +90,13 @@ import megamek.client.ui.util.UIUtil.TipTextField;
 import megamek.common.OffBoardDirection;
 import megamek.common.Player;
 import megamek.common.Team;
-import megamek.common.annotations.Nullable;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
 import megamek.common.containers.MunitionTree;
 import megamek.common.equipment.Briefcase;
 import megamek.common.equipment.ICarryable;
+import megamek.common.equipment.Minefield;
+import megamek.common.game.Game;
 import megamek.common.interfaces.IStartingPositions;
 import megamek.common.loaders.MapSettings;
 import megamek.common.options.GameOptions;
@@ -116,7 +117,9 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
     private static final String CMD_REMOVE_GROUND_OBJECT = "CMD_REMOVE_GROUND_OBJECT_%d";
     private static final String CMD_REMOVE_GROUND_OBJECT_PREFIX = "CMD_REMOVE_GROUND_OBJECT_";
 
-    public PlayerSettingsDialog(ClientGUI cg, Client cl, BoardView bv) {
+    public PlayerSettingsDialog(ClientGUI cg,
+                                Client cl,
+                                BoardView bv) {
         super(cg.getFrame(), "PlayerSettingsDialog", "PlayerSettingsDialog.title");
         client = cl;
         clientgui = cg;
@@ -159,8 +162,11 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
         private static final long serialVersionUID = -333065979253244440L;
 
         @Override
-        public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected,
-              boolean cellHasFocus) {
+        public Component getListCellRendererComponent(JList<?> list,
+                                                      Object value,
+                                                      int index,
+                                                      boolean isSelected,
+                                                      boolean cellHasFocus) {
             if (value == null) {
                 setText("General");
             } else {
@@ -172,7 +178,8 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
 
     private final Comparator<FactionRecord> factionSorter = new Comparator<>() {
         @Override
-        public int compare(FactionRecord o1, FactionRecord o2) {
+        public int compare(FactionRecord o1,
+                           FactionRecord o2) {
             return o1.getName(year).compareTo(o2.getName(year));
         }
     };
@@ -182,47 +189,86 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
         apply();
     }
 
-    /** Returns the chosen initiative modifier. */
+    /**
+     * Returns the chosen initiative modifier.
+     */
     public int getInit() {
         return parseField(fldInit);
     }
 
-    /** Returns the chosen conventional mines. */
+    /**
+     * Returns the chosen conventional mines.
+     */
     public int getCnvMines() {
         return parseField(fldConventional);
     }
 
-    /** Returns the chosen inferno mines. */
+    /**
+     * Returns the chosen inferno mines.
+     */
     public int getInfMines() {
         return parseField(fldInferno);
     }
 
-    /** Returns the chosen active mines. */
+    /**
+     * Returns the chosen active mines.
+     */
     public int getActMines() {
         return parseField(fldActive);
     }
 
-    /** Returns the chosen vibrabombs. */
+    /**
+     * Returns the chosen vibrabombs.
+     */
     public int getVibMines() {
         return parseField(fldVibrabomb);
     }
 
-    /** Returns the chosen EMP mines. */
+    /**
+     * Returns the chosen EMP mines.
+     */
     public int getEmpMines() {
         return parseField(fldEMP);
     }
 
-    /** Returns the start location offset */
+    /**
+     * Returns the chosen number of fortified hexes.
+     */
+    public int getFortifiedHexes() {
+        return parseField(fldFortifiedHexes);
+    }
+
+    /**
+     * Returns the chosen number of tripwires
+     */
+    public int getTripwires() {
+        return parseField(fldTripwires);
+    }
+
+    /**
+     * Returns the chosen number of pitfalls
+     */
+    public int getPitfalls() {
+        return parseField(fldPitfalls);
+    }
+
+    /**
+     * Returns the start location offset
+     */
     public int getStartOffset() {
         return parseField(txtOffset);
     }
 
-    /** Returns the player start location width */
+    /**
+     * Returns the player start location width
+     */
     public int getStartWidth() {
         return parseField(txtWidth);
     }
 
-    /** Returns the chosen deployment position. */
+    /**
+     * Returns the chosen deployment position.
+     */
     public int getStartPos() {
         return currentPlayerStartPos;
     }
@@ -250,7 +296,9 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
         return skillGenerationOptionsPanel;
     }
 
-    /** Returns the player's email address. */
+    /**
+     * Returns the player's email address.
+     */
     public String getEmail() {
         return fldEmail.getText().trim();
     }
@@ -264,22 +312,31 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
 
     // Initiative Section
     private final JLabel labInit = new TipLabel(Messages.getString("PlayerSettingsDialog.initMod"),
-          SwingConstants.RIGHT);
+                                                SwingConstants.RIGHT);
     private final TipTextField fldInit = new TipTextField(3);
 
     // Mines Section
     private final JLabel labConventional = new JLabel(getString("PlayerSettingsDialog.labConventional"),
-          SwingConstants.RIGHT);
+                                                      SwingConstants.RIGHT);
     private final JLabel labVibrabomb = new JLabel(getString("PlayerSettingsDialog.labVibrabomb"),
-          SwingConstants.RIGHT);
+                                                   SwingConstants.RIGHT);
     private final JLabel labActive = new JLabel(getString("PlayerSettingsDialog.labActive"), SwingConstants.RIGHT);
     private final JLabel labInferno = new JLabel(getString("PlayerSettingsDialog.labInferno"), SwingConstants.RIGHT);
     private final JLabel labEMP = new JLabel(getString("PlayerSettingsDialog.labEMP"), SwingConstants.RIGHT);
+    private final JLabel labTripwires = new JLabel(getString("PlayerSettingsDialog.labTripwire"), SwingConstants.RIGHT);
+    private final JLabel labPitfalls = new JLabel(getString("PlayerSettingsDialog.labPitfall"), SwingConstants.RIGHT);
     private final JTextField fldConventional = new JTextField(3);
     private final JTextField fldVibrabomb = new JTextField(3);
     private final JTextField fldActive = new JTextField(3);
     private final JTextField fldInferno = new JTextField(3);
     private final JTextField fldEMP = new JTextField(3);
+    private final JTextField fldTripwires = new JTextField(3);
+    private final JTextField fldPitfalls = new JTextField(3);
+
+    // Fortifications Section
+    private final JLabel labFortifiedHexes = new JLabel(getString("PlayerSettingsDialog.labFortifiedHexes"),
+                                                        SwingConstants.RIGHT);
+    private final JTextField fldFortifiedHexes = new JTextField(3);
 
     // Skills Section
     private SkillGenerationOptionsPanel skillGenerationOptionsPanel;
@@ -294,6 +351,8 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
 
     private final JFormattedTextField txtOffset;
     private final JFormattedTextField txtWidth;
+    private final JLabel labWalkOn = new JLabel();
+    private final JLabel labWalkOnMore = new JLabel();
     private JSpinner spinStartingAnyNWx;
     private JSpinner spinStartingAnyNWy;
     private JSpinner spinStartingAnySEx;
@@ -316,7 +375,7 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
     private transient ReconfigurationParameters rp;
     private int year;
     private final JLabel labelAutoconfig = new TipLabel(Messages.getString("PlayerSettingsDialog.autoConfigFaction"),
-          SwingConstants.LEFT);
+                                                        SwingConstants.LEFT);
     private final JComboBox<FactionRecord> cmbFaction = new JComboBox<>();
     private final JButton butAutoconfigure = new JButton(Messages.getString("PlayerSettingsDialog.autoConfig"));
     private final JButton butRandomize = new JButton(Messages.getString("PlayerSettingsDialog.randomize"));
@@ -344,9 +403,13 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
         }
         mainPanel.add(startSection());
         mainPanel.add(initiativeSection());
-        if (client.getGame().getOptions().booleanOption(OptionsConstants.ADVANCED_MINEFIELDS)) {
+        if (Game.rulesManager.getRulesGame()
+                             .allowMinefields(client.getGame()
+                                                    .getOptions()
+                                                    .booleanOption(OptionsConstants.ADVANCED_MINEFIELDS))) {
             mainPanel.add(mineSection());
         }
+        mainPanel.add(fortificationSection());
         mainPanel.add(groundObjectConfigSection());
         mainPanel.add(skillsSection());
         if (!(client instanceof BotClient)) {
@@ -386,7 +449,9 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
         panContent.add(cmbFaction, gbc);
         cmbFaction.setToolTipText(Messages.getString("CustomMekDialog.acfFactionChooser"));
         cmbFaction.setRenderer(factionCbRenderer);
-        updateFactionChoice(getFactionFromCode(team.getFaction(), year));
+        // a player who joined a running game has no team yet
+        String teamFaction = (team != null) ? team.getFaction() : FactionRecord.IS_GENERAL_KEY;
+        updateFactionChoice(getFactionFromCode(teamFaction, year));
         panContent.add(butAutoconfigure, gbc);
         butAutoconfigure.addActionListener(listener);
         butAutoconfigure.setToolTipText(Messages.getString("CustomMekDialog.acfExecuteConfig"));
@@ -479,7 +544,7 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
         gbc.gridx = 3;
         JButton btnRemove = new JButton("Remove");
         btnRemove.setActionCommand(String.format(CMD_REMOVE_GROUND_OBJECT,
-              player.getGroundObjectsToPlace().size() - 1));
+                                                 player.getGroundObjectsToPlace().size() - 1));
         btnRemove.addActionListener(listener);
         groundSectionContent.add(btnRemove, gbc);
         row.add(btnRemove);
@@ -532,8 +597,8 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
         // they need to
         for (int componentIndex = index; componentIndex < groundSectionComponents.size(); componentIndex++) {
             ((JButton) groundSectionComponents.get(index).get(2)).setActionCommand(String.format(
-                  CMD_REMOVE_GROUND_OBJECT,
-                  componentIndex));
+                    CMD_REMOVE_GROUND_OBJECT,
+                    componentIndex));
         }
 
         validate();
@@ -566,7 +631,6 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
         lblOffset.setToolTipText(Messages.getString("CustomMekDialog.labDeploymentOffsetTip"));
         JLabel lblWidth = new JLabel(Messages.getString("CustomMekDialog.labDeploymentWidth"));
         lblWidth.setToolTipText(Messages.getString("CustomMekDialog.labDeploymentWidthTip"));
-
         txtOffset.setColumns(4);
         txtWidth.setColumns(4);
 
@@ -574,6 +638,18 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
         result.add(txtOffset, GBC.eol());
         result.add(lblWidth, GBC.std());
         result.add(txtWidth, GBC.eol());
+        result.add(labWalkOn, GBC.eol());
+        result.add(labWalkOnMore, GBC.eol());
+        if (Game.rulesManager.getRulesGame().isWalkOnDeployment()) {
+            labWalkOn.setText(Messages.getString("PlayerSettingsDialog.labWalkOnDeployment"));
+        }
+        if (Game.rulesManager.getRulesGame().restrictDeploymentWidth(player, currentPlayerStartPos)) {
+            labWalkOnMore.setText(Messages.getString("PlayerSettingsDialog.labDeploymentWidthWalkOn"));
+            txtWidth.setEnabled(false);
+        } else {
+            labWalkOnMore.setText("");
+            txtWidth.setEnabled(true);
+        }
 
         result.add(new JLabel(" "), GBC.eol());
         result.add(new JLabel(Messages.getString("CustomMekDialog.labDeploymentCustomBox")), GBC.eol());
@@ -583,10 +659,10 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
         result.add(new JLabel(Messages.getString("CustomMekDialog.labDeploymentAnySE")), GBC.std());
         result.add(spinStartingAnySEx, GBC.std());
         result.add(spinStartingAnySEy, GBC.eol());
-        
+
         btnUseRuler.setToolTipText(Messages.getString("CustomMekDialog.BtnDeploymentUseRulerTip"));
         btnUseRuler.addActionListener(e -> useRuler());
-        result.add(btnUseRuler, GBC.std());;
+        result.add(btnUseRuler, GBC.std());
         btnApply.setToolTipText(Messages.getString("CustomMekDialog.BtnDeploymentApplyTip"));
         btnApply.addActionListener(e -> apply());
         result.add(btnApply, GBC.eol());
@@ -610,11 +686,14 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
     private void apply() {
 
         player.setConstantInitBonus(getInit());
-        player.setNbrMFConventional(getCnvMines());
-        player.setNbrMFVibra(getVibMines());
-        player.setNbrMFActive(getActMines());
-        player.setNbrMFInferno(getInfMines());
-        player.setNbrMFEMP(getEmpMines());
+        player.setMinefieldCount(Minefield.TYPE_CONVENTIONAL, getCnvMines());
+        player.setMinefieldCount(Minefield.TYPE_VIBRABOMB, getVibMines());
+        player.setMinefieldCount(Minefield.TYPE_ACTIVE, getActMines());
+        player.setMinefieldCount(Minefield.TYPE_INFERNO, getInfMines());
+        player.setMinefieldCount(Minefield.TYPE_EMP, getEmpMines());
+        player.setMinefieldCount(Minefield.TYPE_TRIPWIRE, getTripwires());
+        player.setMinefieldCount(Minefield.TYPE_PITFALL, getPitfalls());
+        player.setNbrFortifiedHexes(getFortifiedHexes());
         getSkillGenerationOptionsPanel().updateClient();
         player.setEmail(getEmail());
 
@@ -624,7 +703,7 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
         // the newly selected home edge.
         OffBoardDirection direction = OffBoardDirection.translateStartPosition(getStartPos());
         if (direction != OffBoardDirection.NONE &&
-              gOpts.booleanOption(OptionsConstants.BASE_SET_ARTY_PLAYER_HOME_EDGE)) {
+            gOpts.booleanOption(OptionsConstants.BASE_SET_ARTY_PLAYER_HOME_EDGE)) {
             for (Entity entity : client.getGame().getPlayerEntities(client.getLocalPlayer(), false)) {
                 if (entity.getOffBoardDirection() != OffBoardDirection.NONE) {
                     entity.setOffBoard(entity.getOffBoardDistance(), direction);
@@ -634,11 +713,13 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
 
         // Unit Munition Configuration
         String faction = getFactionCode();
-        team.setFaction(faction);
+        if (team != null) {
+            team.setFaction(faction);
+        }
         if (clientgui.chatlounge != null) {
             ArrayList<Entity> updateEntities = clientgui.getClient().getGame().getPlayerEntities(player, false);
 
-            if (null != munitionTree && null != rp) {
+            if (munitionTree != null && rp != null) {
                 rp.friendlyFaction = faction;
                 rp.binFillPercent = (rp.isPirate) ? TeamLoadOutGenerator.UNSET_FILL_RATIO : 1.0f;
                 // Clear any bomb assignments
@@ -674,7 +755,7 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
 
     private JPanel mineSection() {
         JPanel result = new OptionPanel("PlayerSettingsDialog.header.minefields");
-        Content panContent = new Content(new GridLayout(5, 2, 10, 5));
+        Content panContent = new Content(new GridLayout(7, 2, 10, 5));
         result.add(panContent);
         panContent.add(labConventional);
         panContent.add(fldConventional);
@@ -686,6 +767,30 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
         panContent.add(fldInferno);
         panContent.add(labEMP);
         panContent.add(fldEMP);
+
+        String tooltip = Messages.getString("PlayerSettingsDialog.tripwireTT");
+        labTripwires.setToolTipText(tooltip);
+        fldTripwires.setToolTipText(tooltip);
+        panContent.add(labTripwires);
+        panContent.add(fldTripwires);
+
+        tooltip = Messages.getString("PlayerSettingsDialog.pitfallTT");
+        labPitfalls.setToolTipText(tooltip);
+        fldPitfalls.setToolTipText(tooltip);
+        panContent.add(labPitfalls);
+        panContent.add(fldPitfalls);
+        return result;
+    }
+
+    private JPanel fortificationSection() {
+        JPanel result = new OptionPanel("PlayerSettingsDialog.header.fortifications");
+        Content panContent = new Content(new GridLayout(1, 2, 10, 5));
+        result.add(panContent);
+        panContent.add(labFortifiedHexes);
+        panContent.add(fldFortifiedHexes);
+        String tooltip = Messages.getString("PlayerSettingsDialog.fortifiedHexesTT");
+        labFortifiedHexes.setToolTipText(tooltip);
+        fldFortifiedHexes.setToolTipText(tooltip);
         return result;
     }
 
@@ -721,14 +826,23 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
         originalMT.loadEntityList(client.getGame().getPlayerEntities(player, false));
 
         fldInit.setText(Integer.toString(player.getConstantInitBonus()));
-        fldConventional.setText(Integer.toString(player.getNbrMFConventional()));
-        fldVibrabomb.setText(Integer.toString(player.getNbrMFVibra()));
-        fldActive.setText(Integer.toString(player.getNbrMFActive()));
-        fldInferno.setText(Integer.toString(player.getNbrMFInferno()));
-        fldEMP.setText(Integer.toString(player.getNbrMFEMP()));
+        fldConventional.setText(Integer.toString(player.getMinefieldCount(Minefield.TYPE_CONVENTIONAL)));
+        fldVibrabomb.setText(Integer.toString(player.getMinefieldCount(Minefield.TYPE_VIBRABOMB)));
+        fldActive.setText(Integer.toString(player.getMinefieldCount(Minefield.TYPE_ACTIVE)));
+        fldInferno.setText(Integer.toString(player.getMinefieldCount(Minefield.TYPE_INFERNO)));
+        fldEMP.setText(Integer.toString(player.getMinefieldCount(Minefield.TYPE_EMP)));
+        fldTripwires.setText(Integer.toString(player.getMinefieldCount(Minefield.TYPE_TRIPWIRE)));
+        fldPitfalls.setText(Integer.toString(player.getMinefieldCount(Minefield.TYPE_PITFALL)));
+        fldFortifiedHexes.setText(Integer.toString(player.getNbrFortifiedHexes()));
         fldEmail.setText(player.getEmail());
         txtWidth.setText(Integer.toString(player.getStartWidth()));
         txtOffset.setText(Integer.toString(player.getStartOffset()));
+
+        if (Game.rulesManager.getRulesGame().restrictDeploymentWidth(player, player.getStartingPos())) {
+            txtWidth.setEnabled(false);
+        } else {
+            txtWidth.setEnabled(true);
+        }
 
         MapSettings ms = clientgui.getClient().getMapSettings();
         int bh = ms.getBoardHeight() * ms.getMapHeight();
@@ -763,8 +877,8 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
         }
 
         var currentBoard = clientgui.getClient().getGame().getPhase().isLounge() ?
-              ServerBoardHelper.getPossibleGameBoard(clientgui.getClient().getMapSettings(), true) :
-              clientgui.getClient().getGame().getBoard();
+                           ServerBoardHelper.getPossibleGameBoard(clientgui.getClient().getMapSettings(), true) :
+                           clientgui.getClient().getGame().getBoard();
         var deploymentZones = currentBoard.getCustomDeploymentZones();
         int extraRowCount = (int) Math.ceil(deploymentZones.size() / 3.0);
 
@@ -808,13 +922,14 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
             butStartPos.put(internalZoneID, buttonCustomZone);
             panStartButtons.add(buttonCustomZone);
         }
-        
-        
+
 
         updateStartGrid();
     }
 
-    /** Assigns texts and tooltips to the starting positions grid. */
+    /**
+     * Assigns texts and tooltips to the starting positions grid.
+     */
     private void updateStartGrid() {
         Map<Integer, StringBuilder> butText = new HashMap<>();
         Map<Integer, StringBuilder> butTT = new HashMap<>();
@@ -858,7 +973,15 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
 
         butText.get(currentPlayerStartPos).append(UIUtil.fontHTML(GUIPreferences.getInstance().getMyUnitColor()));
         butText.get(currentPlayerStartPos).append("\u2B24</FONT>");
-        
+
+        if (Game.rulesManager.getRulesGame().restrictDeploymentWidth(player, currentPlayerStartPos)) {
+            txtWidth.setEnabled(false);
+            labWalkOnMore.setText(Messages.getString("PlayerSettingsDialog.labDeploymentWidthWalkOn"));
+        } else {
+            labWalkOnMore.setText("");
+            txtWidth.setEnabled(true);
+        }
+
         // Turn off custom deployment if start is not Any
         if (currentPlayerStartPos == Board.START_ANY) {
             spinStartingAnyNWx.setEnabled(true);
@@ -898,6 +1021,10 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
 
             // Team configuration
             if (butAutoconfigure.equals(e.getSource())) {
+                // the loadout is generated from the team; without one there is nothing to configure
+                if (team == null) {
+                    return;
+                }
                 // disable button until Faction changes; result won't change.
                 butRestoreMT.setEnabled(true);
                 butAutoconfigure.setEnabled(false);
@@ -920,32 +1047,33 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
                 butAutoconfigure.setEnabled(true);
             } else if (butSaveADF.equals(e.getSource())) {
                 // Save current MunitionTree off as an ADF file
-                if (null != munitionTree) {
+                if (munitionTree != null) {
                     saveLoadout(munitionTree);
-                } else if (null != originalMT) {
+                } else if (originalMT != null) {
                     saveLoadout(originalMT);
                 }
             } else if (butLoadADF.equals(e.getSource())) {
                 // Load a MunitionTree into munitionTree variable.
                 MunitionTree mt = loadLoadout();
-                if (null != mt) {
+                if (mt != null) {
                     munitionTree = mt;
                     butRestoreMT.setEnabled(true);
                 }
             } else if (butRestoreMT.equals(e.getSource())) {
-                if (null != originalMT) {
+                if (originalMT != null) {
                     munitionTree = originalMT;
                 }
                 // Bot settings button
-            } else if (butBotSettings.equals(e.getSource()) && client instanceof Princess) {
-                BehaviorSettings behavior = ((Princess) client).getBehaviorSettings();
+            } else if (butBotSettings.equals(e.getSource()) && client instanceof BotClient botClient) {
+                BehaviorSettings behavior = botClient.getBehaviorSettings();
                 var bcd = new BotConfigDialog(clientgui.getFrame(),
-                      client.getLocalPlayer().getName(),
-                      behavior,
-                      clientgui);
+                                              client.getLocalPlayer().getName(),
+                                              behavior,
+                                              clientgui,
+                                              botClient.getAIType());
                 bcd.setVisible(true);
                 if (bcd.getResult() == DialogResult.CONFIRMED) {
-                    ((Princess) client).setBehaviorSettings(bcd.getBehaviorSettings());
+                    botClient.setBehaviorSettings(bcd.getBehaviorSettings());
                 }
             } else if (e.getActionCommand().equals(CMD_ADD_GROUND_OBJECT)) {
                 addGroundObject();
@@ -1018,12 +1146,13 @@ public class PlayerSettingsDialog extends AbstractButtonDialog {
         return getFaction().getKey();
     }
 
-    public FactionRecord getFactionFromCode(String code, int year) {
+    public FactionRecord getFactionFromCode(String code,
+                                            int year) {
         for (FactionRecord fRec : RATGenerator.getInstance().getFactionList()) {
             if ((!fRec.isMinor()) &&
-                  !fRec.getKey().contains(".") &&
-                  fRec.isActiveInYear(year) &&
-                  fRec.getKey().equals(code)) {
+                !fRec.getKey().contains(".") &&
+                fRec.isActiveInYear(year) &&
+                fRec.getKey().equals(code)) {
                 return fRec;
             }
         }

@@ -44,9 +44,9 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
+import jakarta.annotation.Nullable;
 import megamek.client.ui.MMMarkdownRenderer;
 import megamek.common.Configuration;
-import megamek.common.annotations.Nullable;
 import megamek.logging.MMLogger;
 import megamek.server.scriptedEvents.MessageTriggeredActiveEvent;
 import megamek.server.trigger.Trigger;
@@ -59,6 +59,7 @@ public class MessageDeserializer extends StdDeserializer<MessageTriggeredActiveE
     private static final String TRIGGER = "trigger";
     private static final String IMAGE = "image";
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public MessageDeserializer() {
         this(null);
     }

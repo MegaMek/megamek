@@ -33,8 +33,10 @@
 package megamek.client.ui.clientGUI.boardview;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import megamek.client.ui.clientGUI.boardview.LOSDiagramData.HexRow;
@@ -73,34 +75,69 @@ final class LOSDiagramDataBuilder {
     public static LOSDiagramData build(Game game, LosEffects.AttackInfo attackInfo,
           boolean attackerIsHullDown, boolean targetIsHullDown,
           DiagramUnitType attackerUnitType, DiagramUnitType targetUnitType,
-          String attackerName, String targetName) {
+          boolean attackerAtAltitude, boolean targetAtAltitude,
+          String attackerName, String targetName,
+          LosRuleMode losRuleMode,
+          boolean attackerHasMastMount, boolean targetHasMastMount,
+          boolean attackerSpottingClear, boolean targetSpottingClear) {
+        LosEffects losEffects = LosEffects.calculateLos(game, attackInfo);
+        boolean losBlocked = !losEffects.canSee();
+
+        return buildWithLosResult(game, attackInfo, losBlocked, losEffects.isBlockedByDeadZone(),
+              losEffects.getSelectedSplitHexes(),
+              attackerIsHullDown, targetIsHullDown,
+              attackerUnitType, targetUnitType,
+              attackerAtAltitude, targetAtAltitude,
+              attackerName, targetName,
+              losRuleMode,
+              attackerHasMastMount, targetHasMastMount,
+              attackerSpottingClear, targetSpottingClear);
+    }
+
+    /**
+     * Builds diagram data with a pre-computed LOS blocked result. Use this when the LOS calculation was already
+     * performed via the entity-based path (fire phase code), so the diagram doesn't re-compute with the manual
+     * AttackInfo (which may produce different results). {@code losRuleMode} controls the per-hex comparison level
+     * the diagram uses to flag blockers; pick it from the active game options via
+     * {@link LosRuleMode#fromGameOptions(Game)}. {@code deadZone} comes from the engine's
+     * {@link LosEffects#isBlockedByDeadZone()} flag and drives the dead-zone hatch overlay.
+     * {@code selectedSplitHexes} identifies the split-path hexes selected by that LOS calculation.
+     */
+    public static LOSDiagramData buildWithLosResult(Game game, LosEffects.AttackInfo attackInfo,
+          boolean losBlocked, boolean deadZone, List<Coords> selectedSplitHexes,
+          boolean attackerIsHullDown, boolean targetIsHullDown,
+          DiagramUnitType attackerUnitType, DiagramUnitType targetUnitType,
+          boolean attackerAtAltitude, boolean targetAtAltitude,
+          String attackerName, String targetName,
+          LosRuleMode losRuleMode,
+          boolean attackerHasMastMount, boolean targetHasMastMount,
+          boolean attackerSpottingClear, boolean targetSpottingClear) {
         Board board = game.getBoard();
         Coords attackPos = attackInfo.attackPos;
         Coords targetPos = attackInfo.targetPos;
 
-        // Get the non-split path to identify which hexes are "normal"
+        // Get the default path to use when the LOS calculation exits before choosing a split side.
         List<Coords> normalPath = Coords.intervening(attackPos, targetPos);
         Set<Coords> normalPathSet = new HashSet<>(normalPath);
 
-        // Get the split-aware path to detect hex-edge LOS
+        // Get the split-aware path; each split pair must contribute exactly one diagram column.
         List<Coords> splitPath = Coords.intervening(attackPos, targetPos, true);
+        Set<Coords> selectedSplitHexSet = new HashSet<>(selectedSplitHexes);
 
-        // Identify split hex pairs: hexes in the split path not in the normal path
-        Set<Coords> splitHexCoords = new HashSet<>();
-        for (Coords coord : splitPath) {
-            if (!normalPathSet.contains(coord)) {
-                splitHexCoords.add(coord);
-            }
+        List<Coords> pathCoords;
+        Map<Coords, Coords> splitAlternates;
+        if (attackPos.degree(targetPos) % 60 == 30) {
+            pathCoords = new ArrayList<>();
+            splitAlternates = new HashMap<>();
+            appendSelectedSplitPath(splitPath, normalPathSet, selectedSplitHexSet, pathCoords, splitAlternates);
+        } else {
+            pathCoords = normalPath;
+            splitAlternates = Map.of();
         }
 
-        // Calculate overall LOS result
-        LosEffects losEffects = LosEffects.calculateLos(game, attackInfo);
-        boolean losBlocked = !losEffects.canSee();
-
-        // Build hex row data for each hex in the normal path
+        // Build one row per hex on the selected LOS path.
         List<HexRow> hexPath = new ArrayList<>();
-        for (int i = 0; i < normalPath.size(); i++) {
-            Coords coords = normalPath.get(i);
+        for (Coords coords : pathCoords) {
             Hex hex = board.getHex(coords);
             if (hex == null) {
                 continue;
@@ -117,32 +154,22 @@ final class LOSDiagramDataBuilder {
             boolean hasScreen = hex.containsTerrain(Terrains.SCREEN);
             boolean hasFields = hex.containsTerrain(Terrains.FIELDS);
             boolean hasFire = hex.containsTerrain(Terrains.FIRE);
+            boolean eruptingGeyser = getTerrainLevel(hex, Terrains.GEYSER) == Terrains.GEYSER_LVL_ACTIVE;
 
-            // Calculate the interpolated LOS line elevation at this hex
+            // The LOS line elevation at this hex is the level the engine compares hex tops against,
+            // expressed in BMM LOS-level units (= silhouette top = hex + twHeight). Standard and Dead Zone
+            // use the BMM adjacency rule (step function); Diagrammed uses a smooth linear interpolation.
             double losLineElevation = calculateLosLineElevation(
-                  attackInfo, coords, attackPos, targetPos);
+                  attackInfo, coords, attackPos, targetPos, losRuleMode);
 
-            // Determine if this hex's solid terrain (ground + building) blocks LOS.
-            // Woods, smoke, and other soft terrain add modifiers but don't block
-            // by elevation alone - only accumulated intervening counts block.
+            // Solid terrain (ground + building) blocks LOS when its top reaches the line. The >=
+            // matches BMM ("equal to or higher than") for Standard/Dead Zone and the engine's >=
+            // against (1 + interp(absHeight)) for Diagrammed. Attacker and target hexes never count
+            // as intervening terrain.
             int solidTerrainHeight = groundElevation + buildingHeight;
             boolean blocksLos = solidTerrainHeight >= losLineElevation
                   && !coords.equals(attackPos)
                   && !coords.equals(targetPos);
-
-            // Check if this hex has a split alternate
-            boolean isSplitHex = false;
-            Coords splitAlternate = null;
-            if (i > 0 && i < normalPath.size() - 1) {
-                // Look for a split hex that would pair with this position
-                for (Coords splitCoord : splitHexCoords) {
-                    if (isAdjacentAlongPath(coords, splitCoord, attackPos, targetPos)) {
-                        isSplitHex = true;
-                        splitAlternate = splitCoord;
-                        break;
-                    }
-                }
-            }
 
             hexPath.add(new HexRow(
                   coords,
@@ -157,15 +184,27 @@ final class LOSDiagramDataBuilder {
                   hasScreen,
                   hasFields,
                   hasFire,
-                  isSplitHex,
-                  splitAlternate,
+                  eruptingGeyser,
+                  splitAlternates.containsKey(coords),
+                  splitAlternates.get(coords),
+                  true,
                   blocksLos,
                   losLineElevation
             ));
         }
 
-        // The + 1 converts from code's 0-indexed heights to TW unit heights,
-        // matching the LosEffects interpolation formula (LosEffects line 1332)
+        // The dead-zone "victim" is whichever endpoint sits at the lower absHeight - that's the unit
+        // inside the shadow cast by the tallest intervening hill. Tied: pick the target arbitrarily.
+        Coords deadZoneVictimPos = null;
+        if (deadZone) {
+            deadZoneVictimPos = attackInfo.attackAbsHeight < attackInfo.targetAbsHeight
+                  ? attackPos
+                  : targetPos;
+        }
+
+        // attackerAbsHeight / targetAbsHeight stored on the data are the BMM LOS levels (= hex + twHeight),
+        // which is also the silhouette top in y-coords. The engine's internal absHeight is one less; the +1
+        // converts back to BMM units for the diagram.
         return new LOSDiagramData(
               List.copyOf(hexPath),
               attackInfo.attackAbsHeight + 1,
@@ -177,64 +216,104 @@ final class LOSDiagramDataBuilder {
               targetUnitType,
               attackerIsHullDown,
               targetIsHullDown,
+              attackerAtAltitude,
+              targetAtAltitude,
               attackerName,
-              targetName
+              targetName,
+              losRuleMode,
+              deadZone,
+              deadZoneVictimPos,
+              attackerHasMastMount,
+              targetHasMastMount,
+              attackerSpottingClear,
+              targetSpottingClear
         );
     }
 
     /**
-     * Calculates the interpolated LOS line elevation at a given hex position. Uses the same weighted average formula as
-     * {@link LosEffects}, including the {@code + 1} correction that converts from the code's 0-indexed unit heights to
-     * TW's unit heights (e.g., Mek = hex level + 2, Vehicle = hex level + 1).
-     *
-     * @param attackInfo the attack info with absolute heights
-     * @param coords     the hex to calculate for
-     * @param attackPos  the attacker position
-     * @param targetPos  the target position
-     *
-     * @return the interpolated LOS elevation at the given hex
+     * Returns the LOS line's reference level at a given hex, in BMM LOS-level units (= hex + twHeight). Standard
+     * and Dead Zone use the BMM adjacency rule, which is a step function: the comparison level is the
+     * attacker-adjacent unit's LOS for hexes adjacent to the attacker, the target-adjacent unit's LOS for hexes
+     * adjacent to the target, the lower of the two for hexes adjacent to both (only possible at distance 2), and
+     * the higher of the two for non-adjacent intermediate hexes. Diagrammed uses a smooth linear interpolation
+     * matching {@code LosEffects.losElevation = 1 + interp(absHeight)} at line 1404.
      */
     private static double calculateLosLineElevation(LosEffects.AttackInfo attackInfo,
-          Coords coords, Coords attackPos, Coords targetPos) {
+          Coords coords, Coords attackPos, Coords targetPos, LosRuleMode mode) {
+        double attLos = attackInfo.attackAbsHeight + 1;
+        double tgtLos = attackInfo.targetAbsHeight + 1;
+
         if (coords.equals(attackPos)) {
-            return attackInfo.attackAbsHeight + 1;
+            return attLos;
         }
         if (coords.equals(targetPos)) {
-            return attackInfo.targetAbsHeight + 1;
+            return tgtLos;
         }
 
-        double distanceFromAttacker = attackPos.distance(coords);
-        double distanceFromTarget = targetPos.distance(coords);
-        double totalDistance = distanceFromAttacker + distanceFromTarget;
+        int distFromAttacker = attackPos.distance(coords);
+        int distFromTarget = targetPos.distance(coords);
+        int totalDistance = distFromAttacker + distFromTarget;
 
         if (totalDistance == 0) {
-            return attackInfo.attackAbsHeight + 1;
+            return attLos;
         }
 
-        // Weighted height interpolation matching LosEffects formula (line 1332)
-        // The + 1 corrects from code's 0-indexed heights to TW unit heights
-        double weightedHeight = (attackInfo.targetAbsHeight * distanceFromAttacker)
-              + (attackInfo.attackAbsHeight * distanceFromTarget);
-        return 1 + weightedHeight / totalDistance;
+        if (mode == LosRuleMode.DIAGRAMMED) {
+            // TacOps Diagrammed LOS: linear interp between LOS levels at the unit positions.
+            // weightedHeight is the engine's (absHeight*distFromOpposite) form; +1 of total/totalDistance
+            // shifts the result into BMM LOS-level units to match attLos / tgtLos endpoints.
+            double weightedHeight = (attackInfo.targetAbsHeight * distFromAttacker)
+                  + (attackInfo.attackAbsHeight * distFromTarget);
+            return 1 + weightedHeight / totalDistance;
+        }
+
+        // STANDARD or DEAD_ZONE: BMM adjacency rule.
+        boolean adjAttacker = distFromAttacker == 1;
+        boolean adjTarget = distFromTarget == 1;
+        if (adjAttacker && adjTarget) {
+            // Distance-2 case: hex is adjacent to both ends. BMM says it intervenes if it reaches either
+            // unit's LOS level, so the lower level is the binding threshold.
+            return Math.min(attLos, tgtLos);
+        }
+        if (adjAttacker) {
+            return attLos;
+        }
+        if (adjTarget) {
+            return tgtLos;
+        }
+        return Math.max(attLos, tgtLos);
     }
 
     /**
-     * Checks if two hexes are adjacent and both lie along the LOS path direction. Used to identify split hex pairs.
+     * Builds the selected split-aware LOS path, omitting the unselected hex from each split pair.
      */
-    private static boolean isAdjacentAlongPath(Coords hexOnPath, Coords candidate,
-          Coords attackPos, Coords targetPos) {
-        if (hexOnPath.distance(candidate) != 1) {
-            return false;
+    private static void appendSelectedSplitPath(List<Coords> splitPath, Set<Coords> normalPathSet,
+          Set<Coords> selectedSplitHexSet, List<Coords> pathCoords, Map<Coords, Coords> splitAlternates) {
+        if (splitPath.isEmpty()) {
+            return;
         }
 
-        // The candidate should be at roughly the same distance along the path
-        int hexDistFromAttacker = attackPos.distance(hexOnPath);
-        int candidateDistFromAttacker = attackPos.distance(candidate);
-        int hexDistFromTarget = targetPos.distance(hexOnPath);
-        int candidateDistFromTarget = targetPos.distance(candidate);
+        pathCoords.add(splitPath.getFirst());
+        for (int i = 1; i < splitPath.size() - 2; i += 3) {
+            Coords left = splitPath.get(i);
+            Coords right = splitPath.get(i + 1);
+            Coords selected = selectedSplitHexSet.contains(left) ? left
+                  : selectedSplitHexSet.contains(right) ? right
+                  : normalPathSet.contains(left) ? left : right;
+            Coords alternate = selected.equals(left) ? right : left;
+            pathCoords.add(selected);
+            splitAlternates.put(selected, alternate);
 
-        return Math.abs(hexDistFromAttacker - candidateDistFromAttacker) <= 1
-              && Math.abs(hexDistFromTarget - candidateDistFromTarget) <= 1;
+            int nextPathIndex = i + 2;
+            if (nextPathIndex < splitPath.size() - 1) {
+                pathCoords.add(splitPath.get(nextPathIndex));
+            }
+        }
+
+        Coords target = splitPath.getLast();
+        if (!pathCoords.getLast().equals(target)) {
+            pathCoords.add(target);
+        }
     }
 
     private static int getBuildingHeight(Hex hex) {

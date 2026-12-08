@@ -35,17 +35,20 @@ package megamek.client.ui.clientGUI.boardview.toolTip;
 import java.awt.Point;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+import jakarta.annotation.Nullable;
 import megamek.client.ui.Messages;
 import megamek.client.ui.clientGUI.ClientGUI;
 import megamek.client.ui.clientGUI.GUIPreferences;
 import megamek.client.ui.clientGUI.boardview.BoardView;
 import megamek.client.ui.clientGUI.boardview.sprite.AttackSprite;
+import megamek.client.ui.clientGUI.boardview.spriteHandler.BotRouteSpriteHandler;
 import megamek.client.ui.clientGUI.tooltip.HexTooltip;
 import megamek.client.ui.clientGUI.tooltip.UnitToolTip;
 import megamek.client.ui.util.UIUtil;
@@ -54,7 +57,6 @@ import megamek.common.LosEffects;
 import megamek.common.Player;
 import megamek.common.SpecialHexDisplay;
 import megamek.common.actions.ArtilleryAttackAction;
-import megamek.common.annotations.Nullable;
 import megamek.common.board.Board;
 import megamek.common.board.BoardLocation;
 import megamek.common.board.Coords;
@@ -251,6 +253,20 @@ public class TWBoardViewTooltip implements BoardViewTooltipProvider {
             }
         }
 
+        // Bot route waypoints: hovering over a flag shows the orders at that waypoint
+        List<Entity> unitsById = new ArrayList<>(game.getEntitiesVector());
+        unitsById.sort(Comparator.comparingInt(Entity::getId));
+        String waypointOrders = BotRouteSpriteHandler.tooltipFor(unitsById, localPlayer, coords, bv.getBoardId());
+        if (!waypointOrders.isEmpty()) {
+            String attr = String.format("FACE=Dialog  COLOR=%s",
+                  UIUtil.toColorHexString(GUIP.getUnitToolTipAltFGColor()));
+            String block = UIUtil.tag("span", fontSizeAttr, UIUtil.tag("FONT", attr, waypointOrders));
+            String row = UIUtil.tag("TR", "", UIUtil.tag("TD", "", block));
+            attr = String.format("BORDER=0 BGCOLOR=%s width=100%%",
+                  GUIPreferences.hexColor(GUIP.getUnitToolTipAltBGColor()));
+            result.append(UIUtil.tag("TABLE", attr, row));
+        }
+
         // Artillery attacks
         for (ArtilleryAttackAction aaa : getArtilleryAttacksAtLocation(game, coords)) {
             if (!bv.isOnThisBord(aaa.getTarget(game))) {
@@ -337,7 +353,7 @@ public class TWBoardViewTooltip implements BoardViewTooltipProvider {
                 // don't show tooltips for SHDs that aren't drawn. The exception is auto hits.  There will be an icon
                 // for auto hits, so we need to draw a tooltip
                 if (!shd.isObscured(localPlayer)
-                      && (shd.drawNow(game.getPhase(), round, localPlayer, GUIP) && isTypeAutoHit)) {
+                      && (shd.drawNow(game.getPhase(), round, localPlayer, GUIP) || isTypeAutoHit)) {
                     if (shd.getType() == SpecialHexDisplay.Type.PLAYER_NOTE) {
                         if (Objects.equals(localPlayer, shd.getOwner())) {
                             sSpecialHex += "Note: ";
@@ -401,6 +417,7 @@ public class TWBoardViewTooltip implements BoardViewTooltipProvider {
         txt.append(HexTooltip.getTerrainTip(mhex, boardId, game));
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public void appendBuildingsTooltip(StringBuffer txt, @Nullable Hex mhex) {
         // LEGACY replace with board ID version
         appendBuildingsTooltip(txt, mhex, 0);

@@ -1,7 +1,7 @@
 /*
  * Copyright (C) 2005 Ben Mazur (bmazur@sev.org)
  * Copyright © 2013 Edward Cullen (eddy@obsessedcomputers.co.uk)
- * Copyright (C) 2011-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2011-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -53,6 +53,7 @@ import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Vector;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -85,13 +86,14 @@ public class RandomUnitGenerator implements Serializable {
     private static final long serialVersionUID = 5765118329881301375L;
 
     // The RATs are stored in a hashmap of string vectors. The keys are the RAT names and the vectors just contain
-    // the unit names listed a number of times equal to the frequency
-    private final Map<String, RatEntry> rats = new HashMap<>();
+    // the unit names listed a number of times equal to the frequency. RATs are loaded on a background thread while
+    // other threads may already be iterating the map, so it must be safe for concurrent access.
+    private final Map<String, RatEntry> rats = new ConcurrentHashMap<>();
     private static RandomUnitGenerator rug;
     private static boolean interrupted = false;
     private Thread loader;
-    private boolean initialized;
-    private boolean initializing;
+    private volatile boolean initialized;
+    private volatile boolean initializing;
 
     private final ArrayList<ActionListener> listeners;
 
@@ -149,18 +151,31 @@ public class RandomUnitGenerator implements Serializable {
         }
     }
 
-    public synchronized void registerListener(ActionListener l) {
-        listeners.add(l);
+    /**
+     * Registers a listener to be told once when the tables have finished loading. When they already have, the listener
+     * would never be called, so it is not kept.
+     *
+     * @param listener the listener to notify when loading finishes
+     */
+    public synchronized void registerListener(ActionListener listener) {
+        if (!initialized) {
+            listeners.add(listener);
+        }
     }
 
     /**
-     * Notifies all the listeners that initialization is finished
+     * Notifies all the listeners that initialization is finished, then forgets them.
+     *
+     * <p>Loading happens once, so no listener is called again. This generator lives for the whole application, and a
+     * listener kept here keeps whatever it belongs to in memory: the random army dialog of every finished battle in a
+     * MekHQ session, and through it that battle's whole game window (issue #9789).</p>
      */
-    public void notifyListenersOfInitialization() {
+    public synchronized void notifyListenersOfInitialization() {
         if (initialized) {
-            for (ActionListener l : listeners) {
-                l.actionPerformed(new ActionEvent(this, ActionEvent.ACTION_PERFORMED, "rugInitialized"));
+            for (ActionListener listener : listeners) {
+                listener.actionPerformed(new ActionEvent(this, ActionEvent.ACTION_PERFORMED, "rugInitialized"));
             }
+            listeners.clear();
         }
     }
 
@@ -176,7 +191,7 @@ public class RandomUnitGenerator implements Serializable {
             float totalWeight = 0.0f;
             RatEntry re = new RatEntry();
             String line;
-            while (null != (line = reader.readLine())) {
+            while ((line = reader.readLine()) != null) {
                 if (interrupted) {
                     return;
                 }
@@ -215,7 +230,7 @@ public class RandomUnitGenerator implements Serializable {
                     }
 
                     // The @ symbol denotes a reference to another RAT rather than a unit.
-                    if (!name.startsWith("@") && (null == msc.getMek(name))) {
+                    if (!name.startsWith("@") && (msc.getMek(name) == null)) {
                         LOGGER.error("The unit {} could not be found in the {} RAT ({})", name, key, fileName);
                         continue;
                     }
@@ -231,7 +246,7 @@ public class RandomUnitGenerator implements Serializable {
                     re.getWeights().set(i, re.getWeights().get(i) / totalWeight);
                 }
                 rats.put(key, re);
-                if (null != node) {
+                if (node != null) {
                     node.children.add(new RatTreeNode(key));
                 }
             }
@@ -253,7 +268,7 @@ public class RandomUnitGenerator implements Serializable {
                 }
             }
 
-            if (null == subNode) {
+            if (subNode == null) {
                 subNode = new RatTreeNode(pathElements[i]);
                 result.children.addElement(subNode);
             }
@@ -278,12 +293,12 @@ public class RandomUnitGenerator implements Serializable {
             return;
         }
 
-        if ((null == dir) || (null == node)) {
+        if ((dir == null) || (node == null)) {
             return;
         }
 
         File[] files = dir.listFiles();
-        if (null == files) {
+        if (files == null) {
             return;
         }
 
@@ -375,7 +390,7 @@ public class RandomUnitGenerator implements Serializable {
             }
 
             Map<String, RatEntry> ratMap = getRatMap();
-            if (null != ratMap) {
+            if (ratMap != null) {
                 RatEntry re = ratMap.get(ratName);
                 if (filter != null) {
                     RatEntry filtered = new RatEntry();
@@ -397,7 +412,7 @@ public class RandomUnitGenerator implements Serializable {
                     }
                     re = filtered;
                 }
-                if ((null != re) && !re.getUnits().isEmpty()) {
+                if ((re != null) && !re.getUnits().isEmpty()) {
                     for (int roll = 0; roll < numRolls; roll++) {
                         double rand = getRandom();
                         int i = 0;
@@ -414,7 +429,7 @@ public class RandomUnitGenerator implements Serializable {
                         }
 
                         MekSummary unit = getMekByName(name);
-                        if (null != unit) {
+                        if (unit != null) {
                             units.add(unit);
                         }
                     }
@@ -463,7 +478,7 @@ public class RandomUnitGenerator implements Serializable {
     }
 
     public static synchronized RandomUnitGenerator getInstance() {
-        if (null == rug) {
+        if (rug == null) {
             rug = new RandomUnitGenerator();
         }
 

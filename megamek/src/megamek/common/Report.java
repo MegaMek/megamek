@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2000-2005 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2005-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2005-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -40,6 +40,7 @@ import java.awt.Color;
 import java.awt.Font;
 import java.io.Serial;
 import java.util.Hashtable;
+import java.util.Set;
 import java.util.Vector;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -47,9 +48,9 @@ import javax.swing.JTextPane;
 import javax.swing.text.html.HTMLEditorKit;
 import javax.swing.text.html.StyleSheet;
 
+import jakarta.annotation.Nullable;
 import megamek.client.ui.clientGUI.GUIPreferences;
 import megamek.client.ui.util.UIUtil;
-import megamek.common.annotations.Nullable;
 import megamek.common.interfaces.ReportEntry;
 import megamek.common.rolls.Roll;
 import megamek.common.rolls.TargetRoll;
@@ -171,6 +172,11 @@ public class Report implements ReportEntry {
     public int messageId = Report.MESSAGE_NONE;
 
     /**
+     * Additional sections to add to raw message prior to inserting tags
+     */
+    public Vector<Integer> extensions = new Vector<>();
+
+    /**
      * The number of spaces this report should be indented.
      */
     private int indentation = 0;
@@ -232,6 +238,13 @@ public class Report implements ReportEntry {
     private transient boolean showImage = false;
 
     /**
+     * Messages that open a block shaded in the acting player's colour: weapons fire and physical attacks by a unit,
+     * and an infantry action inside a building (5630). The colour is read from the message's second value, the
+     * owner's coloured name that {@link #addDesc(Entity)} adds.
+     */
+    private static final Set<Integer> SHADED_HEADER_MESSAGES = Set.of(3100, 3101, 3102, 4005, 5630);
+
+    /**
      * string to add to reports to show sprites
      **/
     private String imageCode = "";
@@ -272,6 +285,7 @@ public class Report implements ReportEntry {
     @SuppressWarnings("unchecked")
     public Report(Report r) {
         messageId = r.messageId;
+        extensions = (Vector<Integer>) r.getExtensions().clone();
         indentation = r.indentation;
         newlines = r.newlines;
         tagData = (Vector<String>) r.tagData.clone();
@@ -336,6 +350,25 @@ public class Report implements ReportEntry {
      */
     public Report noNL() {
         return newLines(0);
+    }
+
+    /**
+     * Add an additional message id that will extend the base message
+     */
+    public void extend(int id) {
+        getExtensions().add(id);
+    }
+
+    /**
+     * Safety accessor for extensions
+     *
+     * @return extensions Vector of integer values of report messages
+     */
+    public Vector<Integer> getExtensions() {
+        if (this.extensions == null) {
+            this.extensions = new Vector<>();
+        }
+        return this.extensions;
     }
 
     /**
@@ -529,8 +562,37 @@ public class Report implements ReportEntry {
     }
 
     /**
+     * Adds a unit's linked name alone, for a name inside a sentence: no owner, no crew nickname and no sprite,
+     * unlike {@link #addDesc(Entity)}.
+     *
+     * @param entity the entity to name
+     *
+     * @return This Report to allow chaining
+     */
+    public Report addEntityName(Entity entity) {
+        return addEntityName(entity, (entity == null) ? "" : entity.getShortName());
+    }
+
+    /**
+     * Adds a unit's linked name alone, shown as the given text: no owner, no crew nickname and no sprite.
+     *
+     * @param entity      the entity to name
+     * @param displayName the text of the link, such as the chassis alone
+     *
+     * @return This Report to allow chaining
+     */
+    public Report addEntityName(Entity entity, String displayName) {
+        if (entity != null) {
+            String unitName = href(ENTITY_LINK + entity.getId(), displayName);
+            add(span("entity-name", unitName, "data-entity-id='" + entity.getId() + "'"), true);
+        }
+        return this;
+    }
+
+    /**
      * Manually Toggle if the report should show an image of the entity
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public void setShowImage(boolean showImage) {
         this.showImage = showImage;
     }
@@ -629,74 +691,81 @@ public class Report implements ReportEntry {
      */
     @Override
     public String text() {
-        // The raw text of the message, with tags.
-        String raw = ReportMessages.getString(String.valueOf(messageId));
+        String primary = ReportMessages.getString(String.valueOf(messageId));
+        if (primary == null) {
+            logger.error("No message found for ID {}", messageId);
+            return "[Reporting Error for message ID " + messageId + "]";
+        }
+        StringBuilder rawBuilder = new StringBuilder(primary);
+        for (int extension : getExtensions()) {
+            String extText = ReportMessages.getString(String.valueOf(extension));
+            if (extText != null) {
+                rawBuilder.append(extText);
+            }
+        }
 
-        // This will be the finished product, with data substituted for tags.
+        // `raw` may be empty; this is intentional (e.g., 1210 = blank-line spacer)
+        // - process zero chars, render nothing.
+        String raw = rawBuilder.toString();
         StringBuffer text = new StringBuffer();
 
-        if (raw == null) {
-            // Should we handle this better? Check alternate language files?
-            logger.error("No message found for ID {}", messageId);
-            text.append("[Reporting Error for message ID ").append(messageId).append("]");
-        } else {
-            int i = 0;
-            int mark = 0;
-            while (i < raw.length()) {
-                if (raw.charAt(i) == '<') {
-                    // find end of tag
-                    int endTagIdx = raw.indexOf('>', i);
-                    if ((raw.indexOf('<', i + 1) != -1) && (raw.indexOf('<', i + 1) < endTagIdx)) {
-                        // hmm...this must be a literal '<' character
-                        i++;
-                        continue;
+        int i = 0;
+        int mark = 0;
+        while (i < raw.length()) {
+            if (raw.charAt(i) == '<') {
+                // find end of tag
+                int endTagIdx = raw.indexOf('>', i);
+                if ((raw.indexOf('<', i + 1) != -1) && (raw.indexOf('<', i + 1) < endTagIdx)) {
+                    // hmm...this must be a literal '<' character
+                    i++;
+                    continue;
+                }
+                // copy the preceding characters into the buffer
+                text.append(raw, mark, i);
+                if (raw.substring(i + 1, endTagIdx).equals("data")) {
+                    text.append(getTag());
+                    tagCounter++;
+                } else if (raw.substring(i + 1, endTagIdx).equals("list")) {
+                    for (int j = tagCounter; j < tagData.size(); j++) {
+                        text.append(getTag(j)).append(", ");
                     }
-                    // copy the preceding characters into the buffer
-                    text.append(raw, mark, i);
-                    if (raw.substring(i + 1, endTagIdx).equals("data")) {
-                        text.append(getTag());
-                        tagCounter++;
-                    } else if (raw.substring(i + 1, endTagIdx).equals("list")) {
-                        for (int j = tagCounter; j < tagData.size(); j++) {
-                            text.append(getTag(j)).append(", ");
-                        }
-                        text.setLength(text.length() - 2); // trim last comma
-                    } else if (raw.substring(i + 1, endTagIdx).startsWith("msg:")) {
-                        boolean selector = Boolean.parseBoolean(getTag());
-                        if (selector) {
-                            text.append(ReportMessages.getString(raw.substring(i + 5, raw.indexOf(',', i))));
-                        } else {
-                            text.append(ReportMessages.getString(raw.substring(raw.indexOf(',', i) + 1, endTagIdx)));
-                        }
-                        tagCounter++;
-                    } else if (raw.substring(i + 1, endTagIdx).equals("newline")) {
-                        text.append("<br>");
+                    text.setLength(text.length() - 2); // trim last comma
+                } else if (raw.substring(i + 1, endTagIdx).startsWith("msg:")) {
+                    boolean selector = Boolean.parseBoolean(getTag());
+                    if (selector) {
+                        text.append(ReportMessages.getString(raw.substring(i + 5, raw.indexOf(',', i))));
                     } else {
-                        // not a special tag, so treat as literal text
-                        text.append(raw, i, endTagIdx + 1);
+                        text.append(ReportMessages.getString(raw.substring(raw.indexOf(',', i) + 1, endTagIdx)));
                     }
-                    mark = endTagIdx + 1;
-                    i = endTagIdx;
-                }
-                i++;
-            }
-
-            if (indentation > MAX_INDENTATION) { // limit indentation for a cleaner look of the report
-                indentation = MAX_INDENTATION;
-            }
-
-            // add the sprite code at the beginning of the line
-            if (imageCode != null && !imageCode.isEmpty()) {
-                if (text.toString().startsWith("<br>")) {
-                    text.insert(4, imageCode);
+                    tagCounter++;
+                } else if (raw.substring(i + 1, endTagIdx).equals("newline")) {
+                    text.append("<br>");
                 } else {
-                    text.insert(0, imageCode);
+                    // not a special tag, so treat as literal text
+                    text.append(raw, i, endTagIdx + 1);
                 }
+                mark = endTagIdx + 1;
+                i = endTagIdx;
             }
-            text.append(raw.substring(mark));
-            handleIndentation(text);
-            text.append(getNewlines());
+            i++;
         }
+
+        if (indentation > MAX_INDENTATION) { // limit indentation for a cleaner look of the report
+            indentation = MAX_INDENTATION;
+        }
+
+        // add the sprite code at the beginning of the line
+        if (imageCode != null && !imageCode.isEmpty()) {
+            if (text.toString().startsWith("<br>")) {
+                text.insert(4, imageCode);
+            } else {
+                text.insert(0, imageCode);
+            }
+        }
+        text.append(raw.substring(mark));
+        handleIndentation(text);
+        text.append(getNewlines());
+
         tagCounter = 0;
         // debugReport
         if (type == Report.TESTING) {
@@ -704,7 +773,7 @@ public class Report implements ReportEntry {
         }
 
         String finalReport;
-        if (messageId == 3100 || messageId == 3101 || messageId == 3102 || messageId == 4005) { // if new attack
+        if (SHADED_HEADER_MESSAGES.contains(messageId)) { // a new attack, or an infantry action inside a building
             Color clr = new Color(0, 0, 0);
 
             // get attacker color
@@ -794,7 +863,7 @@ public class Report implements ReportEntry {
               + size
               + "pt; font-style:normal;}");
         styleSheet.addRule("a { color: " + hexColor(GUIP.getReportLinkColor()) + " }");
-        styleSheet.addRule("span.warning { color: " + hexColor(GUIP.getWarningColor()) + " }");
+        styleSheet.addRule("span.warning { color: " + hexColor(GUIP.getWarningColorForTheme()) + " }");
         styleSheet.addRule("span.success { color: " + hexColor(GUIP.getReportSuccessColor()) + " }");
         styleSheet.addRule("span.miss { color: " + hexColor(GUIP.getReportMissColor()) + " }");
         styleSheet.addRule("span.info { color: " + hexColor(GUIP.getReportInfoColor()) + " }");
@@ -810,6 +879,7 @@ public class Report implements ReportEntry {
      *
      * @param name The class name.
      * @param text The text to wrap.
+     *
      * @return The HTML string.
      */
     public String span(String name, String text) {
@@ -820,6 +890,7 @@ public class Report implements ReportEntry {
      * Wraps text in a warning span.
      *
      * @param text The text to wrap.
+     *
      * @return The HTML string.
      */
     public String warning(String text) {
@@ -830,6 +901,7 @@ public class Report implements ReportEntry {
      * Converts a Color object to a hex string.
      *
      * @param color The Color object.
+     *
      * @return The hex string (e.g., "#RRGGBB").
      */
     private static String hexColor(Color color) {
@@ -841,6 +913,7 @@ public class Report implements ReportEntry {
      *
      * @param color The color to use.
      * @param str   The text to wrap.
+     *
      * @return The HTML string.
      */
     public String fgColor(Color color, String str) {
@@ -852,6 +925,7 @@ public class Report implements ReportEntry {
      *
      * @param hexColor The hex color string (e.g., "#RRGGBB").
      * @param str      The text to wrap.
+     *
      * @return The HTML string.
      */
     public String fgColor(String hexColor, String str) {
@@ -863,8 +937,10 @@ public class Report implements ReportEntry {
      *
      * @param color The color to use.
      * @param str   The text to wrap.
+     *
      * @return The HTML string.
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public String bgColor(Color color, String str) {
         return bgColor(hexColor(color), str);
     }
@@ -874,6 +950,7 @@ public class Report implements ReportEntry {
      *
      * @param hexColor The hex color string (e.g., "#RRGGBB").
      * @param str      The text to wrap.
+     *
      * @return The HTML string.
      */
     public String bgColor(String hexColor, String str) {
@@ -884,6 +961,7 @@ public class Report implements ReportEntry {
      * Wraps text in a bold tag.
      *
      * @param str The text to wrap.
+     *
      * @return The HTML string.
      */
     public static String bold(String str) {
@@ -895,6 +973,7 @@ public class Report implements ReportEntry {
      *
      * @param href The URL.
      * @param str  The link text.
+     *
      * @return The HTML string.
      */
     public String href(String href, String str) {

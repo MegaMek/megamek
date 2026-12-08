@@ -102,25 +102,13 @@ public class NetworkInformationDialog extends AbstractButtonDialog implements Ac
     @Override
     public void actionPerformed(ActionEvent e) {
         if (e.getSource() == butShowLocalIPs) {
-            if (localIP.isVisible()) {
-                localIP.setVisible(false);
-            } else {
-                localIP.setVisible(true);
-            }
+            localIP.setVisible(!localIP.isVisible());
         }
         if (e.getSource() == butShowRemoteIPs) {
-            if (remoteIP.isVisible()) {
-                remoteIP.setVisible(false);
-            } else {
-                remoteIP.setVisible(true);
-            }
+            remoteIP.setVisible(!remoteIP.isVisible());
         }
         if (e.getSource() == butShowHostIPs) {
-            if (connectedIP.isVisible()) {
-                connectedIP.setVisible(false);
-            } else {
-                connectedIP.setVisible(true);
-            }
+            connectedIP.setVisible(!connectedIP.isVisible());
         }
         if (e.getSource() == butEnableUPnP) {
             if (clientGui != null) {
@@ -233,7 +221,7 @@ public class NetworkInformationDialog extends AbstractButtonDialog implements Ac
                 thisIpAddress = thisIp.getHostAddress();
             } catch (Exception e) {
             }
-            if (thisIpAddress.length() == 0 || thisIpAddress == null) {
+            if (thisIpAddress.isEmpty()) {
                 thisIpAddress = "Could not obtain local IP address";
             }
         } else {
@@ -244,7 +232,7 @@ public class NetworkInformationDialog extends AbstractButtonDialog implements Ac
                 in.close();
             } catch (Exception e) {
             }
-            if (thisIpAddress.length() == 0 || thisIpAddress == null) {
+            if (thisIpAddress.isEmpty()) {
                 thisIpAddress = "Could not obtain public IP address";
             }
         }

@@ -54,12 +54,12 @@ import java.util.Map;
 import javax.imageio.ImageIO;
 import javax.swing.UIManager;
 
+import jakarta.annotation.Nullable;
 import megamek.MMConstants;
 import megamek.client.ui.util.ImageAtlasMap;
 import megamek.client.ui.util.ImprovedAveragingScaleFilter;
 import megamek.client.ui.util.UIUtil;
 import megamek.common.Report;
-import megamek.common.annotations.Nullable;
 import megamek.common.board.Coords;
 import megamek.common.util.fileUtils.MegaMekFile;
 import megamek.logging.MMLogger;
@@ -85,7 +85,7 @@ public final class ImageUtil {
 
         }
 
-        GRAPHICS_CONFIGURATION = (null != graphicsDevice) ? graphicsDevice.getDefaultConfiguration() : null;
+        GRAPHICS_CONFIGURATION = (graphicsDevice != null) ? graphicsDevice.getDefaultConfiguration() : null;
     }
 
     public static final int IMAGE_SCALE_BICUBIC = 1;
@@ -99,7 +99,7 @@ public final class ImageUtil {
      *       it
      */
     public static BufferedImage createAcceleratedImage(Image base) {
-        if ((null == GRAPHICS_CONFIGURATION) || (null == base)) {
+        if ((GRAPHICS_CONFIGURATION == null) || (base == null)) {
             return null;
         }
         BufferedImage acceleratedImage = GRAPHICS_CONFIGURATION.createCompatibleImage(base.getWidth(null),
@@ -232,9 +232,10 @@ public final class ImageUtil {
     /**
      * Add a new image loader to the first position of the list, if it isn't there already
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public static void addImageLoader(ImageLoader loader) {
-        if (null != loader && !IMAGE_LOADERS.contains(loader)) {
-            IMAGE_LOADERS.add(0, loader);
+        if (loader != null && !IMAGE_LOADERS.contains(loader)) {
+            IMAGE_LOADERS.addFirst(loader);
         }
     }
 
@@ -248,12 +249,12 @@ public final class ImageUtil {
      * @return The image if possible, a placeholder image otherwise
      */
     public static Image loadImageFromFile(String fileName) {
-        if (null == fileName) {
+        if (fileName == null) {
             return failStandardImage();
         }
         for (ImageLoader loader : IMAGE_LOADERS) {
             Image img = loader.loadImage(fileName);
-            if (null != img) {
+            if (img != null) {
                 return img;
             }
         }
@@ -338,7 +339,7 @@ public final class ImageUtil {
          * @return {@link Coords} parsed.
          */
         protected @Nullable Coords parseCoords(@Nullable String coords) {
-            if (null == coords || coords.isEmpty()) {
+            if (coords == null || coords.isEmpty()) {
                 return null;
             }
 
@@ -380,7 +381,7 @@ public final class ImageUtil {
             Coords start = parseCoords(coords.substring(0, coordsSplitter));
             Coords size = parseCoords(coords.substring(coordsSplitter + 1));
 
-            if ((null == start) || (null == size) || (0 == size.getX()) || (0 == size.getY())) {
+            if ((start == null) || (size == null) || (0 == size.getX()) || (0 == size.getY())) {
                 return null;
             }
 
@@ -394,7 +395,7 @@ public final class ImageUtil {
             LOGGER.info("Loading atlas: {}", baseFile);
             Image base = Toolkit.getDefaultToolkit().getImage(baseFile.getPath());
 
-            if (null == base) {
+            if (base == null) {
                 return null;
             }
 
@@ -451,7 +452,7 @@ public final class ImageUtil {
                 } else {
                     start = parseCoords(coords.substring(0, coordsSplitter));
                     size = parseCoords(coords.substring(coordsSplitter + 1));
-                    if ((null == start) || (null == size) || (0 == size.getX()) || (0 == size.getY())) {
+                    if ((start == null) || (size == null) || (0 == size.getX()) || (0 == size.getY())) {
                         return null;
                     }
                     // If we don't have any negative values, this entry isn't doing any image

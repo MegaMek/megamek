@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2005 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2016-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2016-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -43,6 +43,7 @@ import megamek.common.equipment.Engine;
 import megamek.common.equipment.EquipmentType;
 import megamek.common.equipment.MiscType;
 import megamek.common.equipment.WeaponType;
+import megamek.common.equipment.enums.MiscTypeFlag;
 import megamek.common.loaders.MekSummary;
 import megamek.common.units.Aero;
 import megamek.common.units.EntityMovementMode;
@@ -72,6 +73,8 @@ import megamek.common.weapons.missiles.MMLWeapon;
 import megamek.common.weapons.missiles.rocketLauncher.RLWeapon;
 import megamek.common.weapons.mortars.MekMortarWeapon;
 import megamek.common.weapons.ppc.clan.CLPlasmaCannon;
+import megamek.common.weapons.ppc.innerSphere.ISHeavyPlasmaRifle;
+import megamek.common.weapons.ppc.innerSphere.ISLightPlasmaRifle;
 import megamek.common.weapons.ppc.innerSphere.ISPlasmaRifle;
 import megamek.common.weapons.srms.SRMWeapon;
 import megamek.common.weapons.srms.StreakSRMWeapon;
@@ -175,6 +178,7 @@ public class ModelRecord extends AbstractUnitRecord {
     /**
      * @return true, if unit is base IS tech and mounts Clan tech equipment
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public boolean isMixedISTech() {
         return mixedTech;
     }
@@ -202,6 +206,7 @@ public class ModelRecord extends AbstractUnitRecord {
      *
      * @return true, if unit contains both primitive and advanced tech
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public boolean isRetroTech() {
         return retroTech;
     }
@@ -252,6 +257,7 @@ public class ModelRecord extends AbstractUnitRecord {
      *
      * @return between zero (none) and 1.0 (all weapons)
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public double getArtilleryProportion() {
         return artilleryBVProportion;
     }
@@ -279,6 +285,7 @@ public class ModelRecord extends AbstractUnitRecord {
      *
      * @return between zero (none) and 1.0 (all weapons)
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public double getSRProportion() {
         return srBVProportion;
     }
@@ -321,6 +328,7 @@ public class ModelRecord extends AbstractUnitRecord {
      *
      * @return true if unit has remote drone operation equipment
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public boolean isRemoteDrone() {
         return remoteDrone;
     }
@@ -330,6 +338,7 @@ public class ModelRecord extends AbstractUnitRecord {
      *
      * @return true if unit has robotic operations system
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public boolean isRobotDrone() {
         return robotDrone;
     }
@@ -375,6 +384,7 @@ public class ModelRecord extends AbstractUnitRecord {
         return excludedFactions.contains(checkFaction.getKey());
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public boolean factionIsExcluded(String faction, String subfaction) {
         if (subfaction == null) {
             return excludedFactions.contains(faction);
@@ -404,6 +414,7 @@ public class ModelRecord extends AbstractUnitRecord {
         magClamp = flag;
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public boolean getAntiMek() {
         return canAntiMek;
     }
@@ -510,7 +521,7 @@ public class ModelRecord extends AbstractUnitRecord {
 
             // EquipmentType.get is throwing an NPE intermittently, and the only possibility
             // I can see is that there is a null equipment name.
-            if (null == unitData.getEquipmentNames().get(i)) {
+            if (unitData.getEquipmentNames().get(i) == null) {
                 logger.error("RATGenerator ModelRecord encountered null equipment name" +
                       " in MekSummary for {}, index {}", unitData.getName(), i);
                 continue;
@@ -593,6 +604,8 @@ public class ModelRecord extends AbstractUnitRecord {
                     if (eq instanceof FlamerWeapon ||
                           eq instanceof BAFlamerWeapon ||
                           eq instanceof ISPlasmaRifle ||
+                          eq instanceof ISLightPlasmaRifle ||
+                          eq instanceof ISHeavyPlasmaRifle ||
                           eq instanceof CLPlasmaCannon) {
                         incendiary = true;
                     }
@@ -669,7 +682,7 @@ public class ModelRecord extends AbstractUnitRecord {
                       eq.hasFlag((MiscType.F_MASC))) {
                     losTech = true;
                 }
-                if (eq.hasFlag(MiscType.F_CLUB)) {
+                if (eq.hasFlag(MiscType.F_CLUB) || eq.hasFlag(MiscType.F_SHIELD)) {
                     shortRangeBV += unitData.getTons() * 0.3;
                     totalWeaponBV += unitData.getTons() * 0.3;
                 }
@@ -716,6 +729,10 @@ public class ModelRecord extends AbstractUnitRecord {
                 if (eq.hasFlag(MiscType.F_SPACE_ADAPTATION)) {
                     roles.add(MissionRole.MARINE);
                 }
+                // Add the umbrella ENGINEER role plus any specific engineer facet (bridging,
+                // demolition, fieldworks, minesweeping) implied by carried engineering equipment.
+                addEngineerRoles(eq, roles);
+                addDroneRole(eq, roles);
                 // Save a bit of time, anything introduced after this date is assumed to be
                 // advanced
                 if (!losTech && (eq.getIntroductionDate() >= 3067)) {
@@ -747,6 +764,92 @@ public class ModelRecord extends AbstractUnitRecord {
         primitive = basePrimitive && !losTech && !clan;
         retroTech = basePrimitive && (losTech || clan);
 
+    }
+
+    /**
+     * Adds the {@link MissionRole#DRONE} role to a drone or a drone carrier. A drone runs on a drone operating system
+     * or a smart robotic control system; a carrier mounts a drone carrier control system. Both are kept out of
+     * generated forces unless drones are asked for. Units the equipment misses can be tagged {@code drone} in the year
+     * files.
+     *
+     * @param equipment a single piece of the unit's equipment
+     * @param roles     the role set to add the drone role to
+     */
+    static void addDroneRole(EquipmentType equipment, Set<MissionRole> roles) {
+        boolean isRemoteDrone = equipment.hasFlag(MiscTypeFlag.F_DRONE_OPERATING_SYSTEM);
+        boolean isRoboticDrone = equipment.hasFlag(MiscTypeFlag.F_SRCS) || equipment.hasFlag(MiscTypeFlag.F_SASRCS);
+        boolean isDroneCarrier = equipment.hasFlag(MiscTypeFlag.F_DRONE_CARRIER_CONTROL);
+        if (isRemoteDrone || isRoboticDrone || isDroneCarrier) {
+            roles.add(MissionRole.DRONE);
+        }
+    }
+
+    /**
+     * Adds the umbrella {@link MissionRole#ENGINEER} role, plus any specific combat engineer facet, based on engineering
+     * equipment carried by the unit. Facets are additive: a unit that mounts a bridge layer, for example, gains both
+     * {@code ENGINEER} and {@code BRIDGE_LAYER}. Infantry engineer specializations are covered here as well, because
+     * they are implemented as carried equipment (vibro-shovel for trench/fieldworks, demolition charge, infantry bridge
+     * kit, and minesweeper).
+     *
+     * <p>Firefighting is intentionally not derived here. Firefighting sprayers are dual-use (they may instead carry
+     * incendiary or other fluids), so {@link MissionRole#FIREFIGHTER} is left to explicit data tagging to avoid false
+     * positives.</p>
+     *
+     * @param equipment a single piece of the unit's equipment to inspect for engineering capability
+     * @param roles     the role set to add any derived engineer roles to
+     */
+    static void addEngineerRoles(EquipmentType equipment, Set<MissionRole> roles) {
+        boolean isEngineerEquipment = false;
+
+        // Bridging: vehicle/Mek bridge layers and the infantry bridge kit
+        if (equipment.hasFlag(MiscTypeFlag.F_LIGHT_BRIDGE_LAYER)
+              || equipment.hasFlag(MiscTypeFlag.F_MEDIUM_BRIDGE_LAYER)
+              || equipment.hasFlag(MiscTypeFlag.F_HEAVY_BRIDGE_LAYER)
+              || equipment.hasFlag(MiscTypeFlag.S_BRIDGE_KIT)) {
+            roles.add(MissionRole.BRIDGE_LAYER);
+            isEngineerEquipment = true;
+        }
+
+        // Fieldworks / earthmoving: bulldozer, backhoe, mining drill, and the infantry vibro-shovel
+        if (equipment.hasFlag(MiscTypeFlag.F_BULLDOZER)
+              || equipment.hasFlag(MiscTypeFlag.S_BACKHOE)
+              || equipment.hasFlag(MiscTypeFlag.S_MINING_DRILL)
+              || equipment.hasFlag(MiscTypeFlag.S_VIBRO_SHOVEL)) {
+            roles.add(MissionRole.FIELDWORKS);
+            isEngineerEquipment = true;
+        }
+
+        // Demolition / breaching: wrecking ball, rock cutter, pile driver, and the infantry demolition charge
+        if (equipment.hasFlag(MiscTypeFlag.S_WRECKING_BALL)
+              || equipment.hasFlag(MiscTypeFlag.S_ROCK_CUTTER)
+              || equipment.hasFlag(MiscTypeFlag.S_PILE_DRIVER)
+              || equipment.hasFlag(MiscTypeFlag.S_DEMOLITION_CHARGE)) {
+            roles.add(MissionRole.DEMOLITION);
+            isEngineerEquipment = true;
+        }
+
+        // Mine clearance: the vehicle minesweeper and the infantry/battle armor minesweeper
+        if (equipment.hasFlag(MiscTypeFlag.F_MINESWEEPER)
+              || equipment.hasFlag(MiscTypeFlag.S_MINESWEEPER)) {
+            roles.add(MissionRole.MINESWEEPER);
+            isEngineerEquipment = true;
+        }
+
+        // General engineering/industrial work tools that mark a unit as an engineer without implying a
+        // specific specialization: recovery (salvage arm, lift hoist), fabrication (spot welder), and
+        // cutting/clearing (chainsaw, dual saw, combine).
+        if (equipment.hasFlag(MiscTypeFlag.F_SALVAGE_ARM)
+              || equipment.hasFlag(MiscTypeFlag.F_LIFT_HOIST)
+              || equipment.hasFlag(MiscTypeFlag.S_SPOT_WELDER)
+              || equipment.hasFlag(MiscTypeFlag.S_CHAINSAW)
+              || equipment.hasFlag(MiscTypeFlag.S_DUAL_SAW)
+              || equipment.hasFlag(MiscTypeFlag.S_COMBINE)) {
+            isEngineerEquipment = true;
+        }
+
+        if (isEngineerEquipment) {
+            roles.add(MissionRole.ENGINEER);
+        }
     }
 
     /**
@@ -859,6 +962,7 @@ public class ModelRecord extends AbstractUnitRecord {
      *
      * @return true if unit contains primitive basic equipment
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     private boolean unitHasPrimitiveTech(MekSummary unitData) {
 
         // Some unit types will not be built with primitive technology
@@ -1082,7 +1186,10 @@ public class ModelRecord extends AbstractUnitRecord {
             }
         } else if (checkWeapon instanceof CLBAMGBearhunterSuperheavy) {
             return extremelyEffective;
-        } else if (checkWeapon instanceof ISPlasmaRifle ||
+        } else if (checkWeapon instanceof ISPlasmaRifle
+              || checkWeapon instanceof ISLightPlasmaRifle
+              || checkWeapon instanceof ISHeavyPlasmaRifle
+              ||
               checkWeapon instanceof CLPlasmaCannon) {
             return veryEffective;
         } else if (checkWeapon instanceof ISPulseLaserSmall ||

@@ -36,8 +36,8 @@ package megamek.common;
 import java.util.ArrayList;
 import java.util.List;
 
+import jakarta.annotation.Nullable;
 import megamek.client.ui.Messages;
-import megamek.common.annotations.Nullable;
 import megamek.common.board.Board;
 import megamek.common.board.BoardHelper;
 import megamek.common.board.BoardLocation;
@@ -65,10 +65,10 @@ import megamek.server.SmokeCloud;
  * Keeps track of the cumulative effects of intervening terrain on LOS.
  *
  * <p><b>Diagnostic logging:</b> This class has extensive DEBUG-level logging for LOS calculations.
- * To enable it, set the log level for {@code megamek.common.LosEffects} to DEBUG in the logging
- * configuration. This will log: the LOS rule set in use, attacker/target positions and heights,
- * per-hex terrain accumulation (woods, smoke, buildings), and the final blocking decision with
- * all accumulated modifier totals. Useful for diagnosing LOS discrepancies in bug reports.</p>
+ * To enable it, set the log level for {@code megamek.common.LosEffects} to DEBUG in the logging configuration. This
+ * will log: the LOS rule set in use, attacker/target positions and heights, per-hex terrain accumulation (woods, smoke,
+ * buildings), and the final blocking decision with all accumulated modifier totals. Useful for diagnosing LOS
+ * discrepancies in bug reports.</p>
  *
  * @author Ben
  * @since October 14, 2002, 11:19 PM
@@ -85,6 +85,15 @@ public class LosEffects {
         public boolean targetUnderWater;
         public boolean targetInWater;
         public boolean targetOnLand;
+        /**
+         * The attacker is a hovercraft riding on the water surface. It counts as "in water" for torpedo depth, but
+         * it is above the water for line of sight to a submerged unit (TW p.102).
+         */
+        public boolean attHoverOnWater;
+        /**
+         * The target is a hovercraft riding on the water surface; see {@link #attHoverOnWater}.
+         */
+        public boolean targetHoverOnWater;
         public boolean targetLowAlt = false;
         public boolean underWaterCombat;
         public boolean lowAltitude = false;
@@ -140,6 +149,13 @@ public class LosEffects {
     public static final int DAMAGABLE_COVER_DROPSHIP = 0x1;
     public static final int DAMAGABLE_COVER_BUILDING = 0x2;
 
+    /**
+     * Height in levels that an erupting geyser's plume rises above its hex. Per TacOps, an erupting geyser blocks line
+     * of sight as ultra-heavy woods, which rises three levels above the hex. Shared with the LOS Ruler/diagram so the
+     * UI cannot drift out of sync with the rule. The erupting terrain level itself is {@link Terrains#GEYSER_LVL_ACTIVE}.
+     */
+    public static final int GEYSER_PLUME_HEIGHT = 3;
+
     boolean blocked = false;
     boolean deadZone = false;
     boolean infProtected = false;
@@ -151,6 +167,7 @@ public class LosEffects {
     int heavyWoods = 0;
     int ultraWoods = 0;
     int lightSmoke = 0;
+    int bapReduceSmoke = 0;
     int heavySmoke = 0;
     int screen = 0;
     int softBuildings = 0;
@@ -158,10 +175,12 @@ public class LosEffects {
     int buildingLevelsOrHexes = 0;
     boolean blockedByHill = false;
     boolean blockedByWater = false;
+    boolean shotBlockedByWater = false;
     int targetCover = COVER_NONE; // that means partial cover
     int attackerCover = COVER_NONE; // ditto
     IBuilding thruBldg = null;
     Coords targetLoc;
+    private List<Coords> selectedSplitHexes = List.of();
     /**
      * Indicates if the primary cover is damageable.
      */
@@ -211,6 +230,13 @@ public class LosEffects {
         return targetLoc;
     }
 
+    /**
+     * Returns the split-path hexes selected by the LOS calculation.
+     */
+    public List<Coords> getSelectedSplitHexes() {
+        return selectedSplitHexes;
+    }
+
     public int getMinimumWaterDepth() {
         return minimumWaterDepth;
     }
@@ -244,23 +270,27 @@ public class LosEffects {
         ultraWoods += other.ultraWoods;
         lightSmoke += other.lightSmoke;
         heavySmoke += other.heavySmoke;
+        bapReduceSmoke += other.bapReduceSmoke;
         buildingLevelsOrHexes += other.buildingLevelsOrHexes;
         screen += other.screen;
         softBuildings += other.softBuildings;
         hardBuildings += other.hardBuildings;
         blockedByHill |= other.blockedByHill;
         blockedByWater |= other.blockedByWater;
+        shotBlockedByWater |= other.shotBlockedByWater;
         targetCover |= other.targetCover;
         attackerCover |= other.attackerCover;
-        if ((null != thruBldg) && !thruBldg.equals(other.thruBldg)) {
+        if ((thruBldg != null) && !thruBldg.equals(other.thruBldg)) {
             thruBldg = null;
         }
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public int getPlantedFields() {
         return plantedFields;
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public int getHeavyIndustrial() {
         return heavyIndustrial;
     }
@@ -289,6 +319,8 @@ public class LosEffects {
         return heavySmoke;
     }
 
+    public int getBAPReduceSmoke() { return bapReduceSmoke; }
+
     public int getScreen() {
         return screen;
     }
@@ -313,11 +345,14 @@ public class LosEffects {
         return blockedByWater;
     }
 
+    public boolean isShotBlockedByWater() { return shotBlockedByWater;}
+
     /**
      * Getter for property targetCover.
      *
      * @return Value of property targetCover.
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public boolean isTargetCover() {
         return targetCover >= COVER_LOW_LEFT;
     }
@@ -344,6 +379,7 @@ public class LosEffects {
         return attackerCover >= COVER_LOW_LEFT;
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public int getAttackerCover() {
         return attackerCover;
     }
@@ -381,6 +417,15 @@ public class LosEffects {
     public boolean canSee() {
         // !blocked && (lightWoods + lightSmoke) + ((heavyWoods + heavySmoke) * 2) < 3;
         return hasLoS;
+    }
+
+    /**
+     * @return true if this LOS was blocked by the TacOps dead-zone rule. Set by the engine when a tall
+     *       intervening hill projects a geometric shadow that the lower unit sits inside (see the
+     *       private static dead-zone check called from {@link #calculateLos}).
+     */
+    public boolean isBlockedByDeadZone() {
+        return deadZone;
     }
 
     public static AttackInfo prepLosAttackInfo(Game game, @Nullable Entity ae, @Nullable Entity te, Coords c1,
@@ -525,10 +570,7 @@ public class LosEffects {
             for (final Coords targetPosition : targetPositions) {
                 LosEffects newLos = calculateLOS(game, attacker, target, attackerPosition, targetPosition, boardId,
                       spotting);
-                // is the new one better?
-                if ((bestLOS == null) ||
-                      bestLOS.isBlocked() ||
-                      (newLos.losModifiers(game).getValue() < bestLOS.losModifiers(game).getValue())) {
+                if (isBetterLos(game, bestLOS, newLos)) {
                     bestLOS = newLos;
                 }
             }
@@ -540,6 +582,57 @@ public class LosEffects {
 
         bestLOS.targetLoc = target.getPosition();
         return bestLOS;
+    }
+
+    /**
+     * Calculates LOS from one fixed firing position and height to the best hex of the target. This is for a weapon
+     * that fires from its own spot, such as a weapon on one floor of a building entity. The attacker's position stays
+     * fixed, but a multi-hex target (a grounded DropShip covers seven hexes) is checked at every hex it occupies and
+     * the best line is kept, the same way {@link #calculateLOS(Game, Entity, Targetable, boolean)} does.
+     *
+     * @param game             The current {@link Game}
+     * @param attacker         the attacking entity, which may be {@code null}; the view is then blocked
+     * @param target           the target, which may be {@code null}; the view is then blocked
+     * @param attackerPosition the hex the weapon fires from
+     * @param attackHeight     the height the weapon fires from
+     * @param boardId          the board both positions are on
+     * @param spotting         whether this LOS is for spotting
+     *
+     * @return the best LOS effects from the firing position to any hex of the target
+     */
+    public static LosEffects calculateLOSToBestTargetHex(final Game game, final @Nullable Entity attacker,
+          final @Nullable Targetable target, final @Nullable Coords attackerPosition, final int attackHeight,
+          final int boardId, final boolean spotting) {
+        if (target == null) {
+            return calculateLOS(game, attacker, null, attackerPosition, null, attackHeight, boardId, spotting);
+        }
+        final List<Coords> targetPositions = new ArrayList<>();
+        if (target.getSecondaryPositions().isEmpty()) {
+            targetPositions.add(target.getPosition());
+        } else {
+            targetPositions.addAll(target.getSecondaryPositions().values());
+        }
+
+        LosEffects bestLOS = null;
+        for (final Coords targetPosition : targetPositions) {
+            LosEffects newLos = calculateLOS(game, attacker, target, attackerPosition, targetPosition, attackHeight,
+                  boardId, spotting);
+            if (isBetterLos(game, bestLOS, newLos)) {
+                bestLOS = newLos;
+            }
+        }
+        bestLOS.targetLoc = target.getPosition();
+        return bestLOS;
+    }
+
+    /**
+     * @return {@code true} if the candidate LOS should replace the best one found so far: there is none yet, the best
+     *       one is blocked, or the candidate has a lower modifier
+     */
+    private static boolean isBetterLos(final Game game, final @Nullable LosEffects bestLos,
+          final LosEffects candidateLos) {
+        return (bestLos == null) || bestLos.isBlocked()
+              || (candidateLos.losModifiers(game).getValue() < bestLos.losModifiers(game).getValue());
     }
 
     public static LosEffects calculateLOS(final Game game, final @Nullable Entity attacker,
@@ -697,6 +790,10 @@ public class LosEffects {
         ai.targetUnderWater = targetUnderWater;
         ai.targetInWater = targetInWater;
         ai.targetOnLand = targetOnLand;
+        ai.attHoverOnWater = attackerInWater && attacker.getMovementMode().isHover();
+        ai.targetHoverOnWater = targetInWater
+              && (target instanceof Entity targetUnit)
+              && targetUnit.getMovementMode().isHover();
         ai.underWaterCombat = targetUnderWater || attackerUnderWater;
         // Handle minimum water depth.
         // Applies to Torpedoes.
@@ -803,26 +900,29 @@ public class LosEffects {
             los.targetLoc = ai.targetPos;
             return los;
         }
-        if ((ai.attOnLand && ai.targetUnderWater) || (ai.attUnderWater && ai.targetOnLand)) {
+        if (Game.rulesManager.getRulesUnderwater().waterBlocksLOS() && crossesWaterSurface(ai)) {
+            logger.debug("LOS blocked by the water surface: attacker underwater:{} hover on water:{} | "
+                        + "target underwater:{} hover on water:{}",
+                  ai.attUnderWater, ai.attHoverOnWater, ai.targetUnderWater, ai.targetHoverOnWater);
             LosEffects los = new LosEffects();
             los.blocked = true;
             los.hasLoS = false;
             los.blockedByWater = true;
+            los.shotBlockedByWater = true;
             los.targetLoc = ai.targetPos;
             return los;
         }
 
-        if (game.getOptions().booleanOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_DEAD_ZONES) && isDeadZone(game,
+            if (game.getOptions().booleanOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_DEAD_ZONES) && isDeadZone(game,
               ai)) {
-            LosEffects los = new LosEffects();
-            los.blocked = true;
-            los.blockedByHill = true;
-            los.deadZone = true;
-            los.hasLoS = false;
-            los.targetLoc = ai.targetPos;
-            return los;
-        }
-
+                LosEffects los = new LosEffects();
+                los.blocked = true;
+                los.blockedByHill = true;
+                los.deadZone = true;
+                los.hasLoS = false;
+                los.targetLoc = ai.targetPos;
+                return los;
+            }
         boolean diagramLos = game.getOptions().booleanOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_LOS1);
         boolean partialCover = game.getOptions().booleanOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_PARTIAL_COVER);
         double degree = ai.attackPos.degree(ai.targetPos);
@@ -832,6 +932,11 @@ public class LosEffects {
         } else {
             finalLoS = LosEffects.losStraight(game, ai, diagramLos, partialCover);
         }
+
+        // TacOps: a unit standing in an erupting geyser cannot be seen into (or out of) its own
+        // hex, treated as ultra-heavy woods. losForCoords() ignores the attacker's and target's
+        // own hexes, so those endpoints are handled here.
+        addEruptingGeyserEndpointBlock(game, ai, finalLoS);
 
         finalLoS.hasLoS = !finalLoS.blocked &&
               (finalLoS.screen < 1) &&
@@ -859,6 +964,50 @@ public class LosEffects {
 
         finalLoS.targetLoc = ai.targetPos;
         return finalLoS;
+    }
+
+    /**
+     * Applies the TacOps erupting-geyser line-of-sight block to the attacker's and target's own hexes.
+     *
+     * <p>An erupting geyser is treated as ultra-heavy woods for the purpose of determining line of sight into or
+     * through its hex. {@link #losForCoords} ignores the attacker's and target's own hexes, so a unit standing in an
+     * erupting geyser is handled here: if its absolute height is below the top of the plume, it is engulfed and line of
+     * sight is blocked.</p>
+     *
+     * @param game the current game
+     * @param ai   the attack info describing attacker and target positions and heights
+     * @param los  the line-of-sight effects to update
+     */
+    private static void addEruptingGeyserEndpointBlock(Game game, AttackInfo ai, LosEffects los) {
+        if (ai.underWaterCombat) {
+            return;
+        }
+        if (isEngulfedByEruptingGeyser(game, ai.boardId, ai.attackPos, ai.attackAbsHeight) ||
+              isEngulfedByEruptingGeyser(game, ai.boardId, ai.targetPos, ai.targetAbsHeight)) {
+            los.ultraWoods++;
+        }
+    }
+
+    /**
+     * Determines whether a unit at the given position and absolute height is engulfed by an erupting geyser, treating
+     * the geyser plume as ultra-heavy woods rising {@link #GEYSER_PLUME_HEIGHT} levels above the hex.
+     *
+     * @param game      the current game
+     * @param boardId   the board the position is on
+     * @param pos       the hex to check, or null if the unit has no position
+     * @param absHeight the absolute height of the unit in that hex
+     *
+     * @return true if an erupting geyser occupies the hex and its plume rises above the unit
+     */
+    private static boolean isEngulfedByEruptingGeyser(Game game, int boardId, @Nullable Coords pos, int absHeight) {
+        if ((pos == null) || !game.getBoard(boardId).contains(pos)) {
+            return false;
+        }
+        Hex hex = game.getBoard(boardId).getHex(pos);
+        if (hex.terrainLevel(Terrains.GEYSER) != Terrains.GEYSER_LVL_ACTIVE) {
+            return false;
+        }
+        return (hex.getLevel() + GEYSER_PLUME_HEIGHT) > absHeight;
     }
 
     /**
@@ -1002,20 +1151,38 @@ public class LosEffects {
         if ((targetCover != COVER_NONE) && !targetIsOversized) {
             if (game.getOptions().booleanOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_PARTIAL_COVER)) {
                 if ((targetCover == COVER_75LEFT) || (targetCover == COVER_75RIGHT)) {
-                    modifiers.addModifier(1, "target has 75% cover");
+                    modifiers.addModifier(partialCoverModifier(game), "target has 75% cover");
                 } else if (targetCover >= COVER_HORIZONTAL) {
-                    modifiers.addModifier(1, "target has 50% cover");
+                    modifiers.addModifier(partialCoverModifier(game), "target has 50% cover");
                 } else {
                     // no bth mod for 25% cover
-                    modifiers.addModifier(0, "target has 25% cover");
+                    modifiers.addModifier(partialCoverModifier(game), "target has 25% cover");
                 }
             } else {
-                modifiers.addModifier(1, "target has partial cover");
+                modifiers.addModifier(partialCoverModifier(game),
+                      Messages.getString("WeaponAttackAction.AeTargetHasPartialCover"));
                 modifiers.setHitTable(ToHitData.HIT_PARTIAL_COVER);
             }
         }
 
         return modifiers;
+    }
+
+    /**
+     * @param game the game, for the partial cover option
+     *
+     * @return the to-hit modifier {@link #losModifiers(Game, int, boolean)} applies for the target's partial cover
+     */
+    public int partialCoverModifier(Game game) {
+        if ((targetCover == COVER_NONE) || targetIsOversized) {
+            return 0;
+        }
+        if (game.getOptions().booleanOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_PARTIAL_COVER)) {
+            // no bth mod for 25% cover
+            return ((targetCover == COVER_75LEFT) || (targetCover == COVER_75RIGHT)
+                  || (targetCover >= COVER_HORIZONTAL)) ? 1 : 0;
+        }
+        return 1;
     }
 
     /**
@@ -1038,7 +1205,7 @@ public class LosEffects {
               Compute.isInBuilding(game,
                     ai.attackAbsHeight - game.getHex(ai.attackPos, ai.boardId).getLevel(),
                     ai.attackPos, ai.boardId)) {
-            los.setThruBldg(game.getBoard(ai.boardId).getBuildingAt(in.get(0)));
+            los.setThruBldg(game.getBoard(ai.boardId).getBuildingAt(in.getFirst()));
             // elevation differences count as building hexes passed through
             los.buildingLevelsOrHexes += (Math.abs((ai.attackAbsHeight - ai.attackHeight) -
                   (ai.targetAbsHeight - ai.targetHeight)));
@@ -1052,13 +1219,37 @@ public class LosEffects {
             los.blocked = true;
         }
 
+        if (!Game.rulesManager.getRulesUnderwater().waterBlocksLOS() && crossesWaterSurface(ai)) {
+            los.shotBlockedByWater = true;
+        }
+
         // Infantry inside a building can only be
         // targeted by units in the same building.
-        if (ai.targetInfantry && targetInBuilding && (null == los.getThruBldg())) {
+        if (ai.targetInfantry && targetInBuilding && (los.getThruBldg() == null)){
             los.infProtected = true;
         }
 
         return los;
+    }
+
+    /**
+     * Returns {@code true} when the line runs between a submerged unit and a unit above the water surface.
+     * <p>
+     * TW p.102: units above the water, such as hovercraft, never have LOS to a submerged unit, even in the same
+     * hex. Core p.62 forbids attacks across the water line in the same way. A hovercraft riding on the water counts
+     * as above it. A surface naval vessel, a WiGE landed on the water (treated as a naval vessel, TW p.55) and a Mek
+     * standing in Depth 1 water stay "in water" and keep their LOS to submerged units (Underwater Line of Sight
+     * Table, TW p.108).
+     * </p>
+     *
+     * @param ai the attack info with its water flags set
+     *
+     * @return {@code true} if the water surface lies between the attacker and the target
+     */
+    static boolean crossesWaterSurface(AttackInfo ai) {
+        boolean attackerAboveWater = ai.attOnLand || ai.attHoverOnWater;
+        boolean targetAboveWater = ai.targetOnLand || ai.targetHoverOnWater;
+        return (attackerAboveWater && ai.targetUnderWater) || (ai.attUnderWater && targetAboveWater);
     }
 
     /**
@@ -1092,7 +1283,7 @@ public class LosEffects {
               Compute.isInBuilding(game,
                     ai.attackAbsHeight - game.getHex(ai.attackPos, ai.boardId).getLevel(),
                     ai.attackPos, ai.boardId)) {
-            los.setThruBldg(game.getBoard(ai.boardId).getBuildingAt(in.get(0)));
+            los.setThruBldg(game.getBoard(ai.boardId).getBuildingAt(in.getFirst()));
             // elevation differences count as building hexes passed through
             los.buildingLevelsOrHexes += (Math.abs((ai.attackAbsHeight - ai.attackHeight) -
                   (ai.targetAbsHeight - ai.targetHeight)));
@@ -1101,6 +1292,10 @@ public class LosEffects {
         // add non-divided line segments
         for (int i = 3; i < in.size() - 2; i += 3) {
             los.add(losForCoords(game, ai, in.get(i), los.getThruBldg(), diagramLoS, partialCover));
+        }
+
+        if (!Game.rulesManager.getRulesUnderwater().waterBlocksLOS() && crossesWaterSurface(ai)) {
+            los.shotBlockedByWater = true;
         }
 
         if ((ai.minimumWaterDepth < 1) && ai.underWaterCombat) {
@@ -1127,9 +1322,9 @@ public class LosEffects {
             // Infantry inside a building can only be
             // targeted by units in the same building.
             if (ai.targetInfantry && targetInBuilding) {
-                if (null == leftLos.getThruBldg()) {
+                if (leftLos.getThruBldg() == null){
                     leftLos.infProtected = true;
-                } else if (null == rightLos.getThruBldg()) {
+                } else if (rightLos.getThruBldg() == null){
                     rightLos.infProtected = true;
                 }
             }
@@ -1255,11 +1450,17 @@ public class LosEffects {
         // Determine whether left or right is worse and update los with it
         int lVal = totalLeftLos.losModifiers(game).getValue();
         int rVal = totalRightLos.losModifiers(game).getValue();
-        if ((lVal > rVal) || ((lVal == rVal) && totalLeftLos.isAttackerCover())) {
+        boolean useLeftPath = (lVal > rVal) || ((lVal == rVal) && totalLeftLos.isAttackerCover());
+        if (useLeftPath) {
             los.add(totalLeftLos);
         } else {
             los.add(totalRightLos);
         }
+        List<Coords> selectedSplitHexes = new ArrayList<>();
+        for (int i = 1; i < in.size() - 2; i += 3) {
+            selectedSplitHexes.add(in.get(useLeftPath ? i : i + 1));
+        }
+        los.selectedSplitHexes = List.copyOf(selectedSplitHexes);
         return los;
     }
 
@@ -1354,11 +1555,11 @@ public class LosEffects {
         boolean coveredByDropship = false;
         Entity coveringDropship = null;
 
-        if ((null == los.getThruBldg()) && hex.containsTerrain(Terrains.BLDG_ELEV)) {
+        if ((los.getThruBldg() == null) &&hex.containsTerrain(Terrains.BLDG_ELEV)){
             bldgEl = hex.terrainLevel(Terrains.BLDG_ELEV);
         }
 
-        if ((null == los.getThruBldg()) &&
+        if ((los.getThruBldg() == null) &&
               hex.containsTerrain(Terrains.FUEL_TANK_ELEV) &&
               hex.terrainLevel(Terrains.FUEL_TANK_ELEV) > bldgEl) {
             bldgEl = hex.terrainLevel(Terrains.FUEL_TANK_ELEV);
@@ -1524,6 +1725,8 @@ public class LosEffects {
                           ((terrainEl > ai.attackAbsHeight) && attackerAdjacent) ||
                           ((terrainEl > ai.targetAbsHeight) && targetAdjacent);
                 }
+
+                int smokeModifier = 0;
                 if (affectsLos) {
                     // smoke and woods stack for LOS so check them both
                     switch (hex.terrainLevel(Terrains.SMOKE)) {
@@ -1533,12 +1736,18 @@ public class LosEffects {
                         case SmokeCloud.SMOKE_CHAFF_LIGHT:
                         case SmokeCloud.SMOKE_GREEN:
                             los.lightSmoke++;
+                            smokeModifier = 1;
                             logger.debug("    -> {} counted as LIGHT SMOKE (2-level check)", coords);
                             break;
                         case SmokeCloud.SMOKE_HEAVY:
                             los.heavySmoke++;
+                            smokeModifier = 2;
                             logger.debug("    -> {} counted as HEAVY SMOKE (2-level check)", coords);
                             break;
+                    }
+                    Entity attacker = game.getEntity(ai.attackerId);
+                    if (attacker != null && attacker.hasBAP(true) && ai.attackPos.distance(coords) <= attacker.getBAPRange()) {
+                        los.bapReduceSmoke += smokeModifier;
                     }
                     // Check woods/jungle
                     if ((woodsLevel == 1) || (jungleLevel == 1)) {
@@ -1567,6 +1776,23 @@ public class LosEffects {
                     if ((woodsLevel == 3) || (jungleLevel == 3)) {
                         los.ultraWoods++;
                     }
+                }
+            }
+
+            // TacOps: an erupting geyser blocks LOS through its hex, treated as ultra-heavy woods.
+            // The plume rises three levels above the hex level.
+            if (hex.terrainLevel(Terrains.GEYSER) == Terrains.GEYSER_LVL_ACTIVE) {
+                int geyserPlumeEl = hexEl + GEYSER_PLUME_HEIGHT;
+                if (diagramLoS) {
+                    affectsLos = geyserPlumeEl >= losElevation;
+                } else {
+                    affectsLos = (geyserPlumeEl > maxUnitHeight) ||
+                          ((geyserPlumeEl > ai.attackAbsHeight) && attackerAdjacent) ||
+                          ((geyserPlumeEl > ai.targetAbsHeight) && targetAdjacent);
+                }
+                if (affectsLos) {
+                    los.ultraWoods++;
+                    logger.debug("    -> {} counted as ULTRA WOODS (erupting geyser)", coords);
                 }
             }
         }
@@ -1794,9 +2020,9 @@ public class LosEffects {
             // Infantry inside a building can only be
             // targeted by units in the same building.
             if (ai.targetInfantry && targetInBuilding) {
-                if (null == left.getThruBldg()) {
+                if (left.getThruBldg() == null){
                     left.infProtected = true;
-                } else if (null == right.getThruBldg()) {
+                } else if (right.getThruBldg() == null){
                     right.infProtected = true;
                 }
             }

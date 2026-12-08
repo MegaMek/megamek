@@ -33,10 +33,10 @@
 
 package megamek.client.ui.clientGUI.boardview.spriteHandler;
 
+import jakarta.annotation.Nullable;
 import megamek.client.ui.clientGUI.AbstractClientGUI;
 import megamek.client.ui.clientGUI.boardview.BoardView;
 import megamek.client.ui.clientGUI.boardview.sprite.sbf.SBFStepSprite;
-import megamek.common.annotations.Nullable;
 import megamek.common.strategicBattleSystems.SBFMovePath;
 import megamek.common.strategicBattleSystems.SBFMoveStep;
 
@@ -59,10 +59,10 @@ public class MovePathSpriteHandler extends BoardViewSpriteHandler {
         }
 
         for (SBFMoveStep step : movePath.getSteps()) {
-            currentSprites.add(new SBFStepSprite((BoardView) clientGUI.boardViews().get(0), step, movePath));
+            currentSprites.add(new SBFStepSprite((BoardView) clientGUI.boardViews().getFirst(), step, movePath));
         }
 
-        clientGUI.boardViews().get(0).addSprites(currentSprites);
+        clientGUI.boardViews().getFirst().addSprites(currentSprites);
     }
 
     @Override

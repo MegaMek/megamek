@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2017-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2017-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -173,8 +173,10 @@ public class AeroPathUtil {
           int upperBound) {
         Collection<MovePath> paths = new ArrayList<>();
 
-        // sanity check: if we've already done something else with the path, there's no acceleration to be done
-        if (startingPath.length() > 0) {
+        // sanity check: only an empty path, or one holding just the walk-on DEPLOY step, can still change velocity
+        int pathLength = startingPath.length();
+        boolean onlyDeployment = (pathLength == 1) && (startingPath.getLastStep().getType() == MoveStepType.DEPLOY);
+        if ((pathLength > 0) && !onlyDeployment) {
             return paths;
         }
 
@@ -321,7 +323,7 @@ public class AeroPathUtil {
         }
         if (!enemies.isEmpty()) {
             // Calc center of allies _of the enemy_, if possible
-            centroid = PathRanker.calcAllyCenter(enemies.get(0).getId(), enemies, game);
+            centroid = PathRanker.calcAllyCenter(enemies.getFirst().getId(), enemies, game);
             enemyDir = mover.getPosition().direction((centroid != null) ? centroid : game.getBoard().getCenter());
             LOGGER.debug("Enemies are over in {}", ClientCommand.getDirection(enemyDir));
         }
@@ -343,22 +345,22 @@ public class AeroPathUtil {
 
             if (leastLoc != Dropship.LOC_NONE) {
                 // Turn away, turn away, turn away, from enemy!
-                switch (leastLoc) {
-                    case Dropship.LOC_NOSE:
+                dir = switch (leastLoc) {
+                    case Dropship.LOC_NOSE ->
                         // Turn 180, face away from enemy.
-                        dir = (enemyDir + 3) % 6;
-                    case Dropship.LOC_LEFT_WING:
+                          (enemyDir + 3) % 6;
+                    case Dropship.LOC_LEFT_WING ->
                         // Turn left two hex sides.
-                        dir = (enemyDir + 4) % 6;
-                    case Dropship.LOC_RIGHT_WING:
+                          (enemyDir + 4) % 6;
+                    case Dropship.LOC_RIGHT_WING ->
                         // Turn right two hex sides.
-                        dir = (enemyDir + 2) % 6;
-                    case Dropship.LOC_AFT:
-                    case Dropship.LOC_WINGS:
-                    case Dropship.LOC_FUSELAGE:
+                          (enemyDir + 2) % 6;
+                    case Dropship.LOC_AFT, Dropship.LOC_WINGS, Dropship.LOC_FUSELAGE ->
                         // Default is nose to enemy. If this should be different, suggest using NOSE case.
-                        dir = enemyDir;
-                }
+                          enemyDir;
+                    default -> dir;
+                };
+
                 LOGGER.debug("We've taken a lot of damage to our {}", mover.getLocationAbbr(leastLoc));
                 LOGGER.debug("nTurning to the {} to protect ourselves!", ClientCommand.getDirection(dir));
             }

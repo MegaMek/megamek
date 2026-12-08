@@ -38,7 +38,7 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 
-import megamek.common.annotations.Nullable;
+import jakarta.annotation.Nullable;
 import megamek.common.game.Game;
 import megamek.common.units.Entity;
 
@@ -162,6 +162,7 @@ public interface Transporter extends Serializable {
      *
      * @return the number of units loaded
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     default int getNumberLoadedThisTurn() {
         return 0;
     }

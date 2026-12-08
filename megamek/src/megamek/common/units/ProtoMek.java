@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2003, 2004 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2003-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2003-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -55,6 +55,7 @@ import megamek.common.enums.TechRating;
 import megamek.common.equipment.AmmoMounted;
 import megamek.common.equipment.ArmorType;
 import megamek.common.equipment.EquipmentType;
+import megamek.common.equipment.EquipmentTypeLookup;
 import megamek.common.equipment.IArmorState;
 import megamek.common.equipment.ICarryable;
 import megamek.common.equipment.MiscType;
@@ -62,6 +63,7 @@ import megamek.common.equipment.Mounted;
 import megamek.common.equipment.WeaponType;
 import megamek.common.equipment.enums.MiscTypeFlag;
 import megamek.common.exceptions.LocationFullException;
+import megamek.common.game.Game;
 import megamek.common.interfaces.ITechnology;
 import megamek.common.moves.MoveStep;
 import megamek.common.options.OptionsConstants;
@@ -293,6 +295,9 @@ public class ProtoMek extends Entity {
             }
         }
 
+        // Improved Magnetic Pulse (iATM IMP) missile movement reduction (IO IMP rules)
+        mp = Math.max(0, mp - getImpMpReduction());
+
         return Math.max(mp, 0);
     }
 
@@ -416,9 +421,10 @@ public class ProtoMek extends Entity {
     }
 
     @Override
-    protected void addSystemTechAdvancement(CompositeTechLevel ctl) {
+    protected void addSystemTechAdvancement(CompositeTechLevel techLevel) {
         if (interfaceCockpit) {
-            ctl.addComponent(TA_INTERFACE_COCKPIT);
+            techLevel.addComponent(TA_INTERFACE_COCKPIT,
+                  Messages.getString("CompositeTechLevel.component.interfaceCockpit"));
         }
     }
 
@@ -427,12 +433,11 @@ public class ProtoMek extends Entity {
         if (hasWorkingMisc(MiscType.F_ELECTRIC_DISCHARGE_ARMOR) && !edpCharged) {
             for (Mounted<?> misc : getMisc()) {
                 if (misc.getType().hasFlag(MiscType.F_ELECTRIC_DISCHARGE_ARMOR) && misc.curMode().equals("charging")) {
-                    if (edpChargeTurns == 6) {
+                    edpChargeTurns++;
+                    if (edpChargeTurns >= 6) {
                         setEDPCharged(true);
                         misc.setMode("not charging");
                         edpChargeTurns = 0;
-                    } else {
-                        edpChargeTurns++;
                     }
                 }
             }
@@ -481,6 +486,9 @@ public class ProtoMek extends Entity {
                 default:
             }
         }
+
+        // Improved Magnetic Pulse (iATM IMP) missile movement reduction (IO IMP rules)
+        jump = Math.max(0, jump - getImpMpReduction());
 
         return mpCalculationSetting.ignoreGravity() ? jump : Math.min(applyGravityEffectsOnMP(jump), jump);
     }
@@ -653,12 +661,9 @@ public class ProtoMek extends Entity {
         int roll;
 
         if ((aimedLocation != LOC_NONE) && aimingMode.isImmobile()) {
-            roll = Compute.d6(2);
-
-            if ((5 < roll) && (roll < 9)) {
+            if (Game.rulesManager.getRulesTarget().checkAimedLocation()) {
                 return new HitData(aimedLocation, side == ToHitData.SIDE_REAR, true);
             }
-
         }
 
         roll = Compute.d6(2);
@@ -735,6 +740,9 @@ public class ProtoMek extends Entity {
         return false;
     }
 
+    /**
+     * Transferred damage does not trigger a new armor-piercing critical check (TW p.140; Core p.191, errata v0.2).
+     */
     @Override
     public HitData getTransferLocation(HitData hit) {
         return switch (hit.getLocation()) {
@@ -744,7 +752,7 @@ public class ProtoMek extends Entity {
                   hit.getEffect(),
                   hit.hitAimedLocation(),
                   hit.getSpecCritMod(),
-                  hit.getSpecCrit(),
+                  false,
                   hit.isFromFront(),
                   hit.getGeneralDamageType(),
                   hit.glancingMod());
@@ -878,11 +886,11 @@ public class ProtoMek extends Entity {
         }
         super.addEquipment(mounted, loc, rearMounted);
 
-        // ProtoMeks have EI Interface built-in and cannot disable it (IO:AE p.69)
-        // Lock the mode to prevent UI from allowing toggle
+        // ProtoMeks have EI Interface built-in (IO:AE p.69)
+        // Only activate when neural interface rules are enabled; lock mode to prevent UI toggle
         if ((mounted.getType() instanceof MiscType) &&
               mounted.getType().hasFlag(MiscType.F_EI_INTERFACE)) {
-            mounted.setMode(1); // "Initiate enhanced imaging" - always on for ProtoMeks
+            mounted.setModeImmediately(isNeuralInterfaceEnabled() ? MiscType.MODE_EI_ON : Mounted.MODE_OFF);
             mounted.setModeSwitchable(false);
         }
     }
@@ -948,11 +956,6 @@ public class ProtoMek extends Entity {
     }
 
     @Override
-    public int getMaxElevationChange() {
-        return 1;
-    }
-
-    @Override
     public int getMaxElevationDown(int currElevation) {
         // Gliders have a maximum elevation of 12 over the surface terrain.
         if ((currElevation > 0) && (getMovementMode() == EntityMovementMode.WIGE)) {
@@ -1014,7 +1017,7 @@ public class ProtoMek extends Entity {
     @Override
     public void setCrew(Crew p) {
         super.setCrew(p);
-        if (null != p) {
+        if (p != null) {
             getCrew().setPiloting(5, 0);
         }
     }
@@ -1039,27 +1042,70 @@ public class ProtoMek extends Entity {
         return 1 + (weight / 100.0);
     }
 
-    /**
-     * ProtoMeks always have EI built-in per IO:AE p.69. The tracking option only affects whether
-     * EI equipment counts toward tech level (handled in {@code recalculateTechAdvancement}).
-     *
-     * @return always true for ProtoMeks
-     */
     @Override
-    public boolean hasEiCockpit() {
-        return true;
+    public void setGameOptions() {
+        super.setGameOptions();
+        // Update EI Interface equipment mode based on neural interface game option
+        boolean eiEnabled = isNeuralInterfaceEnabled();
+        for (Mounted<?> eiInterface : getEquipment()) {
+            if ((eiInterface.getType() instanceof MiscType) && eiInterface.getType().hasFlag(MiscType.F_EI_INTERFACE)) {
+                eiInterface.setModeImmediately(eiEnabled ? MiscType.MODE_EI_ON : Mounted.MODE_OFF);
+                break;
+            }
+        }
+        // Recalculate tech advancement to pick up EI-related changes
+        recalculateTechAdvancement();
     }
 
     /**
-     * ProtoMeks have EI built-in and always active unless the head is damaged. Unlike other units,
-     * ProtoMek pilots don't need the EI Implant option - they are neurally connected by default
-     * per IO:AE p.69.
+     * ProtoMeks have EI built-in per IO:AE p.69, but BLK files do not include EI Interface equipment. In Full Tracking
+     * mode the EI tech advancement (Experimental) must be added to the composite so that all tech level queries
+     * (year-based, static, etc.) reflect Experimental.
+     */
+    @Override
+    public void recalculateTechAdvancement() {
+        super.recalculateTechAdvancement();
+        if (isNeuralInterfaceFullTracking()) {
+            EquipmentType eiInterface = EquipmentType.get(EquipmentTypeLookup.EI_INTERFACE);
+            if (eiInterface != null) {
+                addTechComponent(eiInterface);
+            }
+        }
+    }
+
+    /**
+     * ProtoMeks in Full Tracking mode are Experimental tech per IO:AE p.69 due to built-in EI. Off and Pilot Only modes
+     * keep ProtoMeks at their base tech level (Standard).
+     */
+    @Override
+    public SimpleTechLevel getStaticTechLevel() {
+        if (isNeuralInterfaceFullTracking()) {
+            return SimpleTechLevel.max(super.getStaticTechLevel(), SimpleTechLevel.EXPERIMENTAL);
+        }
+        return super.getStaticTechLevel();
+    }
+
+    /**
+     * ProtoMeks have EI built-in per IO:AE p.69, but it is only active when neural interface rules are enabled (Pilot
+     * Abilities Only or Full Tracking mode). When Off, ProtoMeks behave as standard TW units.
      *
-     * @return true if head is undamaged, false otherwise
+     * @return true if neural interface rules are enabled, false otherwise
+     */
+    @Override
+    public boolean hasEiCockpit() {
+        return isNeuralInterfaceEnabled();
+    }
+
+    /**
+     * ProtoMeks have EI built-in and always active unless the head is damaged. Unlike other units, ProtoMek pilots
+     * don't need the EI Implant option - they are neurally connected by default per IO:AE p.69. Returns false if neural
+     * interface rules are disabled (Off mode).
+     *
+     * @return true if neural interface is enabled and head is undamaged, false otherwise
      */
     @Override
     public boolean hasActiveEiCockpit() {
-        return (getCritsHit(LOC_HEAD) == 0);
+        return hasEiCockpit() && (getCritsHit(LOC_HEAD) == 0);
     }
 
     @Override
@@ -1103,11 +1149,6 @@ public class ProtoMek extends Entity {
     }
 
     @Override
-    public boolean isNuclearHardened() {
-        return true;
-    }
-
-    @Override
     public void setGrappled(int id, boolean attacker) {
         grappled_id = id;
         isGrappleAttacker = attacker;
@@ -1144,11 +1185,6 @@ public class ProtoMek extends Entity {
     }
 
     @Override
-    public int getTotalCommGearTons() {
-        return 0;
-    }
-
-    @Override
     public PilotingRollData checkSkid(EntityMovementType moveType, Hex prevHex, EntityMovementType overallMoveType,
           MoveStep prevStep, MoveStep currStep, int prevFacing, int curFacing, Coords lastPos, Coords curPos,
           boolean isInfantry, int distance) {
@@ -1162,10 +1198,18 @@ public class ProtoMek extends Entity {
             return new PilotingRollData(getId(), TargetRoll.AUTOMATIC_FAIL, "Landing with destroyed legs.");
         } else if (!getCrew().isActive()) {
             return new PilotingRollData(getId(), TargetRoll.AUTOMATIC_FAIL, "Landing incapacitated pilot.");
-        } else if (getRunMP() < 4) {
-            return new PilotingRollData(getId(), 8, "Forced landing with insufficient thrust.");
         } else {
-            return new PilotingRollData(getId(), 4, "Attempting to land");
+            PilotingRollData roll;
+            if (getRunMP() < 4) {
+                roll = new PilotingRollData(getId(), 8, "Forced landing with insufficient thrust.");
+            } else {
+                roll = new PilotingRollData(getId(), 4, "Attempting to land");
+            }
+
+            if (hasAbility(OptionsConstants.PILOT_WIND_WALKER) && PilotSPAHelper.isWindWalkerValid(this)) {
+                roll.addModifier(-1, "Wind Walker SPA");
+            }
+            return roll;
         }
     }
 
@@ -1235,7 +1279,12 @@ public class ProtoMek extends Entity {
 
     @Override
     public boolean isCrippled() {
-        if ((getCrew() != null) && (getCrew().getHits() >= 4)) {
+        return isCrippled(true);
+    }
+
+    @Override
+    public boolean isCrippled(boolean checkCrew) {
+        if (checkCrew && (getCrew() != null) && (getCrew().getHits() >= 4)) {
             if (PreferenceManager.getClientPreferences().debugOutputOn()) {
                 LOGGER.debug("{} CRIPPLED: Pilot has taken 4+ damage.", getDisplayName());
             }
@@ -1255,17 +1304,17 @@ public class ProtoMek extends Entity {
     }
 
     @Override
-    public boolean isCrippled(boolean checkCrew) {
-        return isCrippled();
+    public boolean isDmgHeavy() {
+        return isDmgHeavy(true);
     }
 
     @Override
-    public boolean isDmgHeavy() {
+    public boolean isDmgHeavy(boolean checkCrew) {
         if (getArmorRemainingPercent() <= 0.25) {
             return true;
         }
 
-        if ((getCrew() != null) && (getCrew().getHits() == 3)) {
+        if (checkCrew && (getCrew() != null) && (getCrew().getHits() == 3)) {
             return true;
         }
 
@@ -1281,11 +1330,16 @@ public class ProtoMek extends Entity {
 
     @Override
     public boolean isDmgModerate() {
+        return isDmgModerate(true);
+    }
+
+    @Override
+    public boolean isDmgModerate(boolean checkCrew) {
         if (getArmorRemainingPercent() <= 0.5) {
             return true;
         }
 
-        if ((getCrew() != null) && (getCrew().getHits() == 2)) {
+        if (checkCrew && (getCrew() != null) && (getCrew().getHits() == 2)) {
             return true;
         }
 
@@ -1301,11 +1355,16 @@ public class ProtoMek extends Entity {
 
     @Override
     public boolean isDmgLight() {
+        return isDmgLight(true);
+    }
+
+    @Override
+    public boolean isDmgLight(boolean checkCrew) {
         if (getArmorRemainingPercent() <= 0.75) {
             return true;
         }
 
-        if ((getCrew() != null) && (getCrew().getHits() == 1)) {
+        if (checkCrew && (getCrew() != null) && (getCrew().getHits() == 1)) {
             return true;
         }
 
@@ -1446,5 +1505,10 @@ public class ProtoMek extends Entity {
     @Override
     public int getRecoveryTime() {
         return 20;
+    }
+
+    @Override
+    public boolean isChassisFamiliarityEligible() {
+        return true;
     }
 }

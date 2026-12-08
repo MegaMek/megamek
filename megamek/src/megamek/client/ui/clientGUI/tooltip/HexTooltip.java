@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2023-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2023-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -36,23 +36,26 @@ import static megamek.client.ui.util.UIUtil.DOT_SPACER;
 import static megamek.client.ui.util.UIUtil.uiWhite;
 
 import java.awt.Point;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Vector;
 import java.util.stream.Collectors;
 
+import jakarta.annotation.Nullable;
 import megamek.client.Client;
 import megamek.client.ui.Messages;
 import megamek.client.ui.clientGUI.GUIPreferences;
 import megamek.client.ui.clientGUI.boardview.BoardView;
 import megamek.client.ui.clientGUI.boardview.sprite.FlareSprite;
 import megamek.client.ui.clientGUI.boardview.sprite.Sprite;
+import megamek.client.ui.panels.phaseDisplay.VictoryHexPropertiesPane;
 import megamek.client.ui.util.KeyCommandBind;
 import megamek.client.ui.util.UIUtil;
 import megamek.common.Hex;
+import megamek.common.IndustrialElevator;
 import megamek.common.Player;
 import megamek.common.ReportMessages;
-import megamek.common.annotations.Nullable;
 import megamek.common.board.Board;
 import megamek.common.board.BoardLocation;
 import megamek.common.board.Coords;
@@ -60,9 +63,13 @@ import megamek.common.enums.BasementType;
 import megamek.common.equipment.FuelTank;
 import megamek.common.equipment.ICarryable;
 import megamek.common.equipment.Minefield;
+import megamek.common.equipment.ObjectiveMarker;
+import megamek.common.equipment.ObjectiveScoringScheme;
 import megamek.common.game.Game;
 import megamek.common.planetaryConditions.IlluminationLevel;
 import megamek.common.units.BuildingTarget;
+import megamek.common.units.ConvInfantry;
+import megamek.common.units.Entity;
 import megamek.common.units.IBuilding;
 import megamek.common.units.Terrains;
 
@@ -208,6 +215,10 @@ public final class HexTooltip {
                             sMinefield += ownerName;
                         }
                         break;
+                    case Minefield.TYPE_TRIPWIRE:
+                    case Minefield.TYPE_PITFALL:
+                    	sMinefield = mf.getName();
+                    	break;
                     default:
                         break;
                 }
@@ -223,7 +234,9 @@ public final class HexTooltip {
         if ((game != null) && !game.getGroundObjects(mcoords).isEmpty()) {
             for (ICarryable groundObject : game.getGroundObjects(mcoords)) {
                 result.append("&nbsp");
-                String groundObj = groundObject.specificName();
+                String groundObj = (groundObject instanceof ObjectiveMarker marker)
+                      ? describeControlPoint(marker, game)
+                      : groundObject.specificName();
                 String attr = String.format("FACE=Dialog COLOR=%s",
                       UIUtil.toColorHexString(GUIP.getUnitToolTipFGColor()));
                 groundObj = UIUtil.tag("FONT", attr, groundObj);
@@ -252,7 +265,56 @@ public final class HexTooltip {
             }
         }
 
+        // Bridge under construction indicator (TO:AUE Bridge-Building Engineers)
+        if (game != null) {
+            appendBridgeBuildInfo(result, game, mcoords, boardId);
+        }
+
         return result.toString();
+    }
+
+    /**
+     * Appends a "bridge under construction (turn X of Y)" line when a Bridge-Building Engineer platoon is raising a
+     * bridge in the given hex, TO:AUE. The build state is read from the synced ConvInfantry entities.
+     *
+     * @param result  the tooltip text being built
+     * @param game    the current game
+     * @param coords  the hex the tooltip describes
+     * @param boardId the board of the hex
+     */
+    private static void appendBridgeBuildInfo(StringBuilder result, Game game, Coords coords, int boardId) {
+        for (Entity entity : game.getEntitiesVector()) {
+            if (!(entity instanceof ConvInfantry convInfantry) || !convInfantry.hasBridgeInProgress()
+                  || (entity.getBoardId() != boardId)
+                  || !coords.equals(convInfantry.getBridgeTargetCoords())) {
+                continue;
+            }
+            int builtTurns = Math.min(convInfantry.getBridgeBuildTurns(), convInfantry.getBridgeBuildRequiredTurns());
+            // Identify the engineer platoon so the player can see who is working the hex
+            String builder = convInfantry.getShortName() + " (ID " + convInfantry.getId() + ")";
+            // Repairing a destroyed section reads differently from raising a new bridge (unofficial repair option)
+            boolean isRepair = convInfantry.isBridgeBuildRepair();
+            String buildInfo;
+            if (convInfantry.isDismantlingBridge()) {
+                // Count the standing structure back down on the build's scale (e.g. 4/6, 3/6, ...)
+                buildInfo = Messages.getString(isRepair ? "BoardView1.Tooltip.BridgeRepairDismantling"
+                            : "BoardView1.Tooltip.BridgeDismantling",
+                      convInfantry.getBridgeDismantleRemaining(), convInfantry.getBridgeBuildRequiredTurns(), builder);
+            } else if (convInfantry.isBridgePaused()) {
+                buildInfo = Messages.getString(isRepair ? "BoardView1.Tooltip.BridgeRepairPaused"
+                            : "BoardView1.Tooltip.BridgePaused",
+                      builtTurns, convInfantry.getBridgeBuildRequiredTurns(), builder);
+            } else {
+                buildInfo = Messages.getString(isRepair ? "BoardView1.Tooltip.BridgeRepairing"
+                            : "BoardView1.Tooltip.BridgeBuilding",
+                      builtTurns, convInfantry.getBridgeBuildRequiredTurns(), builder);
+            }
+            String attr = String.format("FACE=Dialog COLOR=%s",
+                  UIUtil.toColorHexString(GUIP.getUnitToolTipFGColor()));
+            buildInfo = UIUtil.tag("FONT", attr, buildInfo);
+            result.append(buildInfo);
+            result.append("<BR>");
+        }
     }
 
     public static String getBuildingTargetTip(BuildingTarget target, Board board) {
@@ -265,7 +327,7 @@ public final class HexTooltip {
         String fontSizeAttr = String.format("class=%s", GUIP.getUnitToolTipFontSizeMod());
 
         String sBuilding = Messages.getString("BoardView1.Tooltip.Building",
-              mhex.terrainLevel(Terrains.BLDG_ELEV), bldg.toString(), bldg.getCurrentCF(mcoords),
+              structureHeight(mhex), bldg.toString(), bldg.getCurrentCF(mcoords),
               bldg.getArmor(mcoords), bldg.getBasement(mcoords).toString());
 
         if (bldg.getBasementCollapsed(mcoords)) {
@@ -283,13 +345,27 @@ public final class HexTooltip {
         return UIUtil.tag("TABLE", attr, row);
     }
 
+    /**
+     * Returns the height of the structure in the given hex. Bridges and fuel tanks keep their height in their own
+     * terrain (BRIDGE_ELEV, FUEL_TANK_ELEV) rather than BLDG_ELEV; reading BLDG_ELEV for them returns
+     * Terrain.LEVEL_NONE (Integer.MIN_VALUE), which showed as a height of -2,147,483,648.
+     */
+    private static int structureHeight(Hex hex) {
+        if (hex.containsTerrain(Terrains.BRIDGE)) {
+            return hex.terrainLevel(Terrains.BRIDGE_ELEV);
+        } else if (hex.containsTerrain(Terrains.FUEL_TANK)) {
+            return hex.terrainLevel(Terrains.FUEL_TANK_ELEV);
+        }
+        return hex.terrainLevel(Terrains.BLDG_ELEV);
+    }
+
     public static String getOneLineSummary(BuildingTarget target, Board board) {
         String result = "";
         Coords mcoords = target.getPosition();
         IBuilding bldg = board.getBuildingAt(mcoords);
         Hex mhex = board.getHex(mcoords);
         result += Messages.getString("BoardView1.Tooltip.BuildingLine",
-              mhex.terrainLevel(Terrains.BLDG_ELEV),
+              structureHeight(mhex),
               bldg.getCurrentCF(mcoords),
               bldg.getArmor(mcoords));
 
@@ -301,18 +377,22 @@ public final class HexTooltip {
         String fontSizeAttr = String.format("class=%s", GUIP.getUnitToolTipFontSizeMod());
         Coords mcoords = mhex.getCoords();
         String indicator = IlluminationLevel.determineIlluminationLevel(game, boardId, mcoords).getIndicator();
-        String attr = String.format("FACE=Dialog COLOR=%s", UIUtil.toColorHexString(GUIP.getCautionColor()));
-        String illuminated = UIUtil.tag("FONT", attr, " " + indicator);
-        illuminated = DOT_SPACER + illuminated;
 
         String result;
+        // Hex number and level, with the terrain features following inline on the same line (separated by the
+        // dot spacer) so a single-feature hex like a fortified hex reads as one line.
         StringBuilder sTerrain = new StringBuilder(
               Messages.getString(
                     (inAtmosphere) ? "BoardView1.Tooltip.HexAlt" : "BoardView1.Tooltip.Hex",
                     mcoords.getBoardNum(),
                     mhex.getLevel()
-              ) + illuminated + "<BR>"
+              )
         );
+        // Illumination indicator, only when the hex is specially lit (the NONE level has a blank indicator). Bold in
+        // the Terrain FG colour: the Caution yellow it used to have is unreadable on the light Terrain BG.
+        if (!indicator.isBlank()) {
+            sTerrain.append(DOT_SPACER).append(UIUtil.tag("B", "", indicator));
+        }
         // Types that represent Elevations need converting and possibly zeroing if board is in Atmosphere (Low Alt.)
         List<Integer> typesThatNeedAltitudeChecked = List.of(
               Terrains.INDUSTRIAL, Terrains.BLDG_ELEV, Terrains.BRIDGE_ELEV, Terrains.FOLIAGE_ELEV
@@ -328,13 +408,21 @@ public final class HexTooltip {
             String name = Terrains.getDisplayName(terType, ttl);
 
             if (name != null) {
+                if (terType == Terrains.INDUSTRIAL_ELEVATOR) {
+                    int capacityTons = (mhex.getTerrain(terType).getExits() & IndustrialElevator.CAPACITY_MASK)
+                          * IndustrialElevator.CAPACITY_MULTIPLIER;
+                    name += " (" + Messages.getString("BoardView1.Tooltip.IndustrialElevatorCapacity", capacityTons)
+                          + ")";
+                }
                 String msg_tf = Messages.getString("BoardView1.Tooltip.TF");
                 name += (tf > 0) ? " (" + msg_tf + ": " + tf + ')' : "";
-                sTerrain.append(name).append("<BR>");
+                sTerrain.append(DOT_SPACER).append(name);
             }
         }
+        sTerrain.append("<BR>");
 
-        attr = String.format("FACE=Dialog COLOR=%s", UIUtil.toColorHexString(GUIP.getUnitToolTipTerrainFGColor()));
+        String attr = String.format("FACE=Dialog COLOR=%s",
+              UIUtil.toColorHexString(GUIP.getUnitToolTipTerrainFGColor()));
         result = UIUtil.tag("FONT", attr, sTerrain.toString());
         result = UIUtil.tag("span", fontSizeAttr, result);
 
@@ -370,8 +458,8 @@ public final class HexTooltip {
             sTerrain += Messages.getString("BoardView1.Tooltip.SensorsHexNotInRange1");
             String tmp = Messages.getString("BoardView1.Tooltip.SensorsHexNotInRange2");
 
-            String attr = String.format("FACE=Dialog COLOR=%s", UIUtil.toColorHexString(GUIP.getWarningColor()));
-            sTerrain += UIUtil.tag("FONT", attr, tmp);
+            // Bold in the Terrain FG colour: this line sits on the light Terrain BG, where Warning red is unreadable
+            sTerrain += UIUtil.tag("B", "", tmp);
             sTerrain += Messages.getString("BoardView1.Tooltip.SensorsHexNotInRange3");
         }
 
@@ -491,4 +579,77 @@ public final class HexTooltip {
     }
 
     private HexTooltip() {}
+
+    /**
+     * Describes a control point for the hex tooltip: who placed it, who holds it now, what it is worth, how
+     * far along it is, and what its scheme asks of the players - the same wording the setup pane shows, so
+     * a point explains itself the same way wherever it is read. Both sides matter and are different things:
+     * who placed a Defend or Capture point decides who can score from it, while who holds it is the live
+     * state that changes hands. Without this a marker rendered only as its own name.
+     *
+     * @param marker The control point under the cursor
+     * @param game   The game, for resolving the owning player
+     *
+     * @return The description, as tooltip HTML
+     */
+    /**
+     * @param marker The control point
+     * @param game   The game, for resolving names
+     *
+     * @return who holds the point right now, in words a player reads: the team's members, a player's name,
+     *       or "no one"
+     */
+    private static String currentHolder(ObjectiveMarker marker, Game game) {
+        if (marker.getControllingPlayerId() != ObjectiveMarker.NO_CONTROLLER) {
+            Player holder = game.getPlayer(marker.getControllingPlayerId());
+            return (holder == null) ? Messages.getString("VictoryHex.tooltip.nobody") : holder.getName();
+        }
+        if (marker.getControllingTeam() != ObjectiveMarker.NO_CONTROLLER) {
+            List<String> members = new ArrayList<>();
+            for (Player player : game.getPlayersList()) {
+                if ((player.getTeam() == marker.getControllingTeam()) && !player.isObserver()) {
+                    members.add(player.getName());
+                }
+            }
+            return members.isEmpty() ? "Team " + marker.getControllingTeam() : String.join(", ", members);
+        }
+        return Messages.getString("VictoryHex.tooltip.nobody");
+    }
+
+    private static String describeControlPoint(ObjectiveMarker marker, Game game) {
+        ObjectiveScoringScheme scheme = marker.getScoringScheme();
+        Player owner = game.getPlayer(marker.getOwnerId());
+        StringBuilder description = new StringBuilder("<B>");
+        description.append(marker.generalName()).append("</B>");
+        if (owner != null) {
+            description.append(" &mdash; ").append(Messages.getString("VictoryHex.tooltip.placedBy",
+                  owner.getName()));
+        }
+        if (marker.isDestroyed()) {
+            description.append("<BR>&nbsp;").append(Messages.getString("VictoryHex.tooltip.destroyed"));
+        }
+        description.append("<BR>&nbsp;").append(Messages.getString("VictoryHex.tooltip.heldBy",
+              currentHolder(marker, game)));
+        description.append("<BR>&nbsp;").append(Messages.getString("VictoryHex.tooltip.worth",
+              marker.getVictoryPointValue(), marker.getControlRadius()));
+        String progress = scheme.progressLabel();
+        if (progress != null) {
+            description.append("<BR>&nbsp;").append(Messages.getString("VictoryHex.tooltip.progress",
+                  progress));
+        }
+        // whether a Potential point still needs its scan is public: both sides can see a candidate on the map
+        if (marker.isPotential()) {
+            description.append("<BR>&nbsp;").append(Messages.getString(marker.isConfirmed()
+                  ? "VictoryHex.tooltip.candidateConfirmed" : "VictoryHex.tooltip.candidate"));
+        }
+        // whether a point can be carried or broken is part of what it is, so both sides are told
+        if (marker.isMobile()) {
+            description.append("<BR>&nbsp;").append(Messages.getString("VictoryHex.tooltip.mobile"));
+        }
+        if (marker.isFragile()) {
+            description.append("<BR>&nbsp;").append(Messages.getString("VictoryHex.tooltip.fragile"));
+        }
+        description.append("<BR>&nbsp;").append(VictoryHexPropertiesPane.describeScheme(scheme));
+        return description.toString();
+    }
 }

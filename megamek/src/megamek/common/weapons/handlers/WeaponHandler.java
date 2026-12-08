@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2004-2005 - Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2007-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2007-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -46,6 +46,7 @@ import java.util.Enumeration;
 import java.util.List;
 import java.util.Vector;
 
+import jakarta.annotation.Nullable;
 import megamek.common.Hex;
 import megamek.common.HitData;
 import megamek.common.LosEffects;
@@ -58,16 +59,20 @@ import megamek.common.ToHitData;
 import megamek.common.actions.ArtilleryAttackAction;
 import megamek.common.actions.TeleMissileAttackAction;
 import megamek.common.actions.WeaponAttackAction;
+import megamek.common.actions.compute.ComputeTerrainMods;
 import megamek.common.battleArmor.BattleArmor;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
+import megamek.common.compute.AimedShotLocations;
 import megamek.common.compute.Compute;
 import megamek.common.compute.ComputeArc;
 import megamek.common.compute.ComputeSideTable;
 import megamek.common.enums.AimingMode;
 import megamek.common.enums.GamePhase;
+import megamek.common.enums.HitDamageType;
 import megamek.common.equipment.AmmoMounted;
 import megamek.common.equipment.AmmoType;
+import megamek.common.equipment.ArmorType;
 import megamek.common.equipment.EquipmentType;
 import megamek.common.equipment.Mounted;
 import megamek.common.equipment.WeaponMounted;
@@ -75,11 +80,14 @@ import megamek.common.equipment.WeaponType;
 import megamek.common.game.Game;
 import megamek.common.loaders.EntityLoadingException;
 import megamek.common.options.OptionsConstants;
+import megamek.common.planetaryConditions.AtmosphericTaint;
 import megamek.common.planetaryConditions.PlanetaryConditions;
+import megamek.common.planetaryConditions.TaintedAtmosphereRules;
 import megamek.common.rolls.Roll;
 import megamek.common.rolls.TargetRoll;
 import megamek.common.units.*;
 import megamek.common.weapons.DamageType;
+import megamek.common.weapons.infantry.InfantryWeapon;
 import megamek.logging.MMLogger;
 import megamek.server.Server;
 import megamek.server.SmokeCloud;
@@ -110,6 +118,8 @@ public class WeaponHandler implements AttackHandler, Serializable {
     protected boolean bDirect = false;
     protected boolean bLowProfileGlancing = false;
     protected boolean nukeS2S = false;
+    /** Set once an unreachable aimed location has been logged, so a salvo logs it only once. */
+    private transient boolean isUnreachableAimReported;
     protected WeaponType weaponType;
     protected AmmoType ammoType;
     protected String typeName;
@@ -132,7 +142,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
     protected boolean announcedEntityFiring = false;
     protected boolean missed = false;
     protected DamageType damageType;
-    protected int generalDamageType = HitData.DAMAGE_NONE;
+    protected HitDamageType generalDamageType = HitDamageType.DAMAGE_NONE;
     protected Vector<Integer> insertedAttacks = new Vector<>();
     protected int numWeapons; // for capital fighters/fighter squadrons
     protected int numWeaponsHit; // for capital fighters/fighter squadrons
@@ -208,32 +218,35 @@ public class WeaponHandler implements AttackHandler, Serializable {
             return totalHeat;
         }
 
+        // Sized and read from the unit whose declarations are being summed, which is the defender here, not the
+        // attacker holding this handler. Sizing them from the attacker crashed whenever the defender fired from a
+        // location the attacker does not have (issue #8899). Allocated once, so an arc counted for one weapon is
+        // not counted again for the next: rebuilding them per weapon defeated the whole point of the check.
+        boolean[] usedFrontArc = new boolean[entity.locations()];
+        boolean[] usedRearArc = new boolean[entity.locations()];
+
         for (Enumeration<AttackHandler> attack = game.getAttacks(); attack.hasMoreElements(); ) {
             AttackHandler attackHandler = attack.nextElement();
             WeaponAttackAction prevAttack = attackHandler.getWeaponAttackAction();
             if (prevAttack.getEntityId() == entity.getId()) {
                 WeaponMounted prevWeapon = (WeaponMounted) entity.getEquipment(prevAttack.getWeaponId());
-                if (!game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_HEAT_BY_BAY)) {
+                if (game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_HEAT_BY_BAY)) {
                     totalHeat += prevWeapon.getHeatByBay();
                 } else {
                     boolean rearMount = prevWeapon.isRearMounted();
                     int loc = prevWeapon.getLocation();
-
-                    // create an array of booleans of locations
-                    boolean[] usedFrontArc = new boolean[weaponEntity.locations()];
-                    boolean[] usedRearArc = new boolean[weaponEntity.locations()];
-                    for (int i = 0; i < weaponEntity.locations(); i++) {
-                        usedFrontArc[i] = false;
-                        usedRearArc[i] = false;
+                    if ((loc < 0) || (loc >= entity.locations())) {
+                        // A weapon with no real location, such as one held by a squadron rather than a hull
+                        continue;
                     }
                     if (!rearMount) {
                         if (!usedFrontArc[loc]) {
-                            totalHeat += weaponEntity.getHeatInArc(loc, rearMount);
+                            totalHeat += entity.getHeatInArc(loc, rearMount);
                             usedFrontArc[loc] = true;
                         }
                     } else {
                         if (!usedRearArc[loc]) {
-                            totalHeat += weaponEntity.getHeatInArc(loc, rearMount);
+                            totalHeat += entity.getHeatInArc(loc, rearMount);
                             usedRearArc[loc] = true;
                         }
                     }
@@ -319,7 +332,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
         // We need to know how much heat has been assigned to offensive weapons fire by
         // the defender this round
         int weaponHeat = getLargeCraftHeat(entityTarget) + entityTarget.heatBuildup;
-        if (null != lCounters) {
+        if (lCounters != null) {
             for (WeaponMounted counter : lCounters) {
                 // Point defenses only fire vs attacks against the arc they protect
                 Entity pdEnt = counter.getEntity();
@@ -633,7 +646,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
                         // remove the last reports because they showed the
                         // number of shots that hit
                         while (vPhaseReport.size() > reportSize) {
-                            vPhaseReport.remove(vPhaseReport.size() - 1);
+                            vPhaseReport.removeLast();
                         }
                         hits = 0;
                         for (int i = 0; i < numWeaponsHit; i++) {
@@ -667,7 +680,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
                             // remove the last reports because they showed the
                             // number of shots that hit
                             while (vPhaseReport.size() > reportSize) {
-                                vPhaseReport.remove(vPhaseReport.size() - 1);
+                                vPhaseReport.removeLast();
                             }
                             AMSHits = 0;
                             Report r = new Report(3236);
@@ -701,7 +714,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
                             // remove the last reports because they showed the
                             // number of shots that hit
                             while (vPhaseReport.size() > reportSize) {
-                                vPhaseReport.remove(vPhaseReport.size() - 1);
+                                vPhaseReport.removeLast();
                             }
                             // If you're shooting at a target using single AMS
                             // Too many variables here as far as AMS numbers
@@ -821,6 +834,8 @@ public class WeaponHandler implements AttackHandler, Serializable {
                         }
                     }
                 } else {
+                    // A single non-cluster weapon or a weapon bay applies its Attack Value in one block. The damage
+                    // per hit from calcDamagePerHit() is ground damage, and a bay's is the DAMAGE_VARIABLE marker.
                     bSalvo = false;
                     nDamPerHit = attackValue;
                     nCluster = 1;
@@ -903,13 +918,29 @@ public class WeaponHandler implements AttackHandler, Serializable {
 
             // Point Defense fire vs Capital Missiles
 
+            // Glancing and direct blows are damage-attack concepts. They don't apply to fire extinguishing,
+            // which is a simple pass/fail roll to put out a fire, so skip (and don't report) them.
+            boolean isFireExtinguishing = weaponType.hasFlag(WeaponType.F_EXTINGUISHER)
+                  || (target.getTargetType() == Targetable.TYPE_HEX_EXTINGUISH);
+
             // are we a glancing hit? Check for this here, report it later
-            setGlancingBlowFlags(entityTarget);
+            if (!isFireExtinguishing) {
+                setGlancingBlowFlags(entityTarget);
+            }
 
             // Set Margin of Success/Failure and check for Direct Blows
             toHit.setMoS(roll.getIntValue() - Math.max(2, toHit.getValue()));
-            bDirect = game.getOptions().booleanOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_DIRECT_BLOW)
+            bDirect = !isFireExtinguishing
+                  && game.getOptions().booleanOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_DIRECT_BLOW)
                   && ((toHit.getMoS() / 3) >= 1) && (entityTarget != null);
+
+            // Linked guns share the bay's roll. Their automatic-success rolls have no margin of their own.
+            if (parentBayHandler instanceof BayWeaponHandler bay && bay.resolvesGunInStandardScale(weapon)) {
+                toHit.setMoS(bay.toHit.getMoS());
+                bDirect = bay.bDirect;
+                bGlancing = bay.bGlancing;
+                bLowProfileGlancing = bay.bLowProfileGlancing;
+            }
 
             // This has to be up here so that we don't screw up glancing/direct blow reports
             attackValue = calcAttackValue();
@@ -1021,6 +1052,9 @@ public class WeaponHandler implements AttackHandler, Serializable {
             // Do this stuff first, because some weapon's miss report reference
             // the amount of shots fired and stuff.
             nDamPerHit = calcDamagePerHit();
+            if (usesStandardScaleBayDamage() && !target.isConventionalInfantry()) {
+                nDamPerHit = BayWeaponHandler.bracketBayDamage(nDamPerHit, getBracketingMultiplier());
+            }
             if (!heatAdded) {
                 addHeat();
                 heatAdded = true;
@@ -1113,7 +1147,8 @@ public class WeaponHandler implements AttackHandler, Serializable {
             int hits = calcHits(vPhaseReport);
             if ((target.isAirborne() && !weaponAttackAction.isGroundToAir(game))
                   || game.isOnSpaceMap(target)
-                  || attackingEntity.usesWeaponBays()) {
+                  || attackingEntity.usesWeaponBays()
+                  || isAirToGroundClusterAttack(entityTarget)) {
                 // if we added a line to the phase report for calc hits, remove
                 // it now
                 while (vPhaseReport.size() > id) {
@@ -1126,13 +1161,19 @@ public class WeaponHandler implements AttackHandler, Serializable {
                     hits = 0;
                 }
                 nCluster = aeroResults[1];
+                if (!bMissed && appliesAttackValueInGroups(nCluster)) {
+                    report = new Report(3391);
+                    report.subject = subjectId;
+                    report.add(hits);
+                    vPhaseReport.addElement(report);
+                }
             }
 
             // We have to adjust the reports on a miss, so they line up
             if (bMissed && id != vPhaseReport.size()) {
                 vPhaseReport.get(id - 1).newlines--;
                 vPhaseReport.get(id).indent(2);
-                vPhaseReport.get(vPhaseReport.size() - 1).newlines++;
+                vPhaseReport.getLast().newlines++;
             }
 
             if (!bMissed) {
@@ -1186,7 +1227,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
                         game.addTagInfo(info);
 
                         attackingEntity.setSpotting(true);
-                        attackingEntity.setSpotTargetId(target.getId());
+                        attackingEntity.setSpotTarget(target.getTargetType(), target.getId());
 
                         report = new Report(3390);
                         report.subject = subjectId;
@@ -1204,7 +1245,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
                         hits = 0;
                         // Targeting a building.
                     } else if (target.getTargetType() == Targetable.TYPE_BUILDING) {
-                        // The building takes the full brunt of the attack.
+                        // The building takes the full brunt of the attack, all its hits as one attack (TW p. 171)
                         nDamage = nDamPerHit * hits;
                         handleBuildingDamage(vPhaseReport, bldg, nDamage, target.getPosition());
                         hits = 0;
@@ -1256,8 +1297,8 @@ public class WeaponHandler implements AttackHandler, Serializable {
                     report.indent();
                     report.subject = attackingEntity.getId();
                     vPhaseReport.addElement(report);
-                    if (null != attackingEntity.getCrew()) {
-                        roll = attackingEntity.getCrew().rollGunnerySkill();
+                    if (attackingEntity.getCrew() != null){
+                        roll = attackingEntity.getCrew().rollGunnerySkill(game, weaponAttackAction);
                     } else {
                         roll = Compute.rollD6(2);
                     }
@@ -1270,6 +1311,79 @@ public class WeaponHandler implements AttackHandler, Serializable {
 
         returnedReports.addAll(vPhaseReport);
         return false;
+    }
+
+    /**
+     * How many rows this attack is shifted down the Non-Infantry Weapon Damage Against Infantry Table (TW p.217)
+     * before its damage against a conventional infantry platoon is read off it.
+     * <p>
+     * This is the direct blow's shift only, a third of its margin of success. What the atmosphere does to the row is
+     * settled by {@link #resolveInfantryDamageClass(int)} instead, because a flammable atmosphere can push an attack
+     * off the end of the table and that cannot be expressed as a number of rows.
+     *
+     * @return the number of rows to shift, which is zero unless the attack was a direct blow
+     */
+    protected int getInfantryDamageClassShift() {
+        return bDirect ? (toHit.getMoS() / 3) : 0;
+    }
+
+    /**
+     * The row of the Non-Infantry Weapon Damage Against Infantry Table (TW p.217) this attack's damage against a
+     * conventional infantry platoon should be read off.
+     * <p>
+     * Normally that is simply the weapon's own damage class. A flammable atmosphere changes it, and because toxic
+     * air is the same taint at a worse level, both of the following apply there in order (TO:AR p.54).
+     * <p>
+     * First, the attack counts as two types better, to a maximum of the area-effect weapon. So direct fire is read
+     * off the pulse row, cluster ballistic off the cluster missile row, and anything already at or past cluster
+     * missile - the book's own example - lands on area-effect.
+     * <p>
+     * Then, in toxic air only, a non-area-effect attack by a non-infantry unit is resolved as though another infantry
+     * unit had made it, so its damage is applied point for point and the table is skipped altogether. An attack that
+     * the shift has just moved onto area-effect is exempt, which is what stops toxic air resolving a cluster missile
+     * attack more gently than tainted air would.
+     *
+     * @param baseDamageClass the damage class the weapon would use in breathable air
+     *
+     * @return the damage class to use, or one of {@link WeaponType#WEAPON_INFANTRY_ORIGIN} and
+     *       {@link WeaponType#WEAPON_AREA_EFFECT_INFANTRY} for the two rows that are not on the ladder
+     */
+    protected int resolveInfantryDamageClass(int baseDamageClass) {
+        AtmosphericTaint atmosphericTaint = game.getPlanetaryConditions().getAtmosphericTaint();
+        boolean isAreaEffectWeapon = ComputeTerrainMods.isAreaEffectAgainstInfantry(weaponType, ammoType);
+        int shiftedClass = shiftInfantryDamageClass(baseDamageClass, atmosphericTaint, isAreaEffectWeapon);
+
+        if (!TaintedAtmosphereRules.treatsAttacksOnInfantryAsInfantryDamage(atmosphericTaint)) {
+            return shiftedClass;
+        }
+        boolean isInfantryAttacker = (attackingEntity != null) && attackingEntity.isConventionalInfantry();
+        boolean isAreaEffectAttack = isAreaEffectWeapon
+              || (shiftedClass == WeaponType.WEAPON_AREA_EFFECT_INFANTRY);
+        return (isInfantryAttacker || isAreaEffectAttack) ? shiftedClass : WeaponType.WEAPON_INFANTRY_ORIGIN;
+    }
+
+    /**
+     * Moves an attack the two rows down the infantry damage table that a flammable atmosphere calls for, stopping at
+     * area-effect (TO:AR p.54).
+     *
+     * @param baseDamageClass    the damage class the weapon would use in breathable air
+     * @param atmosphericTaint   the air the platoon is standing in
+     * @param isAreaEffectWeapon whether the weapon is area-effect in its own right, which the shift leaves alone
+     *
+     * @return the shifted damage class, or {@code baseDamageClass} when the air shifts nothing
+     */
+    private int shiftInfantryDamageClass(int baseDamageClass, AtmosphericTaint atmosphericTaint,
+          boolean isAreaEffectWeapon) {
+        int rowsBetter = TaintedAtmosphereRules.getInfantryDamageClassShift(atmosphericTaint);
+        boolean isOnTheBookLadder = (baseDamageClass >= WeaponType.WEAPON_DIRECT_FIRE)
+              && (baseDamageClass <= WeaponType.WEAPON_CLUSTER_MISSILE);
+        if ((rowsBetter == 0) || isAreaEffectWeapon || !isOnTheBookLadder) {
+            return baseDamageClass;
+        }
+        int shiftedClass = baseDamageClass + rowsBetter;
+        return (shiftedClass > WeaponType.WEAPON_CLUSTER_MISSILE)
+              ? WeaponType.WEAPON_AREA_EFFECT_INFANTRY
+              : shiftedClass;
     }
 
     /**
@@ -1289,6 +1403,8 @@ public class WeaponHandler implements AttackHandler, Serializable {
                   weaponType.getBADamageClass(), (BattleArmor) target);
         }
 
+        toReturn = directBlowDamageAtTargetScale(toReturn);
+
         // we default to direct fire weapons for anti-infantry damage
         if (target.isConventionalInfantry()) {
             // Flechette ammo is treated "as though attack were from infantry unit" (TW p.208)
@@ -1297,12 +1413,10 @@ public class WeaponHandler implements AttackHandler, Serializable {
                   && !attackingEntity.isConventionalInfantry()
                   && damageType != DamageType.FLECHETTE;
             toReturn = Compute.directBlowInfantryDamage(toReturn,
-                  bDirect ? toHit.getMoS() / 3 : 0,
-                  weaponType.getInfantryDamageClass(),
+                  getInfantryDamageClassShift(),
+                  resolveInfantryDamageClass(weaponType.getInfantryDamageClass()),
                   isNonInfantryVsMechanized,
                   toHit.getThruBldg() != null, attackingEntity.getId(), calcDmgPerHitReport);
-        } else if (bDirect) {
-            toReturn = Math.min(toReturn + (int) floor(toHit.getMoS() / 3.0), toReturn * 2);
         }
 
         toReturn = applyGlancingBlowModifier(toReturn, target.isConventionalInfantry());
@@ -1316,6 +1430,51 @@ public class WeaponHandler implements AttackHandler, Serializable {
             toReturn = (int) Math.floor(toReturn * .5);
         }
         return (int) toReturn;
+    }
+
+    /**
+     * @return {@code true} when the target is battle armor wearing Fire-Resistant armor, whose suit "ignores
+     *       damage by heat-causing weapons" (TM p. 170). Flamers of every size are heat-causing, so they do
+     *       nothing to it.
+     */
+    protected boolean targetIgnoresHeatWeaponDamage() {
+        return (target instanceof BattleArmor battleArmorTarget) && battleArmorTarget.isFireResistant();
+    }
+
+    /**
+     * Halves the damage of a flame-based attack when the target is a pain-shunted infantry or battle armor unit.
+     *
+     * <p>Conventional infantry and battle armor units made up of warriors with an Artificial Pain Shunt reduce by
+     * half any damage caused by flame-based weapons (IO p. 78). Battle armor is covered by the same sentence as
+     * conventional infantry, so both unit types are handled here.</p>
+     *
+     * <p>IO does not define "flame-based weapon". TO:AR p. 171 does, listing plasma, flamer and Firedrake, which
+     * is the same set {@code InfantryWeapon.isFlameBased()} already recognises. Core Rules does not use the term
+     * at all; it tags both flamers and plasma as Heat-Causing (p. 183), so that tag does not separate them
+     * either.</p>
+     *
+     * <p>Callers must apply this to the value that scales the total damage of the attack. That is the damage per
+     * hit for some handlers and the number of hits for others, so the call site differs per weapon.</p>
+     *
+     * @param damage the flame damage before the reduction
+     *
+     * @return half the damage, rounded down, or the unchanged damage when the target has no pain shunt
+     */
+    protected double applyPainShuntModifier(double damage) {
+        if (!(target instanceof Infantry infantryTarget)
+              || !infantryTarget.hasAbility(OptionsConstants.MD_PAIN_SHUNT)) {
+            return damage;
+        }
+
+        double reducedDamage = floor(damage / 2.0);
+
+        Report report = new Report(9975);
+        report.subject = subjectId;
+        report.indent(2);
+        report.add((int) reducedDamage);
+        calcDmgPerHitReport.addElement(report);
+
+        return reducedDamage;
     }
 
     /**
@@ -1351,6 +1510,9 @@ public class WeaponHandler implements AttackHandler, Serializable {
                 av = weaponType.getRoundExtAV();
             }
         }
+        if (av > 0) {
+            av += getAttackValueBonus();
+        }
         if (bDirect) {
             av = Math.min(av + (toHit.getMoS() / 3), av * 2);
         }
@@ -1363,9 +1525,41 @@ public class WeaponHandler implements AttackHandler, Serializable {
     }
 
     /**
-     * * adjustment factor on attack value for fighter squadrons
+     * A flat bonus added to this weapon's Attack Value before direct and glancing blows are applied. Handlers whose
+     * equipment raises the damage of a shot override this so the bonus also counts when the Attack Value is used.
+     *
+     * @return the bonus to the Attack Value, {@code 0} by default
      */
+    protected int getAttackValueBonus() {
+        return 0;
+    }
+
+    /** The selected bracketing mode belongs to the firing bay. */
     protected double getBracketingMultiplier() {
+        return bracketingMultiplier(parentBayHandler instanceof BayWeaponHandler ? parentBayHandler.weapon : weapon);
+    }
+
+    /** Aero Sanity resolves the guns of a capital bay individually against standard-scale armor. */
+    protected boolean usesStandardScaleBayDamage() {
+        return parentBayHandler instanceof BayWeaponHandler bay && bay.resolvesGunInStandardScale(weapon);
+    }
+
+    /** Apply a direct blow in the weapon's native scale, before glancing hits or infantry casualties are rounded. */
+    protected double directBlowDamageAtTargetScale(double damage) {
+        if (bDirect && !target.isConventionalInfantry()) {
+            damage = Math.min(damage + (int) floor(toHit.getMoS() / 3.0), damage * 2);
+        }
+        if (!usesStandardScaleBayDamage()) {
+            return damage;
+        }
+        double standardDamage = 10 * damage;
+        // The infantry table must receive the bracketed weapon damage before it converts the hit to casualties.
+        return target.isConventionalInfantry()
+              ? BayWeaponHandler.bracketBayDamage(standardDamage, getBracketingMultiplier()) : standardDamage;
+    }
+
+    /** @return the share of its damage a bay deals in its Bracketing fire mode, or 1 when not bracketing (SO p.87) */
+    public static double bracketingMultiplier(WeaponMounted weapon) {
         double multiplier = 1.0;
         if (weapon.hasModes() && weapon.curMode().equals("Bracket 80%")) {
             multiplier = 0.8;
@@ -1509,14 +1703,8 @@ public class WeaponHandler implements AttackHandler, Serializable {
                 report.subject = subjectId;
                 report.indent();
             }
+            // The infantry inside are not hurt: only an intentional attack on a building reaches them (TW p. 172)
             vPhaseReport.addAll(buildingReport);
-            // Damage any infantry in the building.
-            Vector<Report> infantryReport = gameManager.damageInfantryIn(coverBuilding, nDamage,
-                  coverLoc, weaponType.getInfantryDamageClass());
-            for (Report report : infantryReport) {
-                report.indent(2);
-            }
-            vPhaseReport.addAll(infantryReport);
         }
         missed = true;
     }
@@ -1531,27 +1719,8 @@ public class WeaponHandler implements AttackHandler, Serializable {
 
         initHit(entityTarget);
 
-        boolean isIndirect = weapon.hasModes() && weapon.curMode().equals("Indirect");
-
         Hex targetHex = game.getHexOf(target);
-        boolean mechPokingOutOfShallowWater = unitGainsPartialCoverFromWater(targetHex, entityTarget);
-
-        // a very specific situation where a mek is standing in a height 1 building
-        // or its upper torso is otherwise somehow poking out of said building
-        boolean targetInShortBuilding = WeaponAttackAction.targetInShortCoverBuilding(target);
-        boolean legHit = entityTarget.locationIsLeg(hit.getLocation());
-        boolean shortBuildingBlocksLegHit = targetInShortBuilding && legHit;
-
-        boolean partialCoverForIndirectFire = isIndirect && (mechPokingOutOfShallowWater || shortBuildingBlocksLegHit);
-
-        // For indirect fire, remove leg hits only if target is in water partial cover
-        // Per TW errata for indirect fire
-        if ((!isIndirect || partialCoverForIndirectFire)
-              && entityTarget.removePartialCoverHits(hit.getLocation(), toHit
-                    .getCover(),
-              ComputeSideTable.sideTable(attackingEntity, entityTarget,
-                    weapon.getCalledShot().getCall()))) {
-            // Weapon strikes Partial Cover.
+        if (hitStrikesPartialCover(entityTarget, targetHex)) {
             handlePartialCoverHit(entityTarget, vPhaseReport, hit, bldg, hits,
                   nCluster, bldgAbsorbs);
             return;
@@ -1583,8 +1752,8 @@ public class WeaponHandler implements AttackHandler, Serializable {
             vPhaseReport.lastElement().newlines = 0;
             vPhaseReport.addElement(r);
         }
-        // Resolve damage normally.
-        int nDamage = nDamPerHit * Math.min(nCluster, hits);
+        // Resolve damage against the unit actually struck, after partial cover has been checked.
+        int nDamage = damagePerHitAgainst(entityTarget) * Math.min(nCluster, hits);
 
         if (bDirect) {
             hit.makeDirectBlow(toHit.getMoS() / 3);
@@ -1606,12 +1775,10 @@ public class WeaponHandler implements AttackHandler, Serializable {
         nDamage = checkTerrain(nDamage, entityTarget, vPhaseReport);
         nDamage = checkLI(nDamage, entityTarget, vPhaseReport);
 
-        // some buildings scale remaining damage that is not absorbed
-        // TODO: this isn't quite right for castles brian
-        if ((null != bldg) && !targetStickingOutOfBuilding) {
-            nDamage = (int) Math.floor(bldg.getDamageToScale() * nDamage);
-        }
+        // Count what strikes before a building scales the damage it deals: an IMP missile strikes whole (IO:AE p.61)
+        Report heatReport = applyHeatOnStrike(entityTarget, nDamage);
 
+        nDamage = getBuildingDamageAdjustment(entityTarget, bldg, targetStickingOutOfBuilding, nDamage);
         // A building may absorb the entire shot.
         if (nDamage == 0) {
             Report r = new Report(3415);
@@ -1620,6 +1787,9 @@ public class WeaponHandler implements AttackHandler, Serializable {
             r.addDesc(entityTarget);
             vPhaseReport.addElement(r);
             missed = true;
+            if (heatReport != null) {
+                vPhaseReport.add(heatReport);
+            }
         } else {
             if (bGlancing) {
                 hit.makeGlancingBlow();
@@ -1629,9 +1799,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
                 hit.makeGlancingBlow();
             }
 
-            vPhaseReport.addAll(gameManager.damageEntity(entityTarget, hit, nDamage, false,
-                  attackingEntity.getSwarmTargetId() == entityTarget.getId() ? DamageType.IGNORE_PASSENGER : damageType,
-                  false, false, throughFront, underWater, nukeS2S));
+            applyEntityDamage(entityTarget, nDamage, vPhaseReport);
             if (damageType.equals(DamageType.ANTI_TSM) && (target instanceof Mek)
                   && entityTarget.antiTSMVulnerable()) {
                 vPhaseReport.addAll(gameManager.doGreenSmokeDamage(entityTarget));
@@ -1645,12 +1813,49 @@ public class WeaponHandler implements AttackHandler, Serializable {
                 vPhaseReport.lastElement().newlines = 0;
                 vPhaseReport.addElement(r);
             }
+            if (heatReport != null) {
+                vPhaseReport.add(heatReport);
+            }
         }
         // If a BA squad is shooting at infantry, damage may be random and need
         // to be rerolled for the next hit (if any) from the same attack.
         if ((attackingEntity instanceof BattleArmor) && (target instanceof Infantry)) {
             nDamPerHit = calcDamagePerHit();
         }
+    }
+
+    /** Physical damage per hit against the unit struck. Partial cover may redirect a hit to another unit. */
+    protected int damagePerHitAgainst(Entity entityTarget) {
+        return nDamPerHit;
+    }
+
+    /**
+     * @return true when this hit strikes the target's partial cover instead of the target (TW p.102)
+     */
+    protected boolean hitStrikesPartialCover(Entity entityTarget, Hex targetHex) {
+        boolean isIndirect = weapon.hasModes() && weapon.curMode().equals("Indirect");
+        boolean mechPokingOutOfShallowWater = unitGainsPartialCoverFromWater(targetHex, entityTarget);
+
+        // a very specific situation where a mek is standing in a height 1 building
+        // or its upper torso is otherwise somehow poking out of said building
+        boolean targetInShortBuilding = WeaponAttackAction.targetInShortCoverBuilding(target);
+        boolean legHit = entityTarget.locationIsLeg(hit.getLocation());
+        boolean shortBuildingBlocksLegHit = targetInShortBuilding && legHit;
+
+        boolean partialCoverForIndirectFire = isIndirect && (mechPokingOutOfShallowWater || shortBuildingBlocksLegHit);
+
+        // For indirect fire, remove leg hits only if target is in water partial cover
+        // Per TW errata for indirect fire
+        return (!isIndirect || partialCoverForIndirectFire)
+              && entityTarget.removePartialCoverHits(hit.getLocation(), toHit.getCover(),
+              ComputeSideTable.sideTable(attackingEntity, entityTarget, weapon.getCalledShot().getCall()));
+    }
+
+    /** Applies a hit after resolving its location, cover and damage absorption. */
+    protected void applyEntityDamage(Entity entityTarget, int damage, Vector<Report> reports) {
+        reports.addAll(gameManager.damageEntity(entityTarget, hit, damage, false,
+              attackingEntity.getSwarmTargetId() == entityTarget.getId() ? DamageType.IGNORE_PASSENGER : damageType,
+              false, false, throughFront, underWater, nukeS2S));
     }
 
     /**
@@ -1787,9 +1992,17 @@ public class WeaponHandler implements AttackHandler, Serializable {
 
         // Damage any infantry in hex, unless attack between units in same bldg
         if (toHit.getThruBldg() == null) {
-            vPhaseReport.addAll(gameManager.damageInfantryIn(bldg, nDamage, coords,
-                  weaponType.getInfantryDamageClass()));
+            vPhaseReport.addAll(gameManager.damageInfantryIn(bldg, nDamage, coords, infantryDamageClass()));
         }
+    }
+
+    /**
+     * The row of the damage table for infantry (TW p. 216) that this attack's damage is converted by when it reaches
+     * infantry inside a building. Damage from conventional infantry weapons is never reduced.
+     */
+    protected int infantryDamageClass() {
+        return (weaponType instanceof InfantryWeapon) ? WeaponType.WEAPON_INFANTRY_ORIGIN
+              : weaponType.getInfantryDamageClass();
     }
 
     protected boolean allShotsHit() {
@@ -1861,8 +2074,8 @@ public class WeaponHandler implements AttackHandler, Serializable {
         }
         // is this an underwater attack on a surface naval vessel?
         underWater = toHit.getHitTable() == ToHitData.HIT_UNDERWATER;
-        if (null != attackingEntity.getCrew()) {
-            roll = attackingEntity.getCrew().rollGunnerySkill();
+        if (attackingEntity.getCrew() != null){
+            roll = attackingEntity.getCrew().rollGunnerySkill(game, weaponAttackAction);
         } else {
             roll = Compute.rollD6(2);
         }
@@ -1885,16 +2098,40 @@ public class WeaponHandler implements AttackHandler, Serializable {
     }
 
     /**
+     * Returns the location this attack aimed at, or {@link Entity#LOC_NONE} when the attack cannot reach that
+     * location (a leg attack aimed at the head, for example). An unreachable aimed location resolves as an unaimed
+     * hit, logged once per attack.
+     *
+     * @param entityTarget the entity being hit
+     *
+     * @return the aimed location, or {@link Entity#LOC_NONE}
+     */
+    protected int getReachableAimedLocation(Entity entityTarget) {
+        int aimedLocation = weaponAttackAction.getAimedLocation();
+        if ((aimedLocation == Entity.LOC_NONE)
+              || AimedShotLocations.canAimAt(attackingEntity, weaponType, entityTarget, aimedLocation)) {
+            return aimedLocation;
+        }
+        if (!isUnreachableAimReported) {
+            isUnreachableAimReported = true;
+            LOGGER.info("[AimedShot] {} cannot reach {} on {}; resolving as an unaimed hit",
+                  weaponType.getName(), entityTarget.getLocationName(aimedLocation), entityTarget.getShortName());
+        }
+        return Entity.LOC_NONE;
+    }
+
+    /**
      * Worker function that initializes the actual hit, including a hit location and various other properties.
      *
      * @param entityTarget Entity being hit.
      */
     protected void initHit(Entity entityTarget) {
         hit = entityTarget.rollHitLocation(toHit.getHitTable(),
-              toHit.getSideTable(), weaponAttackAction.getAimedLocation(),
+              toHit.getSideTable(), getReachableAimedLocation(entityTarget),
               weaponAttackAction.getAimingMode(), toHit.getCover());
         hit.setGeneralDamageType(generalDamageType);
         hit.setCapital(weaponType.isCapital());
+        hit.setDamageInStandardScale(usesStandardScaleBayDamage());
         hit.setBoxCars(roll.getIntValue() == 12);
         hit.setCapMisCritMod(getCapMisMod());
         hit.setFirstHit(firstHit);
@@ -1914,11 +2151,11 @@ public class WeaponHandler implements AttackHandler, Serializable {
 
             if (!chain.isEmpty()) {
                 chain.sort((m1, m2) -> Integer.compare(m2.getUsableShotsLeft(), m1.getUsableShotsLeft()));
-                weapon.setLinked(chain.get(0));
+                weapon.setLinked(chain.getFirst());
                 for (int i = 0; i < chain.size() - 1; i++) {
                     chain.get(i).setLinked(chain.get(i + 1));
                 }
-                chain.get(chain.size() - 1).setLinked(null);
+                chain.getLast().setLinked(null);
                 if (weapon.getLinked().getUsableShotsLeft() == 0) {
                     weapon.setFired(true);
                 }
@@ -1934,6 +2171,62 @@ public class WeaponHandler implements AttackHandler, Serializable {
         weapon.setUsedThisRound(true);
     }
 
+    /**
+     * Applies the outside heat this hit carries as it strikes, before its damage removes armor: armor with special
+     * effects acts while the location struck has armor at the time the hit is applied (Core p.201). Heat isn't damage,
+     * so it strikes even when a building or terrain absorbs all the hit's damage (TW p.171).
+     *
+     * @param damageThatStrikes the hit's damage left after buildings and terrain absorbed theirs
+     *
+     * @return the report of that heat, or null when the hit carries none
+     */
+    protected @Nullable Report applyHeatOnStrike(Entity entityTarget, int damageThatStrikes) {
+        return null;
+    }
+
+    /** Applies weapon heat that strikes where this hit does; see {@link #externalHeatReport}. */
+    protected Report applyExternalHeat(Entity entityTarget, int heat) {
+        return externalHeatReport(entityTarget, hit, heat, subjectId, weaponType);
+    }
+
+    /**
+     * Adds weapon heat that strikes a location through the armor there as it is now: laser-reflective armor halves the
+     * heat of flamers and plasma weapons (BMM p.114), and heat-dissipating armor acts on all outside heat (see
+     * {@link Entity#addOutsideHeat(int, HitData)}).
+     *
+     * @return the report of the heat and of any armor that reduced it
+     */
+    public static Report externalHeatReport(Entity entityTarget, HitData hit, int heat, int subjectId,
+          WeaponType weaponType) {
+        HitData struck = entityTarget.heatReceivingLocation(hit);
+        boolean reflected = weaponType.hasFlag(WeaponType.F_FLAMER) || weaponType.hasFlag(WeaponType.F_PLASMA)
+              || (weaponType.getAtClass() == WeaponType.CLASS_PLASMA);
+        int reflectedHeat = (reflected && (entityTarget.getArmor(struck) > 0))
+              ? Game.rulesManager.getRulesArmor().reduceHeatDamageByArmor(
+                    entityTarget.getArmorType(struck.getLocation()), heat)
+              : heat;
+        int appliedHeat = entityTarget.addOutsideHeat(reflectedHeat, struck);
+        return heatReport(subjectId, appliedHeat, heat,
+              (appliedHeat == heat) ? null : ArmorType.forEntity(entityTarget, struck.getLocation()).getName());
+    }
+
+    /**
+     * @return the report of outside heat that struck a unit: the heat added and, when armor reduced it, the full heat
+     *       and that armor
+     */
+    public static Report heatReport(int subjectId, int heat, int fullHeat, @Nullable String reducedBy) {
+        Report report = new Report((reducedBy == null) ? 3400 : 3406);
+        report.subject = subjectId;
+        report.indent(2);
+        report.add(heat);
+        report.choose(true);
+        if (reducedBy != null) {
+            report.add(fullHeat);
+            report.add(reducedBy);
+        }
+        return report;
+    }
+
     protected void addHeat() {
         // Only add heat for first shot in strafe
         if (isStrafing && !isStrafingFirstShot()) {
@@ -1945,11 +2238,12 @@ public class WeaponHandler implements AttackHandler, Serializable {
                 int loc = weapon.getLocation();
                 boolean rearMount = weapon.isRearMounted();
                 if (!attackingEntity.hasArcFired(loc, rearMount)) {
-                    attackingEntity.heatBuildup += attackingEntity.getHeatInArc(loc, rearMount);
+                    attackingEntity.changeHeatBuildup(attackingEntity.getHeatInArc(loc, rearMount),
+                          Messages.getString("HeatBreakdown.weaponsFiredArc", attackingEntity.getLocationName(loc)));
                     attackingEntity.setArcFired(loc, rearMount);
                 }
             } else {
-                weaponEntity.heatBuildup += (weapon.getHeatByBay());
+                weaponEntity.changeHeatBuildup(weapon.getHeatByBay(), weapon.getName());
             }
         }
     }
@@ -1959,6 +2253,37 @@ public class WeaponHandler implements AttackHandler, Serializable {
      */
     protected boolean usesClusterTable() {
         return false;
+    }
+
+    /**
+     * An airborne aerospace unit's cluster weapon fired at a ground unit applies its Attack Value in groups, in place
+     * of a roll on the Cluster Hits Table (TW pp. 244-245). Conventional infantry are left out, since attacks on them
+     * use the Non-Infantry Weapon Damage Against Infantry Table instead (TW p. 215).
+     *
+     * @param entityTarget the targeted unit, or {@code null} if the target is not a unit
+     *
+     * @return {@code true} if this attack's damage should be resolved by {@link #calcAeroDamage}
+     */
+    private boolean isAirToGroundClusterAttack(Entity entityTarget) {
+        return (entityTarget != null)
+              && !entityTarget.isConventionalInfantry()
+              && usesClusterTable()
+              && weaponAttackAction.isAirToGround(game);
+    }
+
+    /**
+     * Whether {@link #calcAeroDamage} applied the Attack Value in groups instead of rolling for hits. This happens for
+     * cluster weapons fired by aerospace units that are not capital fighters, with Aero Sanity off. No hit count is
+     * rolled in that case, so the hit report shows the Attack Value.
+     *
+     * @param nCluster the cluster size returned by {@link #calcAeroDamage}
+     *
+     * @return {@code true} if the damage was the Attack Value applied in groups
+     */
+    protected boolean appliesAttackValueInGroups(int nCluster) {
+        return !game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AERO_SANITY)
+              && !attackingEntity.isCapitalFighter()
+              && (nCluster > 1);
     }
 
     /**
@@ -2122,17 +2447,27 @@ public class WeaponHandler implements AttackHandler, Serializable {
     }
 
     /**
-     * Restores the equipment from the name
+     * Restores the equipment from the name, and reattaches the game to this handler's own copies of the attacking and
+     * weapon entities. A saved handler (such as an artillery shell still in flight) stores those copies separately
+     * from the game's units, so after a load they have no game and no owner until this runs.
      */
     public void restore() {
         if (typeName == null) {
-            typeName = weaponType.getName();
-        } else {
-            weaponType = (WeaponType) EquipmentType.get(typeName);
+            typeName = weaponType.getInternalName();
         }
+        weaponType = (WeaponType) EquipmentType.get(typeName);
 
         if (weaponType == null) {
             LOGGER.error("Could not restore equipment type \"{}\"", typeName);
+        } else {
+            typeName = weaponType.getInternalName();
+        }
+
+        if ((attackingEntity != null) && (attackingEntity.getGame() != game)) {
+            attackingEntity.setGame(game);
+        }
+        if ((weaponEntity != null) && (weaponEntity.getGame() != game)) {
+            weaponEntity.setGame(game);
         }
     }
 
@@ -2175,7 +2510,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
             nMissilesModifier -= 2;
         }
 
-        if (null != attackingEntity.getCrew()) {
+        if (attackingEntity.getCrew() != null){
             if (attackingEntity.hasAbility(OptionsConstants.GUNNERY_SANDBLASTER, weaponType.getName())) {
                 if (nRange > ranges[RangeType.RANGE_MEDIUM]) {
                     nMissilesModifier += 2;
@@ -2290,25 +2625,26 @@ public class WeaponHandler implements AttackHandler, Serializable {
     }
 
     /**
-     * Used by certain artillery handlers to draw drift markers with "hit" graphics if anything is caught in the blast,
-     * or "drift" marker if nothing is damaged. No-op for direct hits.
+     * Used by certain artillery handlers to draw a drift marker at the hex an artillery round actually landed on when
+     * it missed its target. The round is always marked as a drift: a drift that lands on a unit is still a drift, and
+     * the resulting damage is already shown in the combat report. (It must not be marked as a hit -
+     * {@link SpecialHexDisplay#drawNow} deliberately suppresses "hit" markers whose text says they drifted, which would
+     * leave the landing hex with no marker at all.) No-op for direct hits.
+     *
+     * @param targetPos The hex that was targeted
+     * @param finalPos  The hex the round actually drifted to
+     * @param aaa       The artillery attack
+     * @param hitIds    Ids of units caught in the blast; retained because callers produce it as a side effect of
+     *                  resolving the blast damage, but no longer used to choose the marker type
      */
     protected void handleArtilleryDriftMarker(Coords targetPos, Coords finalPos, ArtilleryAttackAction aaa,
           Vector<Integer> hitIds) {
         if (bMissed) {
             String msg = Messages.getString("ArtilleryMessage.drifted") + " " + targetPos.getBoardNum();
-            final SpecialHexDisplay shd;
-            if (hitIds.isEmpty()) {
-                shd = new SpecialHexDisplay(SpecialHexDisplay.Type.ARTILLERY_DRIFT,
-                      game.getRoundCount(),
-                      game.getPlayer(aaa.getPlayerId()),
-                      msg);
-            } else {
-                shd = new SpecialHexDisplay(SpecialHexDisplay.Type.ARTILLERY_HIT,
-                      game.getRoundCount(),
-                      game.getPlayer(aaa.getPlayerId()),
-                      msg);
-            }
+            SpecialHexDisplay shd = new SpecialHexDisplay(SpecialHexDisplay.Type.ARTILLERY_DRIFT,
+                  game.getRoundCount(),
+                  game.getPlayer(aaa.getPlayerId()),
+                  msg);
             game.getBoard(aaa.getTarget(game)).addSpecialHexDisplay(finalPos, shd);
         }
     }

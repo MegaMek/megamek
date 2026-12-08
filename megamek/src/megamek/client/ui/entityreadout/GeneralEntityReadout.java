@@ -48,11 +48,12 @@ import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import jakarta.annotation.Nullable;
 import megamek.MMConstants;
 import megamek.client.ui.Messages;
 import megamek.client.ui.util.ViewFormatting;
+import megamek.common.SourceBook;
 import megamek.common.SourceBooks;
-import megamek.common.annotations.Nullable;
 import megamek.common.enums.TechBase;
 import megamek.common.equipment.AmmoMounted;
 import megamek.common.equipment.ArmorType;
@@ -63,6 +64,7 @@ import megamek.common.equipment.Mounted;
 import megamek.common.equipment.enums.BombType.BombTypeEnum;
 import megamek.common.game.Game;
 import megamek.common.options.OptionsConstants;
+import megamek.common.preference.PreferenceManager;
 import megamek.common.units.Entity;
 import megamek.common.units.IBomber;
 import megamek.common.units.Mek;
@@ -100,6 +102,7 @@ class GeneralEntityReadout implements EntityReadout {
     protected final boolean ignorePilotBV;
 
     private boolean initialized = false;
+    private @Nullable Double costOverride = null;
 
     private final DecimalFormat dFormatter;
     private final List<ViewElement> headerSection = new ArrayList<>();
@@ -138,7 +141,7 @@ class GeneralEntityReadout implements EntityReadout {
 
     protected List<ViewElement> createHeaderSection() {
         List<ViewElement> result = new ArrayList<>();
-        result.add(new UnitName(entity.getShortNameRaw()));
+        result.add(new UnitName(entity.getShortNameRaw(), entity.isNonCanonBySource()));
         result.add(new PlainLine(EntityReadoutUnitType.unitTypeAsString(entity)));
         return result;
     }
@@ -171,6 +174,7 @@ class GeneralEntityReadout implements EntityReadout {
         result.add(new PlainLine());
         result.add(createCostElement());
         result.add(createSourceElement());
+        result.add(createPublishedElement());
         return result;
     }
 
@@ -237,7 +241,7 @@ class GeneralEntityReadout implements EntityReadout {
                 if (!activeWeaponQuirkElements.isEmpty()) {
                     JoinedViewElement wq = new JoinedViewElement();
                     wq.add(weapon.getDesc() + " (" + entity.getLocationAbbr(weapon.getLocation()) + "): ");
-                    wq.add(activeWeaponQuirkElements.get(0));
+                    wq.add(activeWeaponQuirkElements.getFirst());
                     for (int i = 1; i < activeWeaponQuirkElements.size(); i++) {
                         wq.add(", ");
                         wq.add(activeWeaponQuirkElements.get(i));
@@ -318,10 +322,20 @@ class GeneralEntityReadout implements EntityReadout {
         return entity.hasRole() ? new LabeledLine("Role", entity.getRole().toString()) : new EmptyElement();
     }
 
+    @Override
+    public void setCostOverride(@Nullable Double cost) {
+        costOverride = cost;
+    }
+
     protected ViewElement createCostElement() {
-        double cost = (useAlternateCost && entity.getAlternateCost() > 0)
-              ? entity.getAlternateCost()
-              : entity.getCost(false);
+        double cost;
+        if (costOverride != null) {
+            cost = costOverride;
+        } else {
+            cost = (useAlternateCost && entity.getAlternateCost() > 0)
+                  ? entity.getAlternateCost()
+                  : entity.getCost(false);
+        }
         return new LabeledLine(Messages.getString("MekView.Cost"), dFormatter.format(cost) + " C-bills");
     }
 
@@ -332,25 +346,86 @@ class GeneralEntityReadout implements EntityReadout {
     }
 
     protected ViewElement createSourceElement() {
-        String source = entity.getSource();
-        String sourceLabel = Messages.getString("MekView.Source");
-        var sourcebooks = new SourceBooks();
-        var book = sourcebooks.loadSourceBook(source);
-        if (book.isPresent()) {
-            if (book.get().getMul_url() != null) {
-                return new HyperLinkLine(sourceLabel, book.get().getMul_url(), book.get().getTitle());
-            } else if (book.get().getTitle() != null) {
-                source = Objects.requireNonNullElse(book.get().getTitle(), "");
-            }
+        return createSourceBookElement(Messages.getString("MekView.Source"), entity.getSource(), entity.getSources());
+    }
+
+    protected ViewElement createPublishedElement() {
+        if (entity.getPublishedSources().isEmpty()) {
+            return new EmptyElement();
+        }
+        return createSourceBookElement(Messages.getString("MekView.PublishedRecordSheet"), entity.getPublished(),
+              entity.getPublishedSources());
+    }
+
+    private ViewElement createSourceBookElement(String sourceLabel, String source, List<String> sources) {
+        if (sources.isEmpty()) {
+            return new LabeledLine(sourceLabel, Messages.getString("MekView.Unknown"));
         }
 
-        if (source.isBlank()) {
-            return new LabeledLine(sourceLabel, Messages.getString("MekView.Unknown"));
-        } else if (source.contains(MMConstants.SOURCE_TEXT_SHRAPNEL)) {
-            return new HyperLinkLine(sourceLabel, MMConstants.BT_URL_SHRAPNEL, source);
-        } else {
+        var sourcebooks = new SourceBooks();
+        if (sources.size() == 1) {
+            var book = sourcebooks.loadSourceBook(source);
+            if (book.isPresent()) {
+                SourceBook sourceBook = book.get();
+                String displaySource = sourceBookDisplayText(source, sourceBook);
+                String linkUrl = sourceBook.getLinkUrl();
+                if (linkUrl != null) {
+                    return new HyperLinkLine(sourceLabel, linkUrl, displaySource);
+                } else {
+                    source = displaySource;
+                }
+            }
+
+            if (source.contains(MMConstants.SOURCE_TEXT_SHRAPNEL)) {
+                return new HyperLinkLine(sourceLabel, MMConstants.BT_URL_SHRAPNEL, source);
+            }
+
             return new LabeledLine(sourceLabel, source);
         }
+
+        JoinedViewElement displaySources = new JoinedViewElement();
+        for (String sourceName : sources) {
+            if (!displaySources.toPlainText().isEmpty()) {
+                displaySources.add(", ");
+            }
+            displaySources.add(sourcebooks.loadSourceBook(sourceName)
+                  .map(book -> sourceBookDisplayElement(sourceName, book))
+                  .orElse(new PlainElement(sourceName)));
+        }
+        return new LabeledLine(sourceLabel, displaySources);
+    }
+
+    private ViewElement sourceBookDisplayElement(String sourceName, SourceBook sourceBook) {
+        String displaySource = sourceBookDisplayText(sourceName, sourceBook);
+        String linkUrl = sourceBook.getLinkUrl();
+        if (linkUrl == null) {
+            return new PlainElement(displaySource);
+        }
+
+        return new ViewElement() {
+            @Override
+            public String toPlainText() {
+                return displaySource;
+            }
+
+            @Override
+            public String toHTML() {
+                return "<A " + HyperLinkLine.hrefAttribute(linkUrl) + ">" + displaySource + "</A>";
+            }
+
+            @Override
+            public String toDiscord() {
+                return displaySource;
+            }
+        };
+    }
+
+    private String sourceBookDisplayText(String sourceName, SourceBook sourceBook) {
+        String displaySource = Objects.requireNonNullElse(sourceBook.getTitle(), sourceName);
+        if (!sourceBook.isCanon()) {
+            displaySource += " (Non-Canon)";
+        }
+        return displaySource;
     }
 
     protected ViewElement createWeightElement() {
@@ -801,7 +876,9 @@ class GeneralEntityReadout implements EntityReadout {
             quirksSection.addAll(createQuirksBlock());
             // legacy -- I dont know why these were not kept separate
             //            fluffSection.addAll(quirksSection);
-            fluffSection.addAll(createFluffBlock());
+            if (PreferenceManager.getClientPreferences().getShowUnitFluffText()) {
+                fluffSection.addAll(createFluffBlock());
+            }
             invalidSection.addAll(createInvalidBlock());
         }
     }

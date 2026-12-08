@@ -42,8 +42,8 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
 
+import jakarta.annotation.Nullable;
 import megamek.client.bot.princess.MinefieldUtil;
-import megamek.common.annotations.Nullable;
 import megamek.common.board.Coords;
 import megamek.common.enums.MoveStepType;
 import megamek.common.game.Game;
@@ -424,6 +424,7 @@ public class LongestPathFinder extends MovePathFinder<Deque<MovePath>> {
      *
      * @return a list of all computed shortest paths.
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public List<MovePath> getAllComputedPathsUnordered() {
         Collection<Deque<MovePath>> queues = getPathCostMap().values();
         List<MovePath> l = new ArrayList<>();

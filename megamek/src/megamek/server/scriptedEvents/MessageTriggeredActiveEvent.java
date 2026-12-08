@@ -35,8 +35,8 @@ package megamek.server.scriptedEvents;
 
 import java.awt.Image;
 
+import jakarta.annotation.Nullable;
 import megamek.client.ui.Base64Image;
-import megamek.common.annotations.Nullable;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.Packet;
 import megamek.server.IGameManager;
@@ -56,6 +56,7 @@ public class MessageTriggeredActiveEvent implements TriggeredActiveEvent {
         this.image = new Base64Image(image);
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public MessageTriggeredActiveEvent(Trigger trigger, String header, String message) {
         this(trigger, header, message, null);
     }

@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2005 - Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2008-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2008-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -108,10 +108,10 @@ public class CapitalMissileHandler extends AmmoWeaponHandler {
             if (entityTarget != null) {
                 if ((weaponType.getAmmoType() != AmmoType.AmmoTypeEnum.NA)
                       && (weapon.getLinked() != null)
-                      && (weapon.getLinked().getType() instanceof AmmoType ammoType)) {
-                    if (!ammoType.getMunitionType().contains(AmmoType.Munitions.M_STANDARD)) {
+                      && (weapon.getLinked().getType() instanceof AmmoType linkedAmmoType)) {
+                    if (!linkedAmmoType.getMunitionType().contains(AmmoType.Munitions.M_STANDARD)) {
                         report.messageId = 3116;
-                        report.add(ammoType.getSubMunitionName());
+                        report.add(linkedAmmoType.getSubMunitionName());
                     }
                 }
                 report.addDesc(entityTarget);
@@ -292,7 +292,7 @@ public class CapitalMissileHandler extends AmmoWeaponHandler {
             if (bMissed && id != vPhaseReport.size()) {
                 vPhaseReport.get(id - 1).newlines--;
                 vPhaseReport.get(id).indent(2);
-                vPhaseReport.get(vPhaseReport.size() - 1).newlines++;
+                vPhaseReport.getLast().newlines++;
             }
 
             // Make sure the player knows when his attack causes no damage.
@@ -336,10 +336,6 @@ public class CapitalMissileHandler extends AmmoWeaponHandler {
                         firstHit = false;
                     }
                 } // Handle the next cluster.
-            } else { // Hex is targeted, need to report a hit
-                report = new Report(3390);
-                report.subject = subjectId;
-                vPhaseReport.addElement(report);
             }
         }
         Report.addNewline(vPhaseReport);

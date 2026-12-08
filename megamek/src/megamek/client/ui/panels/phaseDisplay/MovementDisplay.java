@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2000-2005 - Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2002-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2002-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -39,17 +39,17 @@ import static megamek.common.bays.Bay.UNSET_BAY;
 import static megamek.common.equipment.MiscType.F_CHAFF_POD;
 import static megamek.common.options.OptionsConstants.ADVANCED_GROUND_MOVEMENT_TAC_OPS_ZIPLINES;
 
-import java.awt.Color;
+import java.awt.*;
 import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
 import java.io.Serial;
 import java.util.*;
-import java.util.stream.Collectors;
+import java.util.List;
 import java.util.stream.Stream;
-import javax.swing.JOptionPane;
-import javax.swing.SwingUtilities;
+import javax.swing.*;
 
+import jakarta.annotation.Nullable;
 import megamek.client.event.BoardViewEvent;
 import megamek.client.ui.Messages;
 import megamek.client.ui.SharedUtility;
@@ -59,17 +59,12 @@ import megamek.client.ui.clientGUI.boardview.CollapseWarning;
 import megamek.client.ui.clientGUI.boardview.IBoardView;
 import megamek.client.ui.clientGUI.boardview.overlay.AbstractBoardViewOverlay;
 import megamek.client.ui.clientGUI.boardview.overlay.ToastLevel;
+import megamek.client.ui.clientGUI.boardview.sprite.CraneUnloadTargetSprite;
 import megamek.client.ui.clientGUI.boardview.sprite.FlyOverSprite;
 import megamek.client.ui.dialogs.ChoiceDialog;
 import megamek.client.ui.dialogs.ConfirmDialog;
-import megamek.client.ui.dialogs.phaseDisplay.BombPayloadDialog;
-import megamek.client.ui.dialogs.phaseDisplay.FlightPathNotice;
-import megamek.client.ui.dialogs.phaseDisplay.LandingConfirmation;
-import megamek.client.ui.dialogs.phaseDisplay.LandingHexNotice;
-import megamek.client.ui.dialogs.phaseDisplay.ManeuverChoiceDialog;
-import megamek.client.ui.dialogs.phaseDisplay.MineLayingDialog;
-import megamek.client.ui.dialogs.phaseDisplay.TargetChoiceDialog;
-import megamek.client.ui.dialogs.phaseDisplay.VibrabombSettingDialog;
+import megamek.client.ui.dialogs.phaseDisplay.*;
+import megamek.client.ui.panels.phaseDisplay.DeploymentDisplay.DeploymentPosition;
 import megamek.client.ui.panels.phaseDisplay.commands.MoveCommand;
 import megamek.client.ui.util.CommandAction;
 import megamek.client.ui.util.KeyCommandBind;
@@ -79,6 +74,7 @@ import megamek.client.ui.widget.MekPanelTabStrip;
 import megamek.codeUtilities.MathUtility;
 import megamek.common.AtmosphericLandingMovePath;
 import megamek.common.Hex;
+import megamek.common.IndustrialElevator;
 import megamek.common.LandingDirection;
 import megamek.common.ManeuverType;
 import megamek.common.OffBoardDirection;
@@ -89,7 +85,6 @@ import megamek.common.actions.AirMekRamAttackAction;
 import megamek.common.actions.ChargeAttackAction;
 import megamek.common.actions.DfaAttackAction;
 import megamek.common.actions.RamAttackAction;
-import megamek.common.annotations.Nullable;
 import megamek.common.battleArmor.BattleArmor;
 import megamek.common.battleArmor.ProtoMekClampMount;
 import megamek.common.bays.BattleArmorBay;
@@ -99,11 +94,14 @@ import megamek.common.bays.InfantryBay;
 import megamek.common.board.Board;
 import megamek.common.board.BoardHelper;
 import megamek.common.board.BoardLocation;
+import megamek.common.board.BridgeConstruction;
 import megamek.common.board.Coords;
+import megamek.common.board.ElevationOption;
 import megamek.common.compute.Compute;
 import megamek.common.compute.ComputeArc;
 import megamek.common.enums.MoveStepType;
 import megamek.common.equipment.DockingCollar;
+import megamek.common.equipment.EquipmentMode;
 import megamek.common.equipment.ExternalCargo;
 import megamek.common.equipment.ICarryable;
 import megamek.common.equipment.Minefield;
@@ -111,10 +109,16 @@ import megamek.common.equipment.MiscMounted;
 import megamek.common.equipment.MiscType;
 import megamek.common.equipment.TankTrailerHitch;
 import megamek.common.equipment.Transporter;
+import megamek.common.equipment.enums.MiscTypeFlag;
 import megamek.common.event.GamePhaseChangeEvent;
 import megamek.common.event.GameTurnChangeEvent;
+import megamek.common.event.board.GameBoardChangeEvent;
+import megamek.common.game.Game;
 import megamek.common.game.GameTurn;
 import megamek.common.game.IGame;
+import megamek.common.moves.BuildingRoofEntry;
+import megamek.common.moves.ClimbingHelper;
+import megamek.common.moves.MountPathHelper;
 import megamek.common.moves.MovePath;
 import megamek.common.moves.MoveStep;
 import megamek.common.options.GameOptions;
@@ -135,6 +139,11 @@ import megamek.common.weapons.TeleMissile;
 import megamek.logging.MMLogger;
 
 public class MovementDisplay extends ActionPhaseDisplay {
+
+    private record DeploymentAnchor(Coords coords, int boardId, int elevation, int facing) {
+
+    }
+
     private static final MMLogger LOGGER = MMLogger.create(MovementDisplay.class);
 
     @Serial
@@ -160,23 +169,102 @@ public class MovementDisplay extends ActionPhaseDisplay {
     public static final int CMD_GROUND = CMD_MEK | CMD_TANK | CMD_VTOL | CMD_INF | CMD_PROTOMEK;
     public static final int CMD_NON_VECTORED = CMD_MEK | CMD_TANK | CMD_VTOL | CMD_INF | CMD_AERO | CMD_PROTOMEK;
     public static final int CMD_ALL = CMD_MEK |
-          CMD_TANK |
-          CMD_VTOL |
-          CMD_INF |
-          CMD_AERO |
-          CMD_AERO_VECTORED |
-          CMD_PROTOMEK;
+                                      CMD_TANK |
+                                      CMD_VTOL |
+                                      CMD_INF |
+                                      CMD_AERO |
+                                      CMD_AERO_VECTORED |
+                                      CMD_PROTOMEK;
     public static final int CMD_NON_INF = CMD_MEK | CMD_TANK | CMD_VTOL | CMD_AERO | CMD_AERO_VECTORED | CMD_PROTOMEK;
 
     public static int NO_UNIT_SELECTED = -1;
 
     private boolean isUnJammingRAC;
     private boolean isUsingChaff;
+    private int originalFacing = -1;
 
-    /** True when selecting a hex for Combat Vehicle Escape Pod landing (TO:AUE p.121) */
+    // Deployment settings.
+    private final Set<ElevationOption> lastHexDeploymentOptions = new HashSet<>();
+    private ElevationOption lastDeploymentOption = null;
+
+    /**
+     * True when selecting a hex for Combat Vehicle Escape Pod landing (TO:AUE p.121)
+     */
     private boolean isSelectingEscapePodLanding;
-    /** Valid hexes for escape pod landing (rear arc, 0-4 hexes) */
+    /**
+     * Valid hexes for escape pod landing (rear arc, 0-4 hexes)
+     */
     private Set<Coords> validEscapePodHexes = new HashSet<>();
+
+    /**
+     * The stages of declaring a bridge build (TO:AUE Bridge-Building Engineers). The bridge always originates from the
+     * engineer's hex: the player first clicks the hex the bridge will occupy (SECTION), then clicks the far end the
+     * bridge reaches to (DIRECTION). Two clicks, with the near bank fixed at the engineer.
+     */
+    private enum BridgeSelectionStage {
+        NONE,
+        SECTION,
+        DIRECTION
+    }
+
+    private @Nullable DeploymentAnchor deploymentAnchor(@Nullable MovePath path) {
+        if (path == null) {
+            return null;
+        }
+        for (MoveStep step : path.getStepVector()) {
+            if (step.getType() == MoveStepType.DEPLOY) {
+                int elevation = (step.getAltitude() >= 0 ? step.getAltitude() : step.getElevation());
+                return new DeploymentAnchor(step.getPosition(),
+                                            step.getBoardId(),
+                                            elevation,
+                                            step.getFacing());
+            }
+        }
+        return null;
+    }
+
+
+    /**
+     * One legal bridge a platoon could raise: the bridge occupies {@code middle} (adjacent to the engineer), with its
+     * near bank {@code start} fixed at the engineer's hex and reaching the far bank {@code end}; {@code exits} is the
+     * resulting hexside bitmask.
+     */
+    private record BridgeBuildPlan(Coords start, Coords middle, Coords end, int exits) {
+
+    }
+
+    /**
+     * The current stage of bridge build hex selection, or NONE when not declaring a build.
+     */
+    private BridgeSelectionStage bridgeSelectionStage = BridgeSelectionStage.NONE;
+    /**
+     * The bridge type chosen for the bridge build being declared.
+     */
+    private int selectedBridgeType;
+    /**
+     * The hex the bridge will occupy (the "section"), chosen as the first click of the build being declared.
+     */
+    private Coords selectedBridgeMiddle;
+    /**
+     * Every legal bridge the selected platoon could raise this turn, computed when the build is declared.
+     */
+    private final List<BridgeBuildPlan> bridgeBuildPlans = new ArrayList<>();
+    /**
+     * Valid hexes for the current bridge build selection stage.
+     */
+    private final Set<Coords> validBridgeSelectionHexes = new HashSet<>();
+
+    /**
+     * The unit a grounded Small Craft or DropShip is unloading, waiting for the player to click the hex it goes into,
+     * or null. Covers both crane unloading and units dismounting under their own power.
+     */
+    private Entity unloadHexUnit;
+
+    /** The hexes {@link #unloadHexUnit} can be unloaded into, highlighted while the player chooses. */
+    private final Set<Coords> validUnloadHexes = new HashSet<>();
+
+    /** The markers on the hexes the unit can be unloaded into, shown while the player chooses. */
+    private final List<CraneUnloadTargetSprite> unloadTargetSprites = new ArrayList<>();
 
     // buttons
     private Map<MoveCommand, MegaMekButton> buttons;
@@ -184,6 +272,13 @@ public class MovementDisplay extends ActionPhaseDisplay {
     // let's keep track of what we're moving, too
     // considering movement data
     private MovePath cmd;
+
+    // Gate for the "cannot climb" toast so updateMove() doesn't re-toast the same
+    // notice on every step add/redraw while the player plots a path. Reset whenever
+    // the path no longer matches the climb-impossible condition (different entity,
+    // different reason, or step is no longer an illegal climb attempt).
+    private int lastClimbImpossibleEntityId = -1;
+    private String lastClimbImpossibleReason = null;
 
     // what "gear" is our mek in?
     private int gear;
@@ -227,10 +322,18 @@ public class MovementDisplay extends ActionPhaseDisplay {
     public static final int GEAR_LONGEST_RUN = 10;
     public static final int GEAR_LONGEST_WALK = 11;
     public static final int GEAR_STRAFE = 12;
-    /** Used to designate a ground map flight path for an aero on an atmospheric map. */
+    /**
+     * Used to designate a ground map flight path for an aero on an atmospheric map.
+     */
     public static final int GEAR_FLIGHTPATH = 13;
-    /** Used to choose a ground map hex for landing an aero from an atmospheric map (aero-on-ground move off). */
+    /**
+     * Used to choose a ground map hex for landing an aero from an atmospheric map (aero-on-ground move off).
+     */
     public static final int GEAR_LANDING_AERO = 14;
+    /**
+     * Used to designate the rubble hex a bulldozer vehicle drives into and clears (TacOps).
+     */
+    public static final int GEAR_CLEAR_RUBBLE = 15;
     public static final int GEAR_SUB_STANDARD = 0;
     public static final int GEAR_SUB_MEK_BOOSTERS = 2;
 
@@ -304,7 +407,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
      * @param target       target coordinate to which this movement is being executed
      * @param finalBoardId id of the final board where the movement ends
      */
-    private void currentMoveHoldingShift(Coords target, int finalBoardId) {
+    private void currentMoveHoldingShift(Coords target,
+                                         int finalBoardId) {
         shiftHeld = true;
         currentMove(target, finalBoardId);
         shiftHeld = false;
@@ -331,10 +435,15 @@ public class MovementDisplay extends ActionPhaseDisplay {
     }
 
     private void cancel() {
-        clear();
+        boolean keepDeployment = true;
+        if (cmd != null) {
+            // Escape once drops the movement and keeps the placement; Escape on a bare placement drops it too
+            keepDeployment = !isDeploymentOnly(cmd) && (deploymentAnchor(cmd) != null);
+        }
+        clear(keepDeployment);
         Entity currentEntity = currentEntity();
 
-        if (currentEntity != null) {
+        if ((currentEntity != null) && currentEntity.isDeployed()) {
             computeMovementEnvelope(currentEntity);
             clientgui.updateFiringArc(currentEntity);
         }
@@ -414,11 +523,11 @@ public class MovementDisplay extends ActionPhaseDisplay {
         controller.registerCommandAction(KeyCommandBind.UNDO_SINGLE_STEP, this, this::undoLastStep);
 
         controller.registerCommandAction(KeyCommandBind.NEXT_UNIT,
-              this,
-              () -> selectEntity(clientgui.getClient().getNextEntityNum(currentEntity)));
+                                         this,
+                                         () -> selectEntity(clientgui.getClient().getNextEntityNum(currentEntity)));
         controller.registerCommandAction(KeyCommandBind.PREV_UNIT,
-              this,
-              () -> selectEntity(clientgui.getClient().getPrevEntityNum(currentEntity)));
+                                         this,
+                                         () -> selectEntity(clientgui.getClient().getPrevEntityNum(currentEntity)));
 
         controller.registerCommandAction(KeyCommandBind.CANCEL, this::shouldPerformClearKeyCommand, this::cancel);
         controller.registerCommandAction(KeyCommandBind.TOGGLE_MOVE_MODE, this, this::performToggleMovementMode);
@@ -428,13 +537,13 @@ public class MovementDisplay extends ActionPhaseDisplay {
         controller.registerCommandAction(KeyCommandBind.MOVE_STEP_FORWARD, this, this::moveStepForward);
         controller.registerCommandAction(KeyCommandBind.MOVE_STEP_BACKWARD, this, this::moveStepBackward);
         controller.registerCommandAction(KeyCommandBind.TOGGLE_CONVERSION_MODE,
-              this,
-              this::performToggleConversionMode);
+                                         this,
+                                         this::performToggleConversionMode);
     }
 
     /**
      * @return the button list: we need to determine what unit type is selected and then get a button list appropriate
-     *       for that unit.
+     * for that unit.
      */
     @Override
     protected ArrayList<MegaMekButton> getButtonList() {
@@ -473,7 +582,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             } else if ((currentlySelectedEntity instanceof Mek) && ((Mek) currentlySelectedEntity).hasTracks()) {
                 flag = CMD_MEK | CMD_CONVERTER;
             } else if ((currentlySelectedEntity instanceof ProtoMek) &&
-                  currentlySelectedEntity.getMovementMode().isWiGE()) {
+                       currentlySelectedEntity.getMovementMode().isWiGE()) {
                 flag = CMD_PROTOMEK | CMD_MEK | CMD_AIR_MEK;
             } else if (currentlySelectedEntity instanceof ProtoMek) {
                 flag = CMD_PROTOMEK;
@@ -490,7 +599,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         if (clientgui != null) {
             Player localPlayer = clientgui.getClient().getLocalPlayer();
             forwardIni = (game.getTeamForPlayer(localPlayer) != null) &&
-                  (game.getTeamForPlayer(localPlayer).size() > 1);
+                         (game.getTeamForPlayer(localPlayer).size() > 1);
             gameOptions = game.getOptions();
         }
 
@@ -537,7 +646,15 @@ public class MovementDisplay extends ActionPhaseDisplay {
      * Selects an entity, by number, for movement.
      */
     public void selectEntity(int entityID) {
+        final Entity oldEntity = currentEntity();
+        if (oldEntity != null) {
+            clear(false);
+        }
         final Entity selectedEntity = game.getEntity(entityID);
+        lastHexDeploymentOptions.clear();
+        lastDeploymentOption = null;
+        originalFacing = -1;
+
         if (selectedEntity == null) {
             LOGGER.error("Tried to select non-existent entity with id {}", entityID);
             return;
@@ -557,10 +674,22 @@ public class MovementDisplay extends ActionPhaseDisplay {
         clear();
         updateButtonsLater();
 
+        LOGGER.debug("[CLIMB-TRACE] selectEntity: {} isClimbing={}, elevation={}, position={}, facing={}",
+                     selectedEntity.getDisplayName(), selectedEntity.isClimbing(),
+                     selectedEntity.getElevation(), selectedEntity.getPosition(), selectedEntity.getFacing());
+
         clientgui.boardViews().forEach(IBoardView::clearMarkedHexes);
-        clientgui.getBoardView(selectedEntity).highlight(selectedEntity.getPosition());
+        if (selectedEntity.getPosition() != null) {
+            clientgui.getBoardView(selectedEntity).highlight(selectedEntity.getPosition());
+        }
         if (!clientgui.isCurrentBoardViewShowingAnimation()) {
-            clientgui.centerOnUnit(selectedEntity);
+            if (selectedEntity.getPosition() != null) {
+                clientgui.centerOnUnit(selectedEntity);
+            } else {
+                Coords coords = game.getBoard().getDeploymentCenter(selectedEntity.getStartingPos());
+                BoardLocation location = new BoardLocation(coords, game.getBoard().getBoardId(), false);
+                clientgui.centerOnHex(location);
+            }
         }
 
         initializeStatusBarText(selectedEntity);
@@ -569,6 +698,151 @@ public class MovementDisplay extends ActionPhaseDisplay {
         computeMovementEnvelope(selectedEntity);
         updateMove();
         computeCFWarningHexes(selectedEntity);
+
+        // If the entity is mid-climb, prompt to continue or cling (TO:AR p.20).
+        // Defer the dialog until after the board has rendered so the player can
+        // see the unit's position and surrounding hexes before being prompted.
+        // The Descend button (MOVE_DESCEND) provides a backup way to reopen the
+        // dialog if the player closes it without choosing.
+        if ((selectedEntity instanceof Mek climbingMek) && climbingMek.isClimbing()) {
+            SwingUtilities.invokeLater(() -> promptContinueClimbing(climbingMek));
+        }
+
+        // If it has not deployed yet, draw the deployment
+        if (Game.rulesManager.getRulesGame().isWalkOnDeployment() && !selectedEntity.isDeployed()) {
+            markDeploymentHexes(selectedEntity);
+            DeploymentHelper facingHelper = new DeploymentHelper(clientgui);
+            if (game != null && Game.rulesManager.getRulesGame().canWalkOnThisRound(selectedEntity)) {
+                facingHelper.setStartingFacing(selectedEntity, game.getPlayersList(), null);
+            }
+        } else if (Game.rulesManager.getRulesGame().isWalkOnDeployment() && selectedEntity.isDeployed()) {
+            markDeploymentHexes(null);
+        }
+
+    }
+
+    /**
+     * Used to mark deployment area
+     *
+     * @param entity the entity to mark the area. Null clears it
+     */
+    private void markDeploymentHexes(@Nullable Entity entity) {
+        clientgui.boardViews().forEach(bv -> ((BoardView) bv).markDeploymentHexesFor(entity));
+    }
+
+    /**
+     * Prompts the player for a climbing/dangle action on a mid-climb Mek (TO:AR p.20). Handles the auto-fall case (lost
+     * arm actuators), the cling-in-place default, and the dangle-down / drop / continue-climb branches.
+     */
+    private void promptContinueClimbing(Mek climbingMek) {
+        // Check if the Mek can still climb after taking damage
+        if (!ClimbingHelper.canClimb(climbingMek)) {
+            String fallMessage = climbingMek.getDisplayName()
+                                 + " can no longer hold on and will fall!";
+            clientgui.addToast(ToastLevel.ERROR, fallMessage, climbingMek);
+            JOptionPane.showMessageDialog(clientgui.getFrame(), fallMessage,
+                                          Messages.getString("MovementDisplay.ClimbingDialog.title"),
+                                          JOptionPane.WARNING_MESSAGE);
+            // Submit empty movement - server will handle the auto-fall
+            ready();
+            return;
+        }
+        ClimbingChoiceDialog.ClimbingOption chosen = showContinueClimbingDialog(climbingMek);
+        if (chosen == null) {
+            // Dialog closed/cancelled (X / Esc) — do NOT forfeit. Player may want to
+            // move another unit first, or reopen the dialog later via the Descend button.
+            return;
+        }
+        if (chosen.type() == ClimbingChoiceDialog.ClimbingActionType.CLING) {
+            // Explicit choice to cling in place — forfeits movement this turn.
+            clientgui.addToast(ToastLevel.INFO,
+                               Messages.getString("MovementDisplay.ClimbingDialog.clingToast",
+                                                  climbingMek.getDisplayName()),
+                               climbingMek);
+            ready();
+            return;
+        }
+        if (chosen.type() == ClimbingChoiceDialog.ClimbingActionType.DANGLE_DOWN) {
+            LOGGER.debug("[DANGLE-TRACE] Dangle down chosen: entity={}, currentElevation={}, dangleLevels={}",
+                         climbingMek.getDisplayName(), climbingMek.getElevation(), chosen.levels());
+            clientgui.addToast(ToastLevel.INFO,
+                               Messages.getString("MovementDisplay.ClimbingDialog.dangleToast",
+                                                  climbingMek.getDisplayName(), chosen.levels()),
+                               climbingMek);
+            cmd.addStep(MoveStepType.DOWN);
+            ready();
+            return;
+        }
+        if (chosen.type() == ClimbingChoiceDialog.ClimbingActionType.DROP) {
+            LOGGER.debug("[DANGLE-TRACE] Drop chosen: entity={}, currentElevation={}",
+                         climbingMek.getDisplayName(), climbingMek.getElevation());
+            clientgui.addToast(ToastLevel.WARNING,
+                               buildDropToastText(climbingMek),
+                               climbingMek);
+            cmd.addStep(MoveStepType.DOWN);
+            cmd.addStep(MoveStepType.DOWN);
+            ready();
+            return;
+        }
+        if (chosen.type() == ClimbingChoiceDialog.ClimbingActionType.CLIMB_DOWN) {
+            // Controlled descent (TO:AR p.20): same MP cost and PSRs as climbing up.
+            // The CLIMB_MODE_ON marker before the DOWN step(s) distinguishes a climb-down
+            // from a dangle (1 bare DOWN) or drop (2 bare DOWN) on the server side —
+            // entity.climbingLevelsChosen isn't transmitted, so we encode intent in the path.
+            LOGGER.debug("[CLIMB-TRACE] Climb down chosen: entity={}, currentElevation={}, levels={}",
+                         climbingMek.getDisplayName(), climbingMek.getElevation(), chosen.levels());
+            clientgui.addToast(ToastLevel.INFO,
+                               Messages.getString("MovementDisplay.ClimbingDialog.climbDownToast",
+                                                  climbingMek.getDisplayName(), chosen.levels()),
+                               climbingMek);
+            climbingMek.setClimbingLevelsChosen(chosen.levels());
+            // Push the chosen-level count to the server — the entity field isn't carried
+            // by the path, and the server uses 0 (= full climb) without this update.
+            clientgui.getClient().sendUpdateEntity(climbingMek);
+            cmd.addStep(MoveStepType.CLIMB_MODE_ON);
+            for (int i = 0; i < chosen.levels(); i++) {
+                cmd.addStep(MoveStepType.DOWN);
+            }
+            ready();
+            return;
+        }
+        // Standard climb continuation — auto-commit, matching DANGLE / DROP / CLIMB_DOWN.
+        // Previously this called updateMove() which left the path editable, but a stray
+        // Climb Mode toggle would invalidate and silently strip the climbing FORWARDS step.
+        clientgui.addToast(ToastLevel.INFO,
+                           Messages.getString("MovementDisplay.ClimbingDialog.continueClimbToast",
+                                              climbingMek.getDisplayName(), chosen.levels()),
+                           climbingMek);
+        climbingMek.setClimbingLevelsChosen(chosen.levels());
+        // Push to server — without this, the server reads chosenLevels=0 and climbs the
+        // maximum affordable instead of the player's chosen count.
+        clientgui.getClient().sendUpdateEntity(climbingMek);
+        cmd.addStep(MoveStepType.CLIMB_MODE_ON);
+        cmd.addStep(MoveStepType.FORWARDS);
+        ready();
+    }
+
+    /**
+     * Picks the right toast text for the Drop action based on the Mek's current state. Dangling → standard dangle-drop
+     * wording. Mid-climb above the hex surface → standard climb-drop wording. Clinging at water surface (elev 0 in a
+     * hex with depth below) → "sinks to the floor" — calling it a "drop" misrepresents what's happening; the Mek is
+     * just letting go and sinking through water.
+     */
+    private String buildDropToastText(Mek mek) {
+        if (mek.isDangling()) {
+            return Messages.getString("MovementDisplay.ClimbingDialog.dropDangleToast",
+                                      mek.getDisplayName());
+        }
+        Hex hex = game.getBoard(mek).getHex(mek.getPosition());
+        boolean atWaterSurface = (hex != null)
+                                 && (mek.getElevation() == 0)
+                                 && (hex.floor() < hex.getLevel());
+        if (atWaterSurface) {
+            return Messages.getString("MovementDisplay.ClimbingDialog.sinkToast",
+                                      mek.getDisplayName());
+        }
+        return Messages.getString("MovementDisplay.ClimbingDialog.dropClimbToast",
+                                  mek.getDisplayName());
     }
 
     private void initializeStatusBarText(Entity selectedEntity) {
@@ -622,10 +896,27 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
     /**
      * @return True when the active unit has jump MP available, either standard jump jet MP or, in the case of Meks, MP
-     *       of Mechanical Jump Boosters.
+     * of Mechanical Jump Boosters.
      */
     private boolean hasJumpMP() {
         return (currentEntity() != null) && (currentEntity().getAnyTypeMaxJumpMP() > 0);
+    }
+
+    /**
+     * Returns whether the given unit is infantry that may perform a ground defensive posture (digging in or hitting the
+     * deck) this turn. Shared gate for the Dig In and Hit the Deck buttons. TO:AR p.106.
+     *
+     * @param unit        the currently selected unit
+     * @param gameOptions the active game options
+     * @return true if the unit is infantry on a ground map at ground level with the dig in / hit the deck option on
+     */
+    private boolean infantryGroundPostureAvailable(Entity unit,
+                                                   GameOptions gameOptions) {
+        return (unit instanceof Infantry)
+               && gameOptions.booleanOption(OptionsConstants.ADVANCED_TAC_OPS_DIG_IN)
+               && game.isOnGroundMap(unit)
+               && (unit.getAltitude() == 0)
+               && (unit.getElevation() == 0);
     }
 
     /**
@@ -642,24 +933,27 @@ public class MovementDisplay extends ActionPhaseDisplay {
         boolean isInfantry = (selectedUnit instanceof Infantry);
         boolean isTank = (selectedUnit instanceof Tank);
         boolean isAero = selectedUnit.isAero();
+        boolean isLAM = (selectedUnit instanceof LandAirMek);
 
         setWalkEnabled(!selectedUnit.isImmobile() &&
-              ((selectedUnit.getWalkMP() > 0) || (selectedUnit.getRunMP() > 0)) &&
-              !selectedUnit.isStuck());
+                       ((selectedUnit.getWalkMP() > 0) || (selectedUnit.getRunMP() > 0)) &&
+                       !selectedUnit.isStuck());
 
         // Conventional infantry also uses jump MP for VTOL and UMU MP
         setJumpEnabled(!isAero &&
               !selectedUnit.isImmobileForJump() &&
               !selectedUnit.isProne() &&
+              !MoveStep.isGroundedWiGEVehicle(selectedUnit) &&
               (hasJumpMP() &&
                     (!selectedUnit.isConventionalInfantry() ||
-                          selectedUnit.getMovementMode().isJumpInfantry())) &&
+                          selectedUnit.getMovementMode().isJumpInfantry()) &&
+               (!isLAM || ((LandAirMek) selectedUnit).getConversionMode() == LandAirMek.CONV_MODE_MEK)) &&
               !(selectedUnit.isStuck() && !selectedUnit.canUnstickByJumping()));
 
         setSwimEnabled(!isAero &&
-              !selectedUnit.isImmobile() &&
-              (selectedUnit.getActiveUMUCount() > 0) &&
-              selectedUnit.isUnderwater());
+                       !selectedUnit.isImmobile() &&
+                       (selectedUnit.getActiveUMUCount() > 0) &&
+                       selectedUnit.isUnderwater());
 
         setBackUpEnabled(!isAero && isEnabled(MoveCommand.MOVE_WALK));
         setChargeEnabled(selectedUnit.canCharge());
@@ -673,16 +967,29 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
 
         boolean entityNotAbleToClimb = Stream.of(EntityMovementMode.HYDROFOIL,
-                    EntityMovementMode.NAVAL,
-                    EntityMovementMode.SUBMARINE,
-                    EntityMovementMode.INF_UMU,
-                    EntityMovementMode.VTOL,
-                    EntityMovementMode.BIPED_SWIM,
-                    EntityMovementMode.QUAD_SWIM)
-              .noneMatch(entityMovementMode -> (selectedUnit.getMovementMode() ==
-                    entityMovementMode));
+                                                 EntityMovementMode.NAVAL,
+                                                 EntityMovementMode.SUBMARINE,
+                                                 EntityMovementMode.INF_UMU,
+                                                 EntityMovementMode.VTOL,
+                                                 EntityMovementMode.BIPED_SWIM,
+                                                 EntityMovementMode.QUAD_SWIM)
+                                             .noneMatch(entityMovementMode -> (selectedUnit.getMovementMode() ==
+                                                                               entityMovementMode));
 
         getBtn(MoveCommand.MOVE_CLIMB_MODE).setEnabled(entityNotAbleToClimb);
+        // Descend button: enabled only when the unit is mid-climb / dangling and has the
+        // arms to keep climbing. Replaces the old auto-prompt with on-demand access.
+        boolean canDescend = (selectedUnit instanceof Mek)
+                             && selectedUnit.isClimbing()
+                             && ClimbingHelper.canClimb(selectedUnit);
+        getBtn(MoveCommand.MOVE_DESCEND).setEnabled(canDescend);
+        getBtn(MoveCommand.MOVE_DESCEND).setToolTipText(
+                Messages.getString("MovementDisplay.moveDescendTip"));
+        boolean clearDeployEnabled = ((selectedUnit.isDeployed() && (cmd != null) && cmd.contains(MoveStepType.DEPLOY) ||
+                                       !selectedUnit.isDeployed() && Game.rulesManager.getRulesGame()
+                                                                                      .canWalkOnThisRound(selectedUnit)));
+        getBtn(MoveCommand.MOVE_CLEAR_DEPLOY).setEnabled(clearDeployEnabled);
+        getBtn(MoveCommand.MOVE_CLEAR_DEPLOY).setToolTipText(Messages.getString("MovementDisplay.moveClearDeployTip"));
         updateTurnButton();
 
         updateProneButtons();
@@ -690,6 +997,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         updateSearchlightButton();
         updateLoadButtons();
         updateElevationButtons();
+        updateElevatorButtons();
         updateTakeOffButtons();
         updateLandButtons();
         updateJoinButton();
@@ -715,39 +1023,72 @@ public class MovementDisplay extends ActionPhaseDisplay {
         updateConvertModeButton();
         updateRecklessButton();
         updateBraceButton();
+        updateClimbButton();
         updateHoverButton();
         updateManeuverButton();
         updateStrafeButton();
         updateBombButton();
 
-        // Infantry and Tank - Fortify
+        // Fortify - Infantry, vehicles, and Meks with fieldworks-capable equipment (a backhoe/bulldozer or
+        // equivalent). Vehicles and Fieldworks, TO:AUE p.153, Corrected Sixth Printing.
         if (isInfantry && selectedUnit.hasWorkingMisc(MiscType.F_TRENCH_CAPABLE)) {
             // Crews adrift in space or atmosphere can't do this
             if (selectedUnit instanceof EjectedCrew &&
-                  (selectedUnit.isSpaceborne() || selectedUnit.isAirborne())) {
+                (selectedUnit.isSpaceborne() || selectedUnit.isAirborne())) {
                 getBtn(MoveCommand.MOVE_DIG_IN).setEnabled(false);
             } else {
                 getBtn(MoveCommand.MOVE_FORTIFY).setEnabled(true);
             }
         } else {
-            getBtn(MoveCommand.MOVE_FORTIFY).setEnabled(isTank &&
-                  selectedUnit.hasWorkingMisc(MiscType.F_TRENCH_CAPABLE));
+            boolean canBuildFieldworks = (isTank || (selectedUnit instanceof Mek))
+                                         && selectedUnit.hasWorkingMisc(MiscType.F_TRENCH_CAPABLE);
+            getBtn(MoveCommand.MOVE_FORTIFY).setEnabled(canBuildFieldworks);
         }
 
-        // Infantry - Digging in, TO:AR p.106; could add terrain checking and restrict to first action here
-        boolean canDigIn = (selectedUnit instanceof Infantry infantry)
-              && gameOptions.booleanOption(OptionsConstants.ADVANCED_TAC_OPS_DIG_IN)
-              && game.isOnGroundMap(selectedUnit)
-              && (selectedUnit.getAltitude() == 0)
-              && (selectedUnit.getElevation() == 0)
-              && !infantry.isMechanized()
-              && (infantry.getDugIn() == Infantry.DUG_IN_NONE);
+        // Tank - Clear Rubble (TacOps): a vehicle with a bulldozer (or, under the unofficial rule, a backhoe) in, or
+        // next to, a clearable rubble hex, with the relevant optional rule(s) enabled. Logs the gating decision for
+        // any vehicle with clearing equipment so playtests can see from megamek.log why the button is or is not
+        // available.
+        boolean hasClearingEquipment = (selectedUnit instanceof RubbleClearer)
+                                       && (selectedUnit.hasWorkingBulldozer() || selectedUnit.hasWorkingBackhoe());
+        boolean rubbleInReach = hasClearingEquipment
+                                && BulldozerRules.isInOrAdjacentToClearableRubble(selectedUnit, game);
+        boolean clearingRulesOn = BulldozerRules.canClearRubble(selectedUnit, game);
+        getBtn(MoveCommand.MOVE_CLEAR_RUBBLE).setEnabled(rubbleInReach && clearingRulesOn);
+        // Only log when a clearing-capable vehicle is next to rubble (the moment the player expects the button), to
+        // avoid flooding the log. Tells the playtest why the button is or is not available.
+        if (rubbleInReach) {
+            LOGGER.debug("[Bulldozer] {}: rubble in reach - Clear Rubble button {} (optional rule {})",
+                         selectedUnit.getDisplayName(), (rubbleInReach && clearingRulesOn) ? "ENABLED" : "disabled",
+                         clearingRulesOn ? "on" : "OFF - enable it in Game Options > Advanced Combat");
+        }
+
+        // Infantry - Digging in, TO:AR p.106; could add terrain checking and restrict to first action here.
+        // A unit that has hit the deck and stayed idle long enough may also convert directly to dug in.
+        boolean canDigIn = infantryGroundPostureAvailable(selectedUnit, gameOptions)
+                           && (selectedUnit instanceof Infantry infantry)
+                           && !infantry.isMechanized()
+                           && ((infantry.getDugIn() == Infantry.DUG_IN_NONE) || infantry.canDigInFromDeck());
         getBtn(MoveCommand.MOVE_DIG_IN).setEnabled(canDigIn);
+
+        // Infantry - Hitting the deck, TO:AR p.106. Allowed for any infantry (including mechanized) that is not
+        // already in a ground posture (dug in or on the deck) and has not yet moved this turn (the first/only action
+        // restriction is enforced in MoveStep).
+        boolean canHitDeck = infantryGroundPostureAvailable(selectedUnit, gameOptions)
+                             && (selectedUnit instanceof Infantry deckInfantry)
+                             && !deckInfantry.isHitTheDeck()
+                             && (deckInfantry.getDugIn() == Infantry.DUG_IN_NONE);
+        getBtn(MoveCommand.MOVE_HIT_DECK).setEnabled(canHitDeck);
+
+        // Infantry - Bridge building, TO:AUE. Bridge-Building Engineers with their kit, remaining budget and at
+        // least one valid adjacent site may spend 6 turns raising a single-hex bridge. The same button cancels an
+        // in-progress build (switching to "Cancel Bridge"), dismantling the partial bridge over the turns spent.
+        updateBridgeBuildButton(selectedUnit, gameOptions);
 
         // Infantry - Take Cover
         // Crews adrift in space or atmosphere can't do this
         if (selectedUnit instanceof EjectedCrew &&
-              (selectedUnit.isSpaceborne() || selectedUnit.isAirborne())) {
+            (selectedUnit.isSpaceborne() || selectedUnit.isAirborne())) {
             getBtn(MoveCommand.MOVE_TAKE_COVER).setEnabled(false);
         } else {
             updateTakeCoverButton();
@@ -755,34 +1096,38 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         // Infantry - Urban Guerrilla calling for support
         getBtn(MoveCommand.MOVE_CALL_SUPPORT).setEnabled(isInfantry &&
-              selectedUnit.hasAbility(OptionsConstants.INFANTRY_URBAN_GUERRILLA) &&
-              ((Infantry) selectedUnit).getCanCallSupport());
+                                                         selectedUnit.hasAbility(OptionsConstants.INFANTRY_URBAN_GUERRILLA) &&
+                                                         ((Infantry) selectedUnit).canCallSupport());
 
         getBtn(MoveCommand.MOVE_SHAKE_OFF).setEnabled((selectedUnit instanceof Tank) &&
-              (selectedUnit.getSwarmAttackerId() !=
-                    Entity.NONE));
+                                                      (selectedUnit.getSwarmAttackerId() !=
+                                                       Entity.NONE));
 
         updateFleeButton();
 
         if (gameOptions.booleanOption(OptionsConstants.ADVANCED_GROUND_MOVEMENT_VEHICLES_CAN_EJECT) &&
-              (selectedUnit instanceof Tank)) {
+            (selectedUnit instanceof Tank)) {
             // Vehicles don't have ejection systems, so crews abandon, and must enter a valid hex. If they cannot,
             // they can't abandon as per TO pg 197.
             Coords position = currentEntity().getPosition();
-            Infantry infantry = new Infantry();
-            infantry.setGame(game);
-            boolean hasLegalHex = !infantry.isLocationProhibited(position);
-            for (int i = 0; i < 6; i++) {
-                hasLegalHex |= !infantry.isLocationProhibited(position.translated(i));
+            boolean hasLegalHex;
+            if (position == null) {
+                hasLegalHex = false;
+            } else {
+                Infantry infantry = new ConvInfantry();
+                infantry.setGame(game);
+                hasLegalHex = !infantry.isLocationProhibited(position);
+                for (int i = 0; i < 6; i++) {
+                    hasLegalHex |= !infantry.isLocationProhibited(position.translated(i));
+                }
             }
-
             setEjectEnabled(hasLegalHex);
         } else {
             setEjectEnabled(((isMEK &&
-                  (((Mek) selectedUnit).getCockpitType() != Mek.COCKPIT_TORSO_MOUNTED)) ||
-                  isAero) &&
-                  selectedUnit.isActive() &&
-                  !selectedUnit.hasQuirk(OptionsConstants.QUIRK_NEG_NO_EJECT));
+                              !((Mek) selectedUnit).hasTorsoMountedCockpit()) ||
+                             isAero) &&
+                            selectedUnit.isActive() &&
+                            !selectedUnit.hasQuirk(OptionsConstants.QUIRK_NEG_NO_EJECT));
         }
 
         // Mek abandonment - only available for prone+shutdown Meks per TacOps:AR p.165
@@ -805,7 +1150,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             if (selectedUnit instanceof LandAirMek) {
                 updateConvertModeButton();
                 if (selectedUnit.getMovementMode().isWiGE() &&
-                      (selectedUnit.getAltitude() <= 3)) {
+                    (selectedUnit.getAltitude() <= 3)) {
                     updateHoverButton();
                 }
                 getBtn(MoveCommand.MOVE_MORE).setEnabled(numButtonGroups > 1);
@@ -817,6 +1162,18 @@ public class MovementDisplay extends ActionPhaseDisplay {
         if (selectedUnit.hasUnloadedUnitsFromBays()) {
             disableButtons();
             updateLoadButtons();
+        }
+
+        // A platoon raising or dismantling a bridge may take no other action (TO:AUE p.152): lock the ribbon down to
+        // ending its turn (Done / Next Unit) and the bridge button (Cancel Bridge while building, Resume Building while
+        // dismantling). Everything else is disabled.
+        if ((selectedUnit instanceof ConvInfantry bridgeWorker) && bridgeWorker.isBusyWithBridge()) {
+            disableButtons();
+            setNextEnabled(true);
+            butDone.setEnabled(true);
+            // Keep page navigation so the bridge button is reachable if it sits on another ribbon page
+            getBtn(MoveCommand.MOVE_MORE).setEnabled(numButtonGroups > 1);
+            getBtn(MoveCommand.MOVE_BUILD_BRIDGE).setEnabled(true);
         }
 
         setupButtonPanel();
@@ -837,35 +1194,52 @@ public class MovementDisplay extends ActionPhaseDisplay {
         updateMove();
     }
 
-    private void addStepToMovePath(MoveStepType moveStep, Entity entity) {
+    private void addStepToMovePath(MoveStepType moveStep,
+                                   Entity entity) {
         cmd.addStep(moveStep, entity);
         updateMove();
     }
 
-    private void addStepToMovePath(MoveStepType moveStep, TreeMap<Integer, Vector<Integer>> targets) {
+    private void addStepToMovePath(MoveStepType moveStep,
+                                   TreeMap<Integer, Vector<Integer>> targets) {
         cmd.addStep(moveStep, targets);
         updateMove();
     }
 
-    private void addStepToMovePath(MoveStepType moveStep, boolean noCost) {
+    private void addStepToMovePath(MoveStepType moveStep,
+                                   boolean noCost) {
         cmd.addStep(moveStep, noCost);
         updateMove();
     }
 
-    private void addStepToMovePath(MoveStepType moveStep, boolean noCost, boolean isManeuver, int maneuverType) {
+    private void addStepToMovePath(MoveStepType moveStep,
+                                   boolean noCost,
+                                   boolean isManeuver,
+                                   int maneuverType) {
         cmd.addStep(moveStep, noCost, isManeuver, maneuverType);
         updateMove();
     }
 
-    private void addStepsToMovePath(boolean noCost, boolean isManeuver, int maneuverType, MoveStepType... moveSteps) {
+    private void addStepsToMovePath(boolean noCost,
+                                    boolean isManeuver,
+                                    int maneuverType,
+                                    MoveStepType... moveSteps) {
         for (MoveStepType moveStep : moveSteps) {
             cmd.addStep(moveStep, noCost, isManeuver, maneuverType);
         }
         updateMove();
     }
 
-    private void addStepToMovePath(MoveStepType moveStep, Entity entity, Coords coords) {
+    private void addStepToMovePath(MoveStepType moveStep,
+                                   Entity entity,
+                                   Coords coords) {
         cmd.addStep(moveStep, entity, coords);
+        updateMove();
+    }
+
+    private void addStepToMovePath(MoveStepType moveStep, Entity entity, Coords coords,
+          Map<Integer, Integer> additionalIntData) {
+        cmd.addStep(moveStep, entity, coords, additionalIntData);
         updateMove();
     }
 
@@ -874,17 +1248,21 @@ public class MovementDisplay extends ActionPhaseDisplay {
         updateMove();
     }
 
-    private void addStepToMovePath(MoveStepType moveStep, int additionalIntData) {
+    private void addStepToMovePath(MoveStepType moveStep,
+                                   int additionalIntData) {
         cmd.addStep(moveStep, additionalIntData);
         updateMove();
     }
 
-    private void addStepToMovePath(MoveStepType moveStep, int recover, int mineToLay) {
+    private void addStepToMovePath(MoveStepType moveStep,
+                                   int recover,
+                                   int mineToLay) {
         cmd.addStep(moveStep, recover, mineToLay);
         updateMove();
     }
 
-    private void addStepToMovePath(MoveStepType moveStep, Map<Integer, Integer> additionalIntData) {
+    private void addStepToMovePath(MoveStepType moveStep,
+                                   Map<Integer, Integer> additionalIntData) {
         cmd.addStep(moveStep, additionalIntData);
         updateMove();
     }
@@ -893,10 +1271,399 @@ public class MovementDisplay extends ActionPhaseDisplay {
         updateMove(true);
     }
 
+    /**
+     * Returns true if the last step of the plotted path crosses a height change the unit could only make by climbing.
+     * The step starts where the step before it ended, or where the unit stands if it is the first step.
+     *
+     * @param entity the moving unit
+     *
+     * @return {@code true} if the last step would need a climb
+     */
+    private boolean lastStepNeedsClimbing(Entity entity) {
+        MoveStep lastStep = cmd.getLastStep();
+        // Not getSecondLastStep(): on a one-step path it returns the last step itself
+        MoveStep previousStep = cmd.getStep(cmd.length() - 2);
+        Coords fromCoords = (previousStep != null) ? previousStep.getPosition() : entity.getPosition();
+        int fromElevation = (previousStep != null) ? previousStep.getElevation() : entity.getElevation();
+        return ClimbingHelper.stepNeedsClimbing(entity, fromCoords, fromElevation, lastStep.getPosition(), game);
+    }
+
     private void updateMove(boolean redrawMovement) {
         Entity currentEntity = currentEntity();
-        if (redrawMovement && (currentEntity != null)) {
+        if (redrawMovement &&
+            (currentEntity != null) &&
+            currentEntity.isDeployed()) {
             clientgui.getBoardView(currentEntity).drawMovementData(currentEntity, cmd);
+        }
+
+        // Check if the path ends with an illegal FORWARDS step that could have been a climb
+        // Show feedback to the player about why climbing is not possible. The step must cross
+        // a height change too big to walk: a step that is illegal only because it runs out of
+        // MP is not a climb attempt (#9492).
+        if ((currentEntity instanceof Mek)
+            && (cmd != null)
+            && (cmd.getLastStep() != null)
+            && (cmd.getLastStep().getType() == MoveStepType.FORWARDS)
+            && (cmd.getLastStep().getMovementType(true) == EntityMovementType.MOVE_ILLEGAL)
+            && cmd.getLastStep().climbMode()
+            && !ClimbingHelper.canClimb(currentEntity)
+            && game.getOptions().booleanOption(OptionsConstants.ADVANCED_GROUND_MOVEMENT_TAC_OPS_CLIMBING)
+            && lastStepNeedsClimbing(currentEntity)) {
+            String reason = ClimbingHelper.getClimbingImpossibleReason(currentEntity);
+            // updateMove() runs on every step add/redraw while plotting, so a modal
+            // JOptionPane here would re-fire and block UI on every keypress. Use a
+            // non-modal toast and gate by entity+reason so the same notice doesn't
+            // scroll past repeatedly during a single plotting session.
+            if ((reason != null)
+                && ((lastClimbImpossibleEntityId != currentEntity.getId())
+                    || !reason.equals(lastClimbImpossibleReason))) {
+                clientgui.addToast(ToastLevel.WARNING, reason, currentEntity);
+                lastClimbImpossibleEntityId = currentEntity.getId();
+                lastClimbImpossibleReason = reason;
+            }
+        } else {
+            // Path no longer matches the climb-impossible condition — reset the gate
+            // so a future failed attempt with the same reason will toast again.
+            lastClimbImpossibleEntityId = -1;
+            lastClimbImpossibleReason = null;
+        }
+
+        // If the path includes climbing and no level choice has been made, show the dialog
+        boolean hasCmd = (cmd != null);
+        boolean hasLastStep = hasCmd && (cmd.getLastStep() != null);
+        boolean lastStepClimbing = hasLastStep && cmd.getLastStep().isClimbing();
+        boolean entityNotYetClimbing = (currentEntity != null) && !currentEntity.isClimbing();
+        boolean noChoiceMade = (currentEntity != null) && (currentEntity.getClimbingLevelsChosen() <= 0);
+
+        // Log all step updates when entity is prone (debug get-up issues)
+        if (hasLastStep && (currentEntity != null) && currentEntity.isProne()) {
+            MoveStep lastStep = cmd.getLastStep();
+            LOGGER.debug("[CLIMB-TRACE] updateMove prone entity: type={}, movementType={}, " +
+                         "isClimbing={}, climbMode={}, isProne={}, entity.isClimbing={}, elevation={}",
+                         lastStep.getType(), lastStep.getMovementType(true),
+                         lastStep.isClimbing(), lastStep.climbMode(),
+                         currentEntity.isProne(), currentEntity.isClimbing(), lastStep.getElevation());
+        }
+
+        if (lastStepClimbing) {
+            LOGGER.debug("[CLIMB-TRACE] updateMove dialog check: lastStepClimbing={}, entityNotYetClimbing={}, " +
+                         "noChoiceMade={}, isMek={}, climbingLevelsChosen={}",
+                         lastStepClimbing, entityNotYetClimbing, noChoiceMade,
+                         currentEntity instanceof Mek,
+                         currentEntity != null ? currentEntity.getClimbingLevelsChosen() : "null");
+        }
+        if ((currentEntity instanceof Mek climbingMek)
+            && lastStepClimbing
+            && entityNotYetClimbing
+            && noChoiceMade) {
+            LOGGER.debug("[CLIMB-TRACE] updateMove: showing START climbing dialog for {}",
+                         currentEntity.getDisplayName());
+            // Pass the climbing step so the dialog uses the path's source/target hexes,
+            // not the entity's pre-path facing (which is wrong if the path walked or
+            // turned before reaching the cliff).
+            ClimbingChoiceDialog.ClimbingOption chosen = showStartClimbingDialog(climbingMek, cmd.getLastStep());
+            if ((chosen != null) && (chosen.type() == ClimbingChoiceDialog.ClimbingActionType.CLIMB_UP)
+                && (chosen.levels() > 0)) {
+                clientgui.addToast(ToastLevel.INFO,
+                                   Messages.getString("MovementDisplay.ClimbingDialog.startClimbToast",
+                                                      climbingMek.getDisplayName(), chosen.levels()),
+                                   climbingMek);
+                currentEntity.setClimbingLevelsChosen(chosen.levels());
+                // Push to server — the path doesn't carry chosenLevels, and without this
+                // the server reads 0 (= full climb) and climbs to the maximum affordable
+                // instead of the player's chosen count.
+                clientgui.getClient().sendUpdateEntity(currentEntity);
+                // Recompile the path with the chosen level count
+                cmd.compile(game, currentEntity);
+                if (redrawMovement) {
+                    clientgui.getBoardView(currentEntity).drawMovementData(currentEntity, cmd);
+                }
+            } else {
+                // Cancelled - remove the climbing step
+                cmd.removeLastStep();
+                if (redrawMovement) {
+                    clientgui.getBoardView(currentEntity).drawMovementData(currentEntity, cmd);
+                }
+            }
+        }
+
+        // Check for Dangle-and-Drop initiation from cliff/building edge (TO:AR p.20)
+        // When a Mek with climb mode on steps down 3+ levels with 2 functional arms,
+        // offer dangle-and-drop as an alternative to leaping
+        // Edge dangle: only if the Mek starts its turn at the edge (TO:AR p.20)
+        // "The Mek must start its turn in the hex where it will dangle-and-drop"
+        // Only allowed if this is the first FORWARDS step (entity hasn't walked anywhere)
+        // Edge descent dialog gate. Two scenarios both need it:
+        //   1. Direct: path is a single FORWARDS into an adjacent edge hex (the original case
+        //      — climb mode toggled, leaping enabled, planner produced the direct step).
+        //   2. Routed-around: path's FINAL hex is adjacent to entity start AND a 3+ level
+        //      edge, but the planner couldn't make the direct step legal and routed around.
+        //      The player still clicked the cliff hex intending to descend; we trigger the
+        //      dialog and let them pick descent or cancel.
+        // Both need climb mode on. In Move Thru mode the step is a plain move - a leap with
+        // Leaping on, otherwise illegal - so offering climbing choices there would contradict
+        // the greyed-out step the player is looking at.
+        //
+        // Re-fetch the last step rather than reusing the cached hasLastStep / cmd.getLastStep()
+        // from above — the start-climbing dialog block can cancel and call cmd.removeLastStep(),
+        // making the cached state stale. Without this, dialog cancellation followed by an edge
+        // hex hover NPEs at distanceToFinalIsOne (cmd.getLastStep() now null).
+        MoveStep edgeLastStep = (cmd != null) ? cmd.getLastStep() : null;
+        boolean edgeHasLastStep = edgeLastStep != null;
+        // distanceToFinalIsOne catches both: a single direct step has the same final-coord
+        // distance as a long routed loop that ends on an adjacent hex. A walk-on unit has no position
+        // until it is placed (issue 9547).
+        boolean distanceToFinalIsOne = (currentEntity != null) && (currentEntity.getPosition() != null)
+                                       && edgeHasLastStep
+                                       && (currentEntity.getPosition().distance(edgeLastStep.getPosition()) == 1);
+        long forwardStepCount = (cmd != null) ? cmd.getStepVector().stream()
+                                                   .filter(s -> s.getType() == MoveStepType.FORWARDS).count() : 0;
+        // Edge dangle: walking movement only — jumping uses jump jets to clear the drop
+        // safely (no dangle needed).
+        boolean isWalkingNotJumping = edgeHasLastStep
+                                      && (edgeLastStep.getMovementType(true) != EntityMovementType.MOVE_JUMP);
+        // Routed-around case: planner used 2+ FORWARDS steps to reach an adjacent hex —
+        // a clear sign the direct step was illegal (no leap, etc.). On Cancel we keep the
+        // existing routed path; on a descent option we rebuild the path with proper facing.
+        boolean isRoutedAround = (forwardStepCount > 1);
+        // Use canClimb (1 arm) instead of canDangle (2 arms) for the gate — a one-armed
+        // Mek can still climb-down (with +2 PSR). Dangle/Drop options inside the dialog
+        // are still gated on canDangle separately.
+        if (distanceToFinalIsOne && isWalkingNotJumping
+            && (currentEntity instanceof Mek edgeMek)
+            && !currentEntity.isClimbing()
+            && ClimbingHelper.canClimb(currentEntity)
+            && game.getOptions().booleanOption(OptionsConstants.ADVANCED_GROUND_MOVEMENT_TAC_OPS_CLIMBING)) {
+            // Use the locally-fetched step (edgeLastStep is non-null inside this block since
+            // distanceToFinalIsOne required edgeHasLastStep). Don't refetch from cmd because
+            // a concurrent path-rebuild could race with the modal dialog.
+            Coords stepPos = edgeLastStep.getPosition();
+            int levelDiff = ClimbingHelper.getEdgeDropHeight(currentEntity, stepPos, game);
+            boolean isAtEdge = ClimbingHelper.isAtEdge(currentEntity, stepPos, game);
+            boolean isClimbModeOn = edgeLastStep.climbMode();
+            if (isAtEdge && !isClimbModeOn) {
+                LOGGER.debug("[Climbing] {}: no descent dialog - Move Thru mode, so stepping off the edge is a "
+                             + "plain move", edgeMek.getDisplayName());
+            }
+            if (isAtEdge && isClimbModeOn) {
+                // Build descent options dialog
+                int dangleLevels = Math.min(ClimbingHelper.DANGLE_LEVELS_PER_TURN, levelDiff);
+                List<ClimbingChoiceDialog.ClimbingOption> descentOptions = new java.util.ArrayList<>();
+
+                // Dangle down option (TO:AR p.20): 2 levels per turn, no PSR, requires 2 arms.
+                // Omitted when one arm is damaged — climb-down is still available below.
+                if (ClimbingHelper.canDangle(edgeMek)) {
+                    descentOptions.add(new ClimbingChoiceDialog.ClimbingOption(dangleLevels, 0,
+                                                                               Messages.getString(
+                                                                                       "MovementDisplay.ClimbingDialog.dangleOption",
+                                                                                       dangleLevels),
+                                                                               ClimbingChoiceDialog.ClimbingActionType.DANGLE_DOWN));
+                }
+
+                // Climb Down options (TO:AR p.20): controlled descent at climbing rate with PSR per level.
+                // Player can choose 1..maxAffordable levels; useful when they want to clear MP for
+                // other actions next turn or stop at a specific intermediate elevation.
+                int edgeClimbCostPerLevel = ClimbingHelper.getClimbingMPCostPerLevel(edgeMek);
+                // No - 1 hex-entry adjustment here: edge climb-down (like edge dangle)
+                // doesn't charge an entry MP for the move into the lower hex; the server
+                // bills only levelsDescended * costPerLevel. Subtracting 1 was making the
+                // dialog hide legal options (e.g. Climb Down 3 with walkMP=6).
+                int edgeAvailableMP = edgeMek.getWalkMP();
+                int edgeMaxAffordable = edgeAvailableMP / edgeClimbCostPerLevel;
+                int edgeMaxDescend = Math.min(levelDiff, edgeMaxAffordable);
+                int edgeBasePiloting = edgeMek.getCrew().getPiloting();
+                int edgePsrTarget = edgeBasePiloting + ClimbingHelper.getClimbingRollModifier(edgeMek);
+                for (int i = 1; i <= edgeMaxDescend; i++) {
+                    int cost = i * edgeClimbCostPerLevel;
+                    String baseLabel = (i == 1)
+                                       ? Messages.getString("MovementDisplay.ClimbingDialog.descendOption", i, cost)
+                                       : Messages.getString("MovementDisplay.ClimbingDialog.descendOptions", i, cost);
+                    String label = baseLabel + " - PSR " + edgePsrTarget + "+ per level";
+                    descentOptions.add(new ClimbingChoiceDialog.ClimbingOption(i, cost, label,
+                                                                               ClimbingChoiceDialog.ClimbingActionType.CLIMB_DOWN));
+                }
+
+                // Leap/drop option
+                if (game.getOptions().booleanOption(
+                        OptionsConstants.ADVANCED_GROUND_MOVEMENT_TAC_OPS_LEAPING)) {
+                    descentOptions.add(new ClimbingChoiceDialog.ClimbingOption(levelDiff,
+                                                                               ClimbingHelper.DROP_MP_COST,
+                                                                               Messages.getString(
+                                                                                       "MovementDisplay.ClimbingDialog.dropOption",
+                                                                                       ClimbingHelper.DROP_MP_COST),
+                                                                               ClimbingChoiceDialog.ClimbingActionType.DROP));
+                }
+
+                // Move as Calculated - commit the routed walk-around the path planner already
+                // drew. Lets the player accept the visible path without reading it as a climb.
+                // Distinct from Cancel: this option auto-commits via ready(); Cancel leaves the
+                // dialog dismissed so the player can keep editing.
+                // Only offered for the routed walk-around. A direct step off the edge in climb
+                // mode is read by the server as a dangle (refused, losing the turn, for a Mek
+                // without two climbing hands), which the options above already cover.
+                if (isRoutedAround) {
+                    descentOptions.add(new ClimbingChoiceDialog.ClimbingOption(0, 0,
+                                                                               Messages.getString(
+                                                                                       "MovementDisplay.ClimbingDialog.walkAsCalculatedOption"),
+                                                                               ClimbingChoiceDialog.ClimbingActionType.WALK_AS_CALCULATED));
+                } else {
+                    LOGGER.debug("[Climbing] {}: Move as Calculated not offered - the plotted path steps "
+                                 + "straight off the edge, which the server would treat as a dangle",
+                                 edgeMek.getDisplayName());
+                }
+
+                // Cancel - the unit is at the cliff top, not yet on the face,
+                // so "Cling" is the wrong mental model. This option just aborts the descent.
+                descentOptions.add(new ClimbingChoiceDialog.ClimbingOption(0, 0,
+                                                                           Messages.getString(
+                                                                                   "MovementDisplay.ClimbingDialog.cancelEdgeOption"),
+                                                                           ClimbingChoiceDialog.ClimbingActionType.CLING));
+
+                String headerMessage = edgeMek.getDisplayName()
+                                       + " is at the edge of a " + levelDiff + " level drop.\n"
+                                       + "How would you like to descend?";
+                ClimbingChoiceDialog dialog = new ClimbingChoiceDialog(
+                        clientgui.getFrame(), headerMessage, descentOptions);
+                dialog.setVisible(true);
+                ClimbingChoiceDialog.ClimbingOption chosen = dialog.getFirstChoice();
+
+                if (chosen != null && chosen.type() == ClimbingChoiceDialog.ClimbingActionType.DANGLE_DOWN) {
+                    // Initiate dangle: move to lower hex, face the cliff/building.
+                    // For routed-around paths the existing cmd is a long walk-around — we
+                    // need a fresh cmd containing only the turn-to-cliff + direct step.
+                    clientgui.addToast(ToastLevel.INFO,
+                                       Messages.getString("MovementDisplay.ClimbingDialog.edgeDangleToast",
+                                                          edgeMek.getDisplayName()),
+                                       edgeMek);
+                    rebuildPathForEdgeDescent(edgeMek, stepPos, isRoutedAround);
+                    LOGGER.debug("[DANGLE-TRACE] Edge dangle: CLIMB_MODE_ON + FORWARDS to {}, "
+                                 + "cmd.length={}, routed={}",
+                                 stepPos, cmd.length(), isRoutedAround);
+                    ready();
+                    return;
+                } else if (chosen != null && chosen.type() == ClimbingChoiceDialog.ClimbingActionType.CLIMB_DOWN) {
+                    // Edge climb-down: same path shape as edge dangle (CLIMB_MODE_ON + FORWARDS)
+                    // but server reads entity.climbingLevelsChosen to switch from dangle (no PSR,
+                    // 2 levels) to climb-down (PSR per level, chosen count).
+                    LOGGER.debug("[CLIMB-TRACE] Edge climb-down chosen: levels={}, routed={}",
+                                 chosen.levels(), isRoutedAround);
+                    clientgui.addToast(ToastLevel.INFO,
+                                       Messages.getString("MovementDisplay.ClimbingDialog.edgeClimbDownToast",
+                                                          edgeMek.getDisplayName(), chosen.levels()),
+                                       edgeMek);
+                    edgeMek.setClimbingLevelsChosen(chosen.levels());
+                    clientgui.getClient().sendUpdateEntity(edgeMek);
+                    rebuildPathForEdgeDescent(edgeMek, stepPos, isRoutedAround);
+                    ready();
+                    return;
+                } else if (chosen != null && chosen.type() == ClimbingChoiceDialog.ClimbingActionType.DROP) {
+                    // Keep the leaping movement as-is (standard leaping handles it).
+                    // Only valid for the direct-path case; the routed-around path was a walk
+                    // and shouldn't be reinterpreted as a leap, so guard against that.
+                    clientgui.addToast(ToastLevel.WARNING,
+                                       Messages.getString("MovementDisplay.ClimbingDialog.edgeLeapToast",
+                                                          edgeMek.getDisplayName(), levelDiff),
+                                       edgeMek);
+                    if (isRoutedAround) {
+                        LOGGER.debug("[CLIMB-TRACE] Drop chosen on routed-around path; "
+                                     + "rebuilding cmd as direct leap");
+                        cmd = new MovePath(game, edgeMek);
+                        cmd.rotatePathfinder(currentEntity.getPosition().direction(stepPos),
+                                             false, ManeuverType.MAN_NONE);
+                        cmd.addStep(MoveStepType.FORWARDS);
+                    }
+                } else if (chosen != null
+                           && chosen.type() == ClimbingChoiceDialog.ClimbingActionType.WALK_AS_CALCULATED) {
+                    // Commit the existing plotted path as-is - the routed walk-around (the
+                    // option is only offered for that case). The path is already attached to
+                    // cmd; just commit it the same way the other branches do.
+                    LOGGER.debug("[CLIMB-TRACE] Move as Calculated chosen: routed={}, "
+                                 + "cmd.length={}", isRoutedAround, cmd.length());
+                    clientgui.addToast(ToastLevel.INFO,
+                                       Messages.getString("MovementDisplay.ClimbingDialog.walkAsCalculatedToast",
+                                                          edgeMek.getDisplayName()),
+                                       edgeMek);
+                    ready();
+                    return;
+                } else {
+                    // Cancelled (Cancel button or dialog closed). For the direct-path case,
+                    // strip the final FORWARDS so the player can re-pick. For the routed-
+                    // around case, leave the path intact — they may want to commit the walk.
+                    if (!isRoutedAround) {
+                        cmd.removeLastStep();
+                    }
+                    if (redrawMovement) {
+                        clientgui.getBoardView(currentEntity).drawMovementData(currentEntity, cmd);
+                    }
+                }
+            }
+        }
+
+        // Warn player when stepping off a 3+ level edge (leaping/falling)
+        // This catches both first-step and walked-to-edge scenarios.
+        // Re-check hasLastStep since cling/cancel above may have removed the step.
+        // Jumping uses jump jets to clear the drop safely — no leap warning needed.
+        // An edge-descent path (CLIMB_MODE_ON + FORWARDS, the shape produced by Dangle/
+        // Climb-Down dialog choices) is also exempt: the descent is already governed by the
+        // dialog and isn't a leap. Drop paths intentionally lack the CLIMB_MODE_ON prefix
+        // so they still hit the warning (drop IS a leap).
+        MoveStep currentLastStep = (cmd != null) ? cmd.getLastStep() : null;
+        boolean isJumpStep = (currentLastStep != null)
+                             && (currentLastStep.getMovementType(true) == EntityMovementType.MOVE_JUMP);
+        boolean isEdgeDescentPath = false;
+        if ((cmd != null) && (currentLastStep != null)
+            && currentLastStep.getType() == MoveStepType.FORWARDS) {
+            List<MoveStep> stepVector = cmd.getStepVector();
+            if (stepVector.size() >= 2) {
+                MoveStep stepBeforeLast = stepVector.get(stepVector.size() - 2);
+                isEdgeDescentPath = stepBeforeLast.getType() == MoveStepType.CLIMB_MODE_ON;
+            }
+        }
+        if ((currentLastStep != null) && (currentEntity instanceof Mek)
+            && currentLastStep.getType() == MoveStepType.FORWARDS
+            && !currentLastStep.isClimbing()
+            && !isJumpStep
+            && !isEdgeDescentPath
+            && game.getOptions().booleanOption(OptionsConstants.ADVANCED_GROUND_MOVEMENT_TAC_OPS_LEAPING)) {
+            Coords lastStepPos = currentLastStep.getPosition();
+            // Check the step BEFORE the last one to get the origin hex
+            MoveStep prevStep = (cmd.getStepVector().size() >= 2)
+                                ? cmd.getStepVector().get(cmd.getStepVector().size() - 2) : null;
+            Coords originPos = (prevStep != null) ? prevStep.getPosition() : currentEntity.getPosition();
+            int originElev = (prevStep != null) ? prevStep.getElevation() : currentEntity.getElevation();
+            Hex originHex = game.getBoard(currentEntity).getHex(originPos);
+            Hex destHex = game.getBoard(currentEntity).getHex(lastStepPos);
+            if ((originHex != null) && (destHex != null)) {
+                int originAlt = originHex.getLevel() + originElev;
+                int destAlt = destHex.getLevel() + currentLastStep.getElevation();
+                int dropHeight = originAlt - destAlt;
+                if (dropHeight > 2) {
+                    // Calculate PSR targets so the player knows the risk
+                    int basePiloting = currentEntity.getCrew().getPiloting();
+                    int legDamageMod = 2 * dropHeight;
+                    int fallMod = dropHeight;
+                    int legDamageTarget = basePiloting + legDamageMod;
+                    int fallTarget = basePiloting + fallMod;
+                    int legDamagePerLeg = dropHeight;
+
+                    String warning = currentEntity.getDisplayName()
+                                     + " is about to leap down " + dropHeight + " levels!\n\n"
+                                     + "Leg Damage PSR: needs " + legDamageTarget
+                                     + " [" + basePiloting + " + " + legDamageMod + "]"
+                                     + " - failure deals " + legDamagePerLeg + " damage per leg\n"
+                                     + "Fall PSR: needs " + fallTarget
+                                     + " [" + basePiloting + " + " + fallMod + "]"
+                                     + " - failure causes full fall damage\n\n"
+                                     + "Continue?";
+                    if (!clientgui.doYesNoDialog(
+                            Messages.getString("MovementDisplay.ClimbingDialog.title"), warning)) {
+                        cmd.removeLastStep();
+                        if (redrawMovement) {
+                            clientgui.getBoardView(currentEntity).drawMovementData(currentEntity, cmd);
+                        }
+                    }
+                }
+            }
         }
 
         updateFleeButton();
@@ -910,11 +1677,14 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
 
         boolean hasLastStep = (cmd != null) && (cmd.getLastStep() != null);
-        boolean fleeStart = !hasLastStep && movingEntity.canFlee();
+        // A walk-on unit has no hex until it is placed, and a move from no hex cannot be sent (issue 9547). It can
+        // flee once placed on the edge.
+        boolean isPlaced = movingEntity.getPosition() != null;
+        boolean fleeStart = !hasLastStep && isPlaced && movingEntity.canFlee();
         boolean fleeEnd = hasLastStep
-              && (cmd.getMpUsed() < cmd.getMaxMP())
-              && (cmd.getLastStepMovementType() != EntityMovementType.MOVE_ILLEGAL)
-              && game.canFleeFrom(movingEntity, cmd.getLastStep().getPosition());
+                          && (cmd.getMpUsed() < cmd.getMaxMP())
+                          && (cmd.getLastStepMovementType() != EntityMovementType.MOVE_ILLEGAL)
+                          && game.canFleeFrom(movingEntity, cmd.getLastStep().getPosition());
 
         setFleeEnabled(fleeStart || fleeEnd);
     }
@@ -932,7 +1702,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             // no turning for spheroids in atmosphere
             PlanetaryConditions conditions = game.getPlanetaryConditions();
             boolean spheroidOrLessThanThin = aero.isSpheroid()
-                  || conditions.getAtmosphere().isLighterThan(Atmosphere.THIN);
+                                             || conditions.getAtmosphere().isLighterThan(Atmosphere.THIN);
             if (spheroidOrLessThanThin && !movingEntity.isSpaceborne()) {
                 setTurnEnabled(false);
             }
@@ -951,9 +1721,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         if (cmd == null || cmd.length() == 0) {
             updateDonePanelButtons(Messages.getString("MovementDisplay.Move"),
-                  Messages.getString("MovementDisplay.Skip"),
-                  false,
-                  null);
+                                   Messages.getString("MovementDisplay.Skip"),
+                                   false,
+                                   null);
             return;
         }
 
@@ -962,22 +1732,29 @@ public class MovementDisplay extends ActionPhaseDisplay {
         Entity currentEntity = currentEntity();
         if ((possible.length() == 0) || (currentEntity == null)) {
             updateDonePanelButtons(Messages.getString("MovementDisplay.Move"),
-                  Messages.getString("MovementDisplay.Skip"),
-                  false,
-                  null);
+                                   Messages.getString("MovementDisplay.Skip"),
+                                   false,
+                                   null);
         } else if (!possible.isMoveLegal()) {
             updateDonePanelButtons(Messages.getString("MovementDisplay.IllegalMove"),
-                  Messages.getString("MovementDisplay.Skip"),
-                  false,
-                  null);
+                                   Messages.getString("MovementDisplay.Skip"),
+                                   false,
+                                   null);
         } else {
             int mp = possible.countMp(possible.isJumping());
+            // For climbing moves, cap displayed MP to walk MP (server handles multi-turn)
+            if (possible.getLastStep() != null && possible.getLastStep().isClimbing()) {
+                Entity climbingEntity = possible.getEntity();
+                if (climbingEntity != null) {
+                    mp = Math.min(mp, climbingEntity.getWalkMP());
+                }
+            }
             boolean psrCheck = (!SharedUtility.doPSRCheck(cmd.clone()).isBlank())
-                  || (!SharedUtility.doThrustCheck(cmd.clone(), clientgui.getClient()).isBlank());
+                               || (!SharedUtility.doThrustCheck(cmd.clone(), clientgui.getClient()).isBlank());
             boolean damageCheck = cmd.shouldMechanicalJumpCauseFallDamage() || cmd.hasActiveMASC()
-                  || (!(currentEntity instanceof VTOL) && cmd.hasActiveSupercharger()) || cmd.willCrushBuildings();
+                                  || (!(currentEntity instanceof VTOL) && cmd.hasActiveSupercharger()) || cmd.willCrushBuildings();
             String moveMsg = Messages.getString("MovementDisplay.Move") + " (" + mp + "MP)" + (psrCheck ? "*" : "")
-                  + (damageCheck ? "!" : "");
+                             + (damageCheck ? "!" : "");
             updateDonePanelButtons(moveMsg, Messages.getString("MovementDisplay.Skip"), true, computeTurnDetails());
         }
     }
@@ -1010,12 +1787,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
             // switching to a new move type, so write a line
             if (accumTypeCount != 0) {
                 turnDetails.add(String.format(turnDetailsFormat,
-                      accumLegal ? validTextColor : invalidTextColor,
-                      accumTypeCount == 1 ? "" : "x" + accumTypeCount,
-                      accumType,
-                      unicodeIcon,
-                      accumMP,
-                      "*".repeat(accumDanger)));
+                                              accumLegal ? validTextColor : invalidTextColor,
+                                              accumTypeCount == 1 ? "" : "x" + accumTypeCount,
+                                              accumType,
+                                              unicodeIcon,
+                                              accumMP,
+                                              "*".repeat(accumDanger)));
             }
 
             // switching to a new move type, reset
@@ -1036,25 +1813,25 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         // add line for last moves
         turnDetails.add(String.format(turnDetailsFormat,
-              accumLegal ? validTextColor : invalidTextColor,
-              accumTypeCount == 1 ? "" : "x" + accumTypeCount,
-              accumType, unicodeIcon, accumMP, "*".repeat(accumDanger)));
+                                      accumLegal ? validTextColor : invalidTextColor,
+                                      accumTypeCount == 1 ? "" : "x" + accumTypeCount,
+                                      accumType, unicodeIcon, accumMP, "*".repeat(accumDanger)));
         return turnDetails;
     }
 
     private boolean shouldDesignateFlightPath(Entity entity) {
         return entity != null
-              && game.hasBoardLocation(finalPosition(), finalBoardId())
-              && entity.isAirborne()
-              && game.getBoard(entity).isLowAltitude()
-              && game.getBoard(entity).getEmbeddedBoardHexes().contains(finalPosition())
-              && cmd != null
-              // Only designate a flight path when movement ends in that hex legally (all velocity used)
-              && cmd.isMoveLegal()
-              // Interpreting TW p.242 to include that the unit must have entered that hex in this movement and cannot
-              // just hover at velocity 0, doing flight paths at will; with aero-on-ground move, there is naturally
-              // no flight path without actually moving
-              && cmd.getDistanceTravelled() > 0;
+               && game.hasBoardLocation(finalPosition(), finalBoardId())
+               && entity.isAirborne()
+               && game.getBoard(entity).isLowAltitude()
+               && game.getBoard(entity).getEmbeddedBoardHexes().contains(finalPosition())
+               && cmd != null
+               // Only designate a flight path when movement ends in that hex legally (all velocity used)
+               && cmd.isMoveLegal()
+               // Interpreting TW p.242 to include that the unit must have entered that hex in this movement and cannot
+               // just hover at velocity 0, doing flight paths at will; with aero-on-ground move, there is naturally
+               // no flight path without actually moving
+               && cmd.getDistanceTravelled() > 0;
     }
 
     private int flightPathTarget(Entity entity) {
@@ -1067,8 +1844,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
     private int groundMapAtAtmosphericHex() {
         if (game.hasBoardLocation(finalPosition(), finalBoardId())
-              && game.getBoard(finalBoardId()).isLowAltitude()
-              && game.getBoard(finalBoardId()).getEmbeddedBoardHexes().contains(finalPosition())) {
+            && game.getBoard(finalBoardId()).isLowAltitude()
+            && game.getBoard(finalBoardId()).getEmbeddedBoardHexes().contains(finalPosition())) {
             return game.getBoard(finalBoardId()).getEmbeddedBoardAt(finalPosition());
         } else {
             // fall back to the standard map to be safe
@@ -1096,6 +1873,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
 
         startTimer();
+
     }
 
     /**
@@ -1109,16 +1887,17 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // end my turn, then.
         disableButtons();
         Entity next = game
-              .getNextEntity(game.getTurnIndex());
+                .getNextEntity(game.getTurnIndex());
         if (game.getPhase().isMovement()
-              && (null != next)
-              && (null != currentlySelectedEntity)
-              && (next.getOwnerId() != currentlySelectedEntity.getOwnerId())) {
+            && (next != null)
+            && (currentlySelectedEntity != null)
+            && (next.getOwnerId() != currentlySelectedEntity.getOwnerId())) {
             clientgui.maybeShowUnitDisplay();
         }
         currentEntity = Entity.NONE;
         clearFlightPath();
         clientgui.boardViews().forEach(IBoardView::clearMarkedHexes);
+        markDeploymentHexes(null);
         // Return the highlight sprite back to its original color
         clientgui.boardViews().forEach(bv -> ((BoardView) bv).setHighlightColor(Color.WHITE));
         clientgui.setSelectedEntityNum(Entity.NONE);
@@ -1201,6 +1980,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
         setVLandEnabled(false);
         setLowerEnabled(false);
         setRaiseEnabled(false);
+        setElevatorUpEnabled(false);
+        setElevatorDownEnabled(false);
         setRecklessEnabled(false);
         setGoProneEnabled(false);
         setManeuverEnabled(false);
@@ -1211,19 +1992,41 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         getBtn(MoveCommand.MOVE_CLIMB_MODE).setEnabled(false);
         getBtn(MoveCommand.MOVE_DIG_IN).setEnabled(false);
+        getBtn(MoveCommand.MOVE_HIT_DECK).setEnabled(false);
         getBtn(MoveCommand.MOVE_CALL_SUPPORT).setEnabled(false);
+    }
+
+    /**
+     * Clears out the previous movement by calling the clear with deployment kept
+     */
+    @Override
+    public void clear() {
+        clear(true);
     }
 
     /**
      * Clears out the currently selected movement data and resets it.
      */
-    @Override
-    public void clear() {
+    private void clear(boolean keepDeployment) {
+        boolean wasWalkOn = (deploymentAnchor(cmd) != null);
+        DeploymentAnchor anchor = keepDeployment ? deploymentAnchor(cmd) : null;
+        int savedGear = gear;
+
         final Entity currentlySelectedEntity = currentEntity();
 
         // Cancel escape pod hex selection if active
         if (isSelectingEscapePodLanding) {
             cancelEscapePodHexSelection();
+        }
+
+        // Cancel bridge build hex selection if active
+        if (bridgeSelectionStage != BridgeSelectionStage.NONE) {
+            cancelBridgeBuildSelection();
+        }
+
+        // Cancel crane unloading hex selection if active
+        if (unloadHexUnit != null) {
+            cancelUnloadHexSelection();
         }
 
         // clear board cursors
@@ -1239,7 +2042,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         currentlySelectedEntity.setCarefulStand(false);
         currentlySelectedEntity.setIsJumpingNow(false);
         currentlySelectedEntity.setConvertingNow(false);
-        currentlySelectedEntity.setClimbMode(GUIP.getMoveDefaultClimbMode());
+        currentlySelectedEntity.setClimbMode(ClimbingHelper.getDefaultClimbMode(currentlySelectedEntity));
 
         // switch back from swimming to normal mode.
         if (currentlySelectedEntity.getMovementMode() == EntityMovementMode.BIPED_SWIM) {
@@ -1248,15 +2051,46 @@ public class MovementDisplay extends ActionPhaseDisplay {
             currentlySelectedEntity.setMovementMode(EntityMovementMode.QUAD);
         }
 
+
         // create new current and considered paths
         cmd = new MovePath(game, currentlySelectedEntity);
+        gear = MovementDisplay.GEAR_LAND;
+
+        if (anchor != null) {
+            // Press escape once. Restore the placement the same way the deploy click applied it, so an aero
+            // unit at altitude 0 on a space map stays in flight instead of being landed as a ground unit.
+            new DeploymentHelper(clientgui).applyDeploymentElevation(currentlySelectedEntity,
+                                                                     game.getBoard(anchor.boardId()),
+                                                                     anchor.elevation());
+            currentlySelectedEntity.setPosition(anchor.coords());
+            currentlySelectedEntity.setBoardId(anchor.boardId());
+            currentlySelectedEntity.setFacing(anchor.facing());
+            currentlySelectedEntity.setDeployed(true);
+            deployTrain(currentlySelectedEntity);
+            if (savedGear == GEAR_JUMP) {
+                gear = GEAR_JUMP;
+            }
+            addDeploymentToMovePath();
+            markDeploymentHexes(null);
+        } else if (wasWalkOn) {
+            // Press escape twice
+            if (currentlySelectedEntity.isDeployed()) {
+                clientgui.boardViews().forEach(bv -> bv.clearMarkedHexes());
+                clearMovementSprites();
+                markDeploymentHexes(currentlySelectedEntity);
+                currentlySelectedEntity.setDeployed(false);
+                currentlySelectedEntity.setPosition(null);
+                clearTrain(currentlySelectedEntity);
+                clientgui.boardViews().forEach(bv -> ((BoardView) bv).redrawEntity(currentlySelectedEntity));
+                refreshButtons();
+            }
+            return;
+        }
+
         clientgui.updateFiringArc(currentlySelectedEntity);
         clientgui.showSensorRanges(currentlySelectedEntity, cmd.getFinalCoords());
         computeCFWarningHexes(currentlySelectedEntity);
 
-        // set to "walk," or the equivalent
-        gear = MovementDisplay.GEAR_LAND;
-        jumpSubGear = GEAR_SUB_STANDARD;
         clearFlightPath();
         Color walkColor = GUIP.getMoveDefaultColor();
         clientgui.boardViews().forEach(bv -> ((BoardView) bv).setHighlightColor(walkColor));
@@ -1269,6 +2103,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         updateRACButton();
         updateSearchlightButton();
         updateElevationButtons();
+        updateElevatorButtons();
         updateTakeOffButtons();
         updateLandButtons();
         updateFlyOffButton();
@@ -1277,12 +2112,17 @@ public class MovementDisplay extends ActionPhaseDisplay {
         updateConvertModeButton();
         updateRecklessButton();
         updateBraceButton();
+        updateClimbButton();
         updateHoverButton();
         updateManeuverButton();
         updateAeroButtons();
         updateLayMineButton();
 
         unloadableUnits = currentlySelectedEntity.getUnloadableUnits();
+        if (currentlySelectedEntity instanceof SmallCraft) {
+            // VTOLs, fighters and small craft cannot dismount under their own power; Unload offers them by crane
+            unloadableUnits.removeIf(CraneRules::isCraneOnlyUnit);
+        }
         towedUnits = currentlySelectedEntity.getLoadedTrailers();
 
         updateLoadButtons();
@@ -1301,7 +2141,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             if (currentlySelectedEntity instanceof LandAirMek) {
                 updateConvertModeButton();
                 if (currentlySelectedEntity.getMovementMode().isWiGE() &&
-                      (currentlySelectedEntity.getAltitude() <= 3)) {
+                    (currentlySelectedEntity.getAltitude() <= 3)) {
                     updateHoverButton();
                 }
                 getBtn(MoveCommand.MOVE_MORE).setEnabled(numButtonGroups > 1);
@@ -1326,14 +2166,30 @@ public class MovementDisplay extends ActionPhaseDisplay {
             LOGGER.warn("Cannot process removeLastStep() request, cmd is null!");
             return;
         }
-
-        cmd.removeLastStep();
-
         final Entity currentlySelectedEntity = currentEntity();
         if (currentlySelectedEntity == null) {
             LOGGER.warn("Cannot process removeLastStep for a null currentlySelectedEntity.");
             return;
-        } else if (cmd.length() == 0) {
+        }
+        if (cmd.getLastStep() == null) {
+            LOGGER.warn("No steps to remove.");
+            return;
+        }
+        if (cmd.getLastStep().getType() == MoveStepType.DEPLOY) {
+            currentlySelectedEntity.setDeployed(false);
+            currentlySelectedEntity.setPosition(null);
+            clientgui.boardViews().forEach(bv -> ((BoardView) bv).redrawEntity(currentlySelectedEntity));
+            markDeploymentHexes(currentlySelectedEntity);
+            cmd.removeLastStep();
+            // The jump was declared ahead of the placement; with the placement gone it has nothing to apply to
+            while ((cmd.getLastStep() != null) && isJumpDeclaration(cmd.getLastStep().getType())) {
+                cmd.removeLastStep();
+            }
+        } else {
+            cmd.removeLastStep();
+        }
+
+        if (cmd.length() == 0) {
             clear();
             if ((gear == MovementDisplay.GEAR_JUMP) && !cmd.isJumping()) {
                 initializeJumpMovePath();
@@ -1360,9 +2216,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
     }
 
     private void initializeJumpMovePath() {
-        addStepToMovePath(MoveStepType.START_JUMP);
-        if (jumpSubGear == GEAR_SUB_MEK_BOOSTERS) {
-            addStepToMovePath(MoveStepType.JUMP_MEK_MECHANICAL_BOOSTER);
+        Entity currentlySelectedEntity = currentEntity();
+        if ((currentlySelectedEntity != null) && currentlySelectedEntity.isDeployed()) {
+            addStepToMovePath(MoveStepType.START_JUMP);
+            if (jumpSubGear == GEAR_SUB_MEK_BOOSTERS) {
+                addStepToMovePath(MoveStepType.JUMP_MEK_MECHANICAL_BOOSTER);
+            }
         }
     }
 
@@ -1388,6 +2247,36 @@ public class MovementDisplay extends ActionPhaseDisplay {
         return removed;
     }
 
+    /**
+     * Whether this move would put the unit under water somewhere its existing damage turns into a hole.
+     * <p>
+     * A location already stripped of armour is breached the moment it goes under, with no roll to survive it (TW
+     * p.121), and that destroys a vehicle outright. The player cannot see that coming from the movement display, so it
+     * is worth asking before the water closes over it.
+     *
+     * @param movingEntity the unit being moved, or {@code null} if none is selected
+     * @param movePath     the move being considered
+     * @return {@code true} if the move ends the unit's war
+     */
+    private boolean movesIntoWaterThatWouldDestroyIt(@Nullable Entity movingEntity,
+                                                     MovePath movePath) {
+        if (!EnvironmentalSealingRules.wouldBeDestroyedByWaterBreach(movingEntity)) {
+            return false;
+        }
+        for (MoveStep step : movePath.getStepVector()) {
+            Hex hex = game.getHex(step.getPosition(), step.getBoardId());
+            boolean goesUnderTheSurface = (hex != null)
+                                          && (hex.terrainLevel(Terrains.WATER) > 0)
+                                          && (step.getElevation() < hex.getLevel());
+            if (goesUnderTheSurface) {
+                LOGGER.debug("[EnvironmentalSealing] {}: warning about a doomed move - a location has no armour "
+                             + "left and hex {} puts it under water", movingEntity.getShortName(), step.getPosition());
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean checkNags() {
         String check = SharedUtility.doPSRCheck(cmd);
         String thrustCheck = SharedUtility.doThrustCheck(cmd, clientgui.getClient());
@@ -1395,7 +2284,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         Entity currentlySelectedEntity = currentEntity();
 
         if (needNagForNoAction()) {
-            if ((currentlySelectedEntity != null) && (cmd.length() == 0) && !currentlySelectedEntity.isAirborne()) {
+            if ((currentlySelectedEntity != null) && cmd.length() == 0 && !currentlySelectedEntity.isAirborne()) {
                 // Hmm... no movement steps confirm this action
                 String title = Messages.getString("MovementDisplay.ConfirmNoMoveDlg.title");
                 String body = Messages.getString("MovementDisplay.ConfirmNoMoveDlg.message");
@@ -1418,12 +2307,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         if (needNagForMASC()) {
             if ((currentlySelectedEntity != null) &&
-                  cmd.hasActiveMASC() &&
-                  !(currentlySelectedEntity instanceof VTOL)) {
+                cmd.hasActiveMASC() &&
+                !(currentlySelectedEntity instanceof VTOL)) {
                 // pop up are you sure dialog
                 String title = Messages.getString("MovementDisplay.areYouSure");
                 String body = Messages.getString("MovementDisplay.ConfirmMASCRoll",
-                      currentlySelectedEntity.getMASCTarget());
+                                                 currentlySelectedEntity.getMASCTarget());
                 if (checkNagForMASC(title, body)) {
                     return true;
                 }
@@ -1432,11 +2321,11 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         if (needNagForMASC()) {
             if ((currentlySelectedEntity != null) &&
-                  !(currentlySelectedEntity instanceof VTOL) &&
-                  cmd.hasActiveSupercharger()) {
+                !(currentlySelectedEntity instanceof VTOL) &&
+                cmd.hasActiveSupercharger()) {
                 String title = Messages.getString("MovementDisplay.areYouSure");
                 String body = Messages.getString("MovementDisplay.ConfirmSuperchargerRoll",
-                      currentlySelectedEntity.getSuperchargerTarget());
+                                                 currentlySelectedEntity.getSuperchargerTarget());
                 if (checkNagForMASC(title, body)) {
                     return true;
                 }
@@ -1445,9 +2334,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         if (needNagForSprint()) {
             boolean sprintOrVtolSprint = cmd.getLastStepMovementType() == EntityMovementType.MOVE_SPRINT ||
-                  cmd.getLastStepMovementType() == EntityMovementType.MOVE_VTOL_SPRINT;
+                                         cmd.getLastStepMovementType() == EntityMovementType.MOVE_VTOL_SPRINT;
             boolean quadVeeVehicle = cmd.getEntity() instanceof QuadVee &&
-                  cmd.getEntity().getConversionMode() == QuadVee.CONV_MODE_VEHICLE;
+                                     cmd.getEntity().getConversionMode() == QuadVee.CONV_MODE_VEHICLE;
             boolean tankOrQuadVee = cmd.getEntity() instanceof Tank || quadVeeVehicle;
             // no need to nag for vehicles using overdrive if they already get a PSR nag
             boolean psrNag = tankOrQuadVee && needNagForPSR();
@@ -1473,7 +2362,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // check for unsafe takeoffs
         if (needNagForPSR()) {
             boolean verticalTakeoffOrTakeoff = cmd.contains(MoveStepType.VERTICAL_TAKE_OFF) ||
-                  cmd.contains(MoveStepType.TAKEOFF);
+                                               cmd.contains(MoveStepType.TAKEOFF);
             if ((currentlySelectedEntity != null) && verticalTakeoffOrTakeoff) {
                 boolean unsecure = false;
                 for (Entity loaded : currentlySelectedEntity.getLoadedUnits()) {
@@ -1507,10 +2396,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // changing altitude voluntarily.
         if (needNagForPSR()) {
             if (Compute.useSpheroidAtmosphere(game, currentlySelectedEntity) &&
-                  !cmd.contains(MoveStepType.HOVER) &&
-                  !cmd.contains(MoveStepType.VERTICAL_LAND) &&
-                  !cmd.contains(MoveStepType.UP) &&
-                  !cmd.contains(MoveStepType.DOWN)) {
+                !cmd.contains(MoveStepType.HOVER) &&
+                !cmd.contains(MoveStepType.VERTICAL_LAND) &&
+                !cmd.contains(MoveStepType.UP) &&
+                !cmd.contains(MoveStepType.DOWN)) {
                 String title = Messages.getString("MovementDisplay.areYouSure");
                 String body = Messages.getString("MovementDisplay.SpheroidAltitudeLoss") + thrustCheck;
                 if (checkNagForPSR(title, body)) {
@@ -1524,10 +2413,21 @@ public class MovementDisplay extends ActionPhaseDisplay {
             if ((currentlySelectedEntity != null) && cmd.shouldMechanicalJumpCauseFallDamage()) {
                 String title = Messages.getString("MovementDisplay.areYouSure");
                 String body = Messages.getString("MovementDisplay.ConfirmMechanicalJumpFallDamage",
-                      cmd.getJumpMaxElevationChange(),
-                      currentlySelectedEntity.getMechanicalJumpBoosterMP(),
-                      cmd.getJumpMaxElevationChange() - currentlySelectedEntity.getMechanicalJumpBoosterMP());
+                                                 cmd.getJumpMaxElevationChange(),
+                                                 currentlySelectedEntity.getMechanicalJumpBoosterMP(),
+                                                 cmd.getJumpMaxElevationChange() - currentlySelectedEntity.getMechanicalJumpBoosterMP());
                 if (checkNagForMechanicalJumpFallDamage(title, body)) {
+                    return true;
+                }
+            }
+        }
+
+        if (needNagForDoomedMove()) {
+            if (movesIntoWaterThatWouldDestroyIt(currentlySelectedEntity, cmd)) {
+                String title = Messages.getString("MovementDisplay.areYouSure");
+                String body = Messages.getString("MovementDisplay.ConfirmDoomedMove",
+                                                 currentlySelectedEntity.getShortName());
+                if (checkNagForDoomedMove(title, body)) {
                     return true;
                 }
             }
@@ -1543,7 +2443,21 @@ public class MovementDisplay extends ActionPhaseDisplay {
             }
         }
 
-        if (needNagForWiGELanding()) {
+        // TW p.55: a WiGE vehicle that lands anywhere but a clear, paved or water hex crashes, and is destroyed
+        boolean warnedOfCrashLanding = false;
+        if (needNagForDoomedMove() && (currentlySelectedEntity != null) && cmd.landsWiGEVehicleWhereItCrashes()) {
+            String title = Messages.getString("MovementDisplay.areYouSure");
+            String body = Messages.getString("MovementDisplay.ConfirmWiGECrashLanding",
+                  currentlySelectedEntity.getShortName());
+            if (checkNagForDoomedMove(title, body)) {
+                // Declining the crash throws away the plotted move so the player starts the move again
+                clear();
+                return true;
+            }
+            warnedOfCrashLanding = true;
+        }
+
+        if (needNagForWiGELanding() && !warnedOfCrashLanding) {
             if (cmd.automaticWiGELanding(true)) {
                 String title = Messages.getString("MovementDisplay.areYouSure");
                 String body = Messages.getString("MovementDisplay.ConfirmWiGELanding");
@@ -1555,31 +2469,37 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         // Check for unused velocity for airborne and spacecraft.
         if (needNagForOther()) {
-            if ((currentlySelectedEntity != null) && (null != cmd) && currentlySelectedEntity.isAero()) {
-                boolean airborneOrSpaceborne = currentlySelectedEntity.isAirborne() ||
-                      currentlySelectedEntity.isSpaceborne();
+            if ((currentlySelectedEntity != null) && (cmd != null) && currentlySelectedEntity.isAero()) {
+                // An aerodyne reports itself airborne at any altitude, so a fighter sitting on the ground
+                // still looks like it is flying. Left in, this refuses to end the turn over velocity the unit
+                // has no way to spend: on a ground map one point costs sixteen hexes of movement, and every
+                // move step is illegal at altitude 0 anyway. That combination strands the unit for good.
+                boolean isOnTheGround = (currentlySelectedEntity.getAltitude() == 0)
+                      && game.getBoard(currentlySelectedEntity).isGround();
+                boolean airborneOrSpaceborne = (currentlySelectedEntity.isAirborne() && !isOnTheGround)
+                      || currentlySelectedEntity.isSpaceborne();
                 boolean unusedVelocity;
 
-                if (null != cmd.getLastStep()) {
+                if (cmd.getLastStep() != null) {
                     unusedVelocity = cmd.getLastStep().getVelocityLeft() > 0;
                 } else {
                     unusedVelocity = (((IAero) currentlySelectedEntity).getCurrentVelocity() > 0) &&
-                          (currentlySelectedEntity.delta_distance == 0);
+                                     (currentlySelectedEntity.delta_distance == 0);
                 }
 
                 boolean offOrReturn = cmd.contains(MoveStepType.OFF) || cmd.contains(MoveStepType.RETURN);
                 if (airborneOrSpaceborne &&
-                      !game.useVectorMove() &&
-                      !((IAero) currentlySelectedEntity).isOutControlTotal() &&
-                      unusedVelocity &&
-                      !offOrReturn &&
-                      !cmd.contains(MoveStepType.LAND) &&
-                      !cmd.contains(MoveStepType.VERTICAL_LAND) &&
-                      !cmd.contains(MoveStepType.EJECT) &&
-                      !cmd.contains(MoveStepType.FLEE)) {
+                    !game.useVectorMove() &&
+                    !((IAero) currentlySelectedEntity).isOutControlTotal() &&
+                    unusedVelocity &&
+                    !offOrReturn &&
+                    !cmd.contains(MoveStepType.LAND) &&
+                    !cmd.contains(MoveStepType.VERTICAL_LAND) &&
+                    !cmd.contains(MoveStepType.EJECT) &&
+                    !cmd.contains(MoveStepType.FLEE)) {
                     clientgui.addToast(ToastLevel.WARNING,
-                          Messages.getString("MovementDisplay.VelocityLeft.title") + ": "
-                                + Messages.getString("MovementDisplay.VelocityLeft.message"), currentEntity());
+                                       Messages.getString("MovementDisplay.VelocityLeft.title") + ": "
+                                       + Messages.getString("MovementDisplay.VelocityLeft.message"), currentEntity());
                     // always return true here, or airborne units will make illegal moves.
                     return true;
                 }
@@ -1589,8 +2509,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // check to see if spheroids will drop an elevation
         if (needNagForOther()) {
             if (currentlySelectedEntity instanceof LandAirMek &&
-                  currentlySelectedEntity.isAssaultDropInProgress() &&
-                  cmd.getFinalConversionMode() == EntityMovementMode.AERODYNE) {
+                currentlySelectedEntity.isAssaultDropInProgress() &&
+                cmd.getFinalConversionMode() == EntityMovementMode.AERODYNE) {
                 String title = Messages.getString("MovementDisplay.areYouSure");
                 String body = Messages.getString("MovementDisplay.insufficientAltitudeForConversion") + thrustCheck;
                 if (!clientgui.doYesNoDialog(title, body)) {
@@ -1601,21 +2521,21 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         if (needNagForOther()) {
             if (currentEntity() != null
-                  && (currentEntity() instanceof Infantry)
-                  && ((Infantry) currentEntity()).hasMicrolite()) {
+                && (currentEntity() instanceof ConvInfantry infantry)
+                && infantry.hasMicrolite()) {
                 boolean finalElevation = (currentEntity().getElevation() != cmd.getFinalElevation());
                 boolean airborneVTOLOrWIGEOrFinalElevation = currentEntity().isAirborneVTOLorWIGE()
-                      || finalElevation;
+                                                             || finalElevation;
                 int terrainLevelBuilding = game.getBoard(currentEntity()).getHex(cmd.getFinalCoords())
-                      .terrainLevel(Terrains.BLDG_ELEV);
+                                               .terrainLevel(Terrains.BLDG_ELEV);
                 int terrainLevelBridge = game.getBoard(currentEntity()).getHex(cmd.getFinalCoords())
-                      .terrainLevel(Terrains.BRIDGE_ELEV);
+                                             .terrainLevel(Terrains.BRIDGE_ELEV);
                 if (airborneVTOLOrWIGEOrFinalElevation
-                      && !cmd.contains(MoveStepType.FORWARDS)
-                      && !cmd.contains(MoveStepType.FLEE)
-                      && cmd.getFinalElevation() > 0
-                      && terrainLevelBuilding < cmd.getFinalElevation()
-                      && terrainLevelBridge < cmd.getFinalElevation()) {
+                    && !cmd.contains(MoveStepType.FORWARDS)
+                    && !cmd.contains(MoveStepType.FLEE)
+                    && cmd.getFinalElevation() > 0
+                    && terrainLevelBuilding < cmd.getFinalElevation()
+                    && terrainLevelBridge < cmd.getFinalElevation()) {
                     String title = Messages.getString("MovementDisplay.MicroliteMove.title");
                     String body = Messages.getString("MovementDisplay.MicroliteMove.message");
                     if (!clientgui.doYesNoDialog(title, body)) {
@@ -1629,12 +2549,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
             boolean landOrVerticalLand = cmd.contains(MoveStepType.LAND) || cmd.contains(MoveStepType.VERTICAL_LAND);
             if ((currentlySelectedEntity != null) && landOrVerticalLand) {
                 Set<Coords> landingPath = ((IAero) currentlySelectedEntity).getLandingCoords(cmd.contains(MoveStepType.VERTICAL_LAND),
-                      cmd.getFinalCoords(),
-                      cmd.getFinalFacing());
+                                                                                             cmd.getFinalCoords(),
+                                                                                             cmd.getFinalFacing());
                 if (landingPath.stream()
-                      .map(c -> game.getBoard(currentEntity()).getHex(c))
-                      .filter(Objects::nonNull)
-                      .anyMatch(h -> h.containsTerrain(Terrains.ROUGH) || h.containsTerrain(Terrains.RUBBLE))) {
+                               .map(c -> game.getBoard(currentEntity()).getHex(c))
+                               .filter(Objects::nonNull)
+                               .anyMatch(h -> h.containsTerrain(Terrains.ROUGH) || h.containsTerrain(Terrains.RUBBLE))) {
                     String title = Messages.getString("MovementDisplay.areYouSure");
                     String body = Messages.getString("MovementDisplay.ConfirmLandingGearDamage");
                     if (!clientgui.doYesNoDialog(title, body)) {
@@ -1645,12 +2565,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
 
         if (needNagForOther()) {
-            if (currentlySelectedEntity instanceof Infantry) {
-                InfantryMount mount = ((Infantry) currentlySelectedEntity).getMount();
+            if (currentlySelectedEntity instanceof ConvInfantry infantry) {
+                InfantryMount mount = infantry.getMount();
                 if ((mount != null) &&
-                      currentlySelectedEntity.getMovementMode().isSubmarine() &&
-                      (currentlySelectedEntity.underwaterRounds >= mount.getUWEndurance()) &&
-                      cmd.isAllUnderwater(game)) {
+                    currentlySelectedEntity.getMovementMode().isSubmarine() &&
+                    (currentlySelectedEntity.underwaterRounds >= mount.getUWEndurance()) &&
+                    cmd.isAllUnderwater(game)) {
                     String title = Messages.getString("MovementDisplay.areYouSure");
                     String body = Messages.getString("MovementDisplay.ConfirmMountSuffocation");
                     if (!clientgui.doYesNoDialog(title, body)) {
@@ -1658,6 +2578,17 @@ public class MovementDisplay extends ActionPhaseDisplay {
                     }
                 }
             }
+        }
+
+        // A unit walking on from the map edge never passes through the deployment phase, where this warning is
+        // otherwise given. Core rules make every edge-zone unit walk on, so without this most of a Core force
+        // arrives unwarned. Cancel keeps the planned path and sends nothing. The DEPLOY step is the test because
+        // planning a walk-on already marks the unit deployed on this client, so canWalkOnThisRound is false here.
+        boolean isWalkingOn = (currentlySelectedEntity != null) && (cmd != null)
+              && cmd.contains(MoveStepType.DEPLOY);
+        if (isWalkingOn && clientgui.getAutomaticEjectionWarning()
+              .warnIfDue("Walking on " + currentlySelectedEntity.getShortName())) {
+            return true;
         }
 
         return currentEntity() == null;
@@ -1709,7 +2640,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
     /**
      * Returns new {@link MovePath} for the currently selected movement type
      */
-    private void currentMove(Coords dest, int boardId) {
+    private void currentMove(Coords dest,
+                             int boardId) {
         if (shiftHeld || (gear == GEAR_TURN)) {
             if (buttons.get(MoveCommand.MOVE_TURN).isEnabled()) {
                 cmd.rotatePathfinder(cmd.getFinalCoords().direction(dest), false, ManeuverType.MAN_NONE);
@@ -1723,7 +2655,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             Coords src = (cmd.getLastStep() != null) ? cmd.getLastStep().getPosition() : currentEntity().getPosition();
             int direction = src.direction(dest);
             MoveStepType moveStepType = MoveStepType.stepTypeForRelativeDirection(direction,
-                  currentEntity().getFacing());
+                                                                                  currentEntity().getFacing());
             cmd.findSimplePathTo(dest, moveStepType, src.direction(dest), currentEntity().getFacing());
 
         } else if (gear == GEAR_STRAFE) {
@@ -1746,6 +2678,14 @@ public class MovementDisplay extends ActionPhaseDisplay {
             gear = GEAR_LAND;
         } else if ((gear == GEAR_LAND) || (gear == GEAR_JUMP)) {
             extendPathTo(dest, boardId, MoveStepType.FORWARDS);
+            if (gear == GEAR_LAND) {
+                // Clicking a friendly transport stops the path beside it so the Mount button can board it
+                Entity transport = MountPathHelper.trimToMountableTransport(cmd, dest, boardId, game);
+                if (transport != null) {
+                    LOGGER.debug("[Mount] {}: clicked {} at {}; path stops beside it at {}",
+                          currentEntity().getDisplayName(), transport.getDisplayName(), dest, cmd.getFinalCoords());
+                }
+            }
             if (shouldDesignateFlightPath(currentEntity())) {
                 // Interpreting TW p.242 to mean that designating a flight path is optional, as making A2G attacks is
                 // certainly optional
@@ -1762,6 +2702,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 cmd.removeLastStep();
                 addStepToMovePath(MoveStepType.CHARGE);
             }
+        } else if (gear == GEAR_CLEAR_RUBBLE) {
+            planClearRubbleMove(dest, boardId);
+            gear = GEAR_LAND;
         } else if (gear == GEAR_DFA) {
             extendPathTo(dest, boardId, MoveStepType.DFA);
             // The path planner shouldn't add the DFA step
@@ -1775,21 +2718,21 @@ public class MovementDisplay extends ActionPhaseDisplay {
             extendPathTo(dest, boardId, MoveStepType.FORWARDS);
         } else if (gear == GEAR_IM_MEL) {
             addStepsToMovePath(true,
-                  true,
-                  ManeuverType.MAN_IMMELMAN,
-                  MoveStepType.UP,
-                  MoveStepType.UP,
-                  MoveStepType.DEC,
-                  MoveStepType.DEC);
+                               true,
+                               ManeuverType.MAN_IMMELMAN,
+                               MoveStepType.UP,
+                               MoveStepType.UP,
+                               MoveStepType.DEC,
+                               MoveStepType.DEC);
             cmd.rotatePathfinder(cmd.getFinalCoords().direction(dest), true, ManeuverType.MAN_IMMELMAN);
             gear = GEAR_LAND;
         } else if (gear == GEAR_SPLIT_S) {
             addStepsToMovePath(true,
-                  true,
-                  ManeuverType.MAN_SPLIT_S,
-                  MoveStepType.DOWN,
-                  MoveStepType.DOWN,
-                  MoveStepType.ACC);
+                               true,
+                               ManeuverType.MAN_SPLIT_S,
+                               MoveStepType.DOWN,
+                               MoveStepType.DOWN,
+                               MoveStepType.ACC);
             cmd.rotatePathfinder(cmd.getFinalCoords().direction(dest), true, ManeuverType.MAN_SPLIT_S);
             gear = GEAR_LAND;
         }
@@ -1827,6 +2770,59 @@ public class MovementDisplay extends ActionPhaseDisplay {
     }
 
     /**
+     * Plans a rubble-clearing move to the chosen hex: validates that the hex holds clearable rubble, confirms the
+     * action (and its expected duration) with the player, then drives the clearing unit into the hex - forwards for a
+     * front-mounted blade, in reverse for a rear-mounted one (e.g. the Reverse Buffel) - and appends the
+     * {@link MoveStepType#CLEAR_RUBBLE} step. The caller resets {@code gear} to {@link #GEAR_LAND} afterwards.
+     *
+     * @param dest    the rubble hex the player clicked
+     * @param boardId the board the destination hex is on
+     */
+    private void planClearRubbleMove(Coords dest,
+                                     int boardId) {
+        // Drive into the chosen rubble hex (the bulldozer override makes the entry legal) and clear it.
+        Hex targetHex = game.getBoard(boardId).getHex(dest);
+        if (!BulldozerRules.hasClearableRubble(targetHex)) {
+            LOGGER.debug("[Bulldozer] {}: clear-rubble target {} has no clearable rubble; ignoring click",
+                         currentEntity().getDisplayName(), dest);
+            clientgui.addToast(ToastLevel.WARNING,
+                               Messages.getString("MovementDisplay.clearRubbleIllegalTerrain.toast"), currentEntity());
+            return;
+        }
+        Entity clearingUnit = currentEntity();
+        // Confirm up front so the player gets clear feedback and the expected duration before committing
+        // (QA feedback); the prompt names the actual tool - bulldozer or backhoe.
+        int requiredTurns = BulldozerRules.totalClearingTurns(clearingUnit, targetHex, game);
+        boolean confirmed = clientgui.doYesNoDialog(
+                Messages.getString("MovementDisplay.clearRubbleConfirm.title"),
+                Messages.getString("MovementDisplay.clearRubbleConfirm.message",
+                                   BulldozerRules.clearingToolName(clearingUnit), requiredTurns));
+        if (!confirmed) {
+            LOGGER.debug("[Bulldozer] {}: player declined to clear rubble at {}",
+                         clearingUnit.getDisplayName(), dest);
+            return;
+        }
+        // The blade must engage the rubble: a front-mounted bulldozer drives in forwards; a rear-mounted
+        // one (e.g. the Reverse Buffel) backs into the hex so its rear blade leads.
+        boolean rearBlade = !clearingUnit.hasFrontMountedBulldozer()
+                            && clearingUnit.hasRearMountedBulldozer();
+        MoveStepType approach = rearBlade ? MoveStepType.BACKWARDS : MoveStepType.FORWARDS;
+        LOGGER.debug("[Bulldozer] {}: clear-rubble target at {} (rubble level {}), {}-mounted blade -> {}",
+                     clearingUnit.getDisplayName(), dest, targetHex.terrainLevel(Terrains.RUBBLE),
+                     rearBlade ? "rear" : "front", approach);
+        extendPathTo(dest, boardId, approach);
+        if (cmd.getFinalCoords().equals(dest)) {
+            addStepToMovePath(MoveStepType.CLEAR_RUBBLE);
+        } else {
+            LOGGER.debug("[Bulldozer] {}: could not reach rubble hex {} {} (path ended at {})",
+                         clearingUnit.getDisplayName(), dest, rearBlade ? "in reverse" : "forwards",
+                         cmd.getFinalCoords());
+            clientgui.addToast(ToastLevel.WARNING,
+                               Messages.getString("MovementDisplay.clearRubbleUnreachable.toast"), clearingUnit);
+        }
+    }
+
+    /**
      * Tries to extend the existing path (cmd) to the given location, but only, if the current path ends on the same
      * board.
      *
@@ -1834,7 +2830,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
      * @param boardId The destination
      * @param type    The step type to use
      */
-    private void extendPathTo(Coords dest, int boardId, MoveStepType type) {
+    private void extendPathTo(Coords dest,
+                              int boardId,
+                              MoveStepType type) {
         if (cmd.getFinalBoardId() == boardId) {
             cmd.findPathTo(dest, type);
         }
@@ -1858,7 +2856,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         // don't make a movement path for aeros if advanced movement is on
         boolean noPath = (currentlySelectedEntity != null && currentlySelectedEntity.isAero())
-              && game.useVectorMove();
+                         && game.useVectorMove();
 
         // ignore buttons other than 1
         if (!clientgui.getClient().isMyTurn() || ((boardViewEvent.getButton() != MouseEvent.BUTTON1))) {
@@ -1867,21 +2865,43 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // control pressed means a line of sight check.
         // added ALT_MASK by kenn
         if (((boardViewEvent.getModifiers() & InputEvent.CTRL_DOWN_MASK) != 0) ||
-              ((boardViewEvent.getModifiers() & InputEvent.ALT_DOWN_MASK) != 0)) {
+            ((boardViewEvent.getModifiers() & InputEvent.ALT_DOWN_MASK) != 0)) {
+            return;
+        }
+
+        // While declaring a bridge build, board clicks select the bridge's start/section/end hexes; they must not
+        // plot a movement path (which would draw move costs and, on the final click, run past the completed
+        // selection and discard it). A click is handled as a selection here and consumes the event.
+        if (bridgeSelectionStage != BridgeSelectionStage.NONE) {
+            if ((boardViewEvent.getType() == BoardViewEvent.BOARD_HEX_CLICKED)
+                && (boardViewEvent.getCoords() != null)) {
+                LOGGER.debug("[BuildBridge] board click during stage {} at {}", bridgeSelectionStage,
+                             boardViewEvent.getCoords());
+                handleBridgeSelectionClick(boardViewEvent.getCoords());
+            }
+            return;
+        }
+
+        // While choosing the hex to unload a unit into, a click picks that hex and never plots a movement path
+        if (unloadHexUnit != null) {
+            if ((boardViewEvent.getType() == BoardViewEvent.BOARD_HEX_CLICKED)
+                  && (boardViewEvent.getCoords() != null)) {
+                handleUnloadHexClick(boardViewEvent.getCoords());
+            }
             return;
         }
 
         if ((currentlySelectedEntity != null) && (gear == GEAR_FLIGHTPATH)
-              && (boardViewEvent.getBoardId() == flightPathTarget(currentlySelectedEntity))
-              && (boardViewEvent.getType() == BoardViewEvent.BOARD_HEX_CLICKED)) {
+            && (boardViewEvent.getBoardId() == flightPathTarget(currentlySelectedEntity))
+            && (boardViewEvent.getType() == BoardViewEvent.BOARD_HEX_CLICKED)) {
             if (flightPath != null) {
                 boardViewEvent.getBoardView().removeSprite(flightPath);
             }
             clearFlightPath();
             flightPathPosition = boardViewEvent.getCoords();
             List<Coords> line = BoardHelper.coordsLine(game.getBoard(boardViewEvent.getBoardId()),
-                  flightPathPosition,
-                  finalFacing());
+                                                       flightPathPosition,
+                                                       finalFacing());
             currentlySelectedEntity.setPassedThrough(new Vector<>(line));
             flightPath = new FlyOverSprite(boardViewEvent.getBoardView(), currentlySelectedEntity);
             boardViewEvent.getBoardView().addSprite(flightPath);
@@ -1890,14 +2910,79 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
 
         if ((currentlySelectedEntity != null)
-              && (gear == GEAR_LANDING_AERO)
-              && (boardViewEvent.getBoardId()
-              == game.getBoard(currentlySelectedEntity).getEmbeddedBoardAt(currentlySelectedEntity.getPosition()))
-              && (boardViewEvent.getType() == BoardViewEvent.BOARD_HEX_CLICKED)
-              && (currentlySelectedEntity instanceof IAero aero)
-              && hasLandingMoveStep()) {
+            && (gear == GEAR_LANDING_AERO)
+            && (boardViewEvent.getBoardId()
+                == game.getBoard(currentlySelectedEntity).getEmbeddedBoardAt(currentlySelectedEntity.getPosition()))
+            && (boardViewEvent.getType() == BoardViewEvent.BOARD_HEX_CLICKED)
+            && (currentlySelectedEntity instanceof IAero aero)
+            && hasLandingMoveStep()) {
             finalizeAeroLandFromAtmosphereMap(aero, boardViewEvent);
             return;
+        }
+
+        if (Game.rulesManager.getRulesGame().isWalkOnDeployment() && currentlySelectedEntity != null) {
+            if (cmd == null) {
+                cmd = new MovePath(game, currentlySelectedEntity);
+            }
+            Coords coords = boardViewEvent.getCoords();
+            int boardId = boardViewEvent.getBoardId();
+            if (!currentlySelectedEntity.isDeployed() && boardViewEvent.getType() == BoardViewEvent.BOARD_HEX_DRAGGED) {
+                int tempFacing = currentlySelectedEntity.getFacing();
+                DeploymentHelper deploymentHelper = new DeploymentHelper(clientgui);
+                if (!deploymentHelper.checkDeployment(game.getBoard(boardId),
+                                                      currentlySelectedEntity,
+                                                      coords,
+                                                      false, true)) {
+                    return;
+                }
+                // If we have not got a stored facing, or the deployment check changed our facing to make it legal
+                if (originalFacing == -1 && tempFacing == currentlySelectedEntity.getFacing()) {
+                    deploymentHelper.setStartingFacing(currentlySelectedEntity, game.getPlayersList(), coords);
+                }
+                DeploymentPosition deploymentPosition = deploymentHelper.determineDeploymentPosition(
+                        currentlySelectedEntity,
+                        coords,
+                        game.getBoard(boardId),
+                        lastHexDeploymentOptions,
+                        lastDeploymentOption);
+                if (deploymentPosition == null) {
+                    return;
+                }
+                int elevation = deploymentPosition.elevation();
+                int facing = deploymentPosition.facing();
+                originalFacing = facing;
+                lastDeploymentOption = deploymentPosition.lastDeploymentOption();
+                if (game.getBoard(boardId).isLegalDeployment(coords, currentlySelectedEntity)
+                    && !currentlySelectedEntity.isLocationProhibited(
+                        coords,
+                        boardId,
+                        elevation)) {
+                    deploymentHelper.applyDeploymentElevation(currentlySelectedEntity,
+                                                              game.getBoard(boardId),
+                                                              elevation);
+                    currentlySelectedEntity.setPosition(coords);
+                    currentlySelectedEntity.setBoardId(boardId);
+                    currentlySelectedEntity.setFacing(facing);
+                    currentlySelectedEntity.setSecondaryFacing(facing);
+                    currentlySelectedEntity.setDeployed(true);
+                    cmd = new MovePath(game, currentlySelectedEntity);
+                    addDeploymentToMovePath();
+                    deployTrain(currentlySelectedEntity);
+                } else {
+                    String msg = Messages.getString("DeploymentDisplay.cantDeployInto",
+                                                    currentlySelectedEntity.getShortName(),
+                                                    coords.getBoardNum());
+                    clientgui.addToast(ToastLevel.ERROR, msg, currentlySelectedEntity);
+                }
+                computeMovementEnvelope(currentlySelectedEntity);
+                clientgui.boardViews().forEach(bv -> ((BoardView) bv).redrawEntity(currentlySelectedEntity));
+                clientgui.updateFiringArc(currentlySelectedEntity);
+                clientgui.showSensorRanges(currentlySelectedEntity);
+                clientgui.boardViews().forEach(IBoardView::repaint);
+                refreshButtons();
+                return;
+
+            }
         }
 
         // check for shifty goodness
@@ -1905,9 +2990,25 @@ public class MovementDisplay extends ActionPhaseDisplay {
             shiftHeld = (boardViewEvent.getModifiers() & InputEvent.SHIFT_DOWN_MASK) != 0;
         }
 
+        // Check for deployment and shift held
+        if (shiftHeld &&
+            (cmd != null) &&
+            cmd.getLastStep() != null &&
+            Game.rulesManager.getRulesGame().isWalkOnDeployment()) {
+            MoveStep lastStep = cmd.getLastStep();
+            if (lastStep.getType() == MoveStepType.START_JUMP) {
+                lastStep = cmd.getStep(0);
+            }
+            if ((lastStep != null) && lastStep.getType() == MoveStepType.DEPLOY) {
+                processDeploymentTurn(currentlySelectedEntity, boardViewEvent.getCoords());
+                refreshButtons();
+                return;
+            }
+        }
+
         Coords currPosition = cmd != null ?
-              cmd.getFinalCoords() :
-              currentlySelectedEntity != null ? currentlySelectedEntity.getPosition() : null;
+                              cmd.getFinalCoords() :
+                              currentlySelectedEntity != null ? currentlySelectedEntity.getPosition() : null;
 
         if ((boardViewEvent.getType() == BoardViewEvent.BOARD_HEX_DRAGGED) && !noPath) {
             if (!boardViewEvent.getCoords().equals(currPosition) || shiftHeld || (gear == MovementDisplay.GEAR_TURN)) {
@@ -1942,8 +3043,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 final Targetable target = chooseTarget(boardViewEvent.getCoords());
                 if ((target == null) || target.equals(currentlySelectedEntity) || !target.isAero()) {
                     clientgui.addToast(ToastLevel.WARNING,
-                          Messages.getString("MovementDisplay.CantRam") + ": "
-                                + Messages.getString("MovementDisplay.NoTarget"), currentEntity());
+                                       Messages.getString("MovementDisplay.CantRam") + ": "
+                                       + Messages.getString("MovementDisplay.NoTarget"), currentEntity());
                     clear();
                     return;
                 }
@@ -1951,43 +3052,55 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 // check if it's a valid ram
                 // First I need to add moves to the path if advanced
                 if (currentlySelectedEntity != null &&
-                      currentlySelectedEntity.isAero() &&
-                      game.useVectorMove()) {
+                    currentlySelectedEntity.isAero() &&
+                    game.useVectorMove()) {
                     cmd.clipToPossible();
                 }
 
                 addStepToMovePath(MoveStepType.RAM);
 
                 ToHitData toHit = new RamAttackAction(currentEntity,
-                      target.getTargetType(),
-                      target.getId(),
-                      target.getPosition()).toHit(game, cmd);
+                                                      target.getTargetType(),
+                                                      target.getId(),
+                                                      target.getPosition()).toHit(game, cmd);
                 if (toHit.getValue() != TargetRoll.IMPOSSIBLE &&
-                      target instanceof IAero targetAero &&
-                      currentlySelectedEntity instanceof IAero attackingEntity) {
+                    target instanceof IAero targetAero &&
+                    currentlySelectedEntity instanceof IAero attackingEntity) {
                     // Determine how much damage the charger will take.
                     int toAttacker = RamAttackAction.getDamageTakenBy(attackingEntity,
-                          (Entity) targetAero,
-                          cmd.getSecondFinalPosition(currentlySelectedEntity.getPosition()),
-                          cmd.getHexesMoved(),
-                          targetAero.getCurrentVelocity());
+                                                                      (Entity) targetAero,
+                                                                      cmd.getSecondFinalPosition(currentlySelectedEntity.getPosition()),
+                                                                      cmd.getHexesMoved(),
+                                                                      targetAero.getCurrentVelocity());
                     int toDefender = RamAttackAction.getDamageFor(attackingEntity,
-                          (Entity) targetAero,
-                          cmd.getSecondFinalPosition(currentlySelectedEntity.getPosition()),
-                          cmd.getHexesMoved(),
-                          targetAero.getCurrentVelocity());
+                                                                  (Entity) targetAero,
+                                                                  cmd.getSecondFinalPosition(currentlySelectedEntity.getPosition()),
+                                                                  cmd.getHexesMoved(),
+                                                                  targetAero.getCurrentVelocity());
+
+                    // Warn if this ram would dishonor the player in the eyes of a Forced Withdrawal bot.
+                    String ramDishonorWarning = needNagForDishonor()
+                          ? HonorNagHelper.warningFor(game, currentlySelectedEntity, target) : null;
+                    if (ramDishonorWarning != null) {
+                        if (checkNagForDishonor(Messages.getString("HonorNag.title"), ramDishonorWarning)) {
+                            clear();
+                            return;
+                        }
+                        // Player accepted; remember it so the rest of this turn isn't re-warned.
+                        HonorNagHelper.recordDishonor(game, currentlySelectedEntity, target);
+                    }
 
                     // Ask the player if they want to charge.
                     if (clientgui.doYesNoDialog(Messages.getString("MovementDisplay.RamDialog.title",
-                                target.getDisplayName()),
-                          Messages.getString("MovementDisplay.RamDialog.message",
-                                toHit.getValueAsString(),
-                                Compute.oddsAbove(toHit.getValue(),
-                                      currentlySelectedEntity.hasAbility(OptionsConstants.PILOT_APTITUDE_PILOTING)),
-                                toHit.getDesc(),
-                                toDefender,
-                                toHit.getTableDesc(),
-                                toAttacker))) {
+                                                                   target.getDisplayName()),
+                                                Messages.getString("MovementDisplay.RamDialog.message",
+                                                                   toHit.getValueAsString(),
+                                                                   Compute.oddsAbove(toHit.getValue(),
+                                                                                     currentlySelectedEntity.isUseNaturalAptitudePiloting()),
+                                                                   toHit.getDesc(),
+                                                                   toDefender,
+                                                                   toHit.getTableDesc(),
+                                                                   toAttacker))) {
                         // if they answer yes, charge the target.
                         cmd.getLastStep().setTarget(target);
                         ready();
@@ -2000,7 +3113,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 }
                 // if not valid, tell why
                 clientgui.addToast(ToastLevel.WARNING,
-                      Messages.getString("MovementDisplay.CantRam") + ": " + toHit.getDesc(), currentEntity());
+                                   Messages.getString("MovementDisplay.CantRam") + ": " + toHit.getDesc(),
+                                   currentEntity());
                 clear();
                 return;
             } else if (gear == MovementDisplay.GEAR_CHARGE) {
@@ -2008,10 +3122,11 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 final Targetable target = chooseTarget(boardViewEvent.getCoords());
                 if (currentlySelectedEntity != null && ((target == null) || target.equals(currentlySelectedEntity))) {
                     String cantMsg = Messages.getString(currentlySelectedEntity.isAirborneVTOLorWIGE() ?
-                                "MovementDisplay.CantRam" :
-                          "MovementDisplay.CantCharge");
+                                                        "MovementDisplay.CantRam" :
+                                                        "MovementDisplay.CantCharge");
                     clientgui.addToast(ToastLevel.WARNING,
-                          cantMsg + ": " + Messages.getString("MovementDisplay.NoTarget"), currentEntity());
+                                       cantMsg + ": " + Messages.getString("MovementDisplay.NoTarget"),
+                                       currentEntity());
                     clear();
                     computeMovementEnvelope(currentlySelectedEntity);
                     return;
@@ -2022,14 +3137,14 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 if (target != null) {
                     if (currentlySelectedEntity != null && currentlySelectedEntity.isAirborneVTOLorWIGE()) {
                         toHit = new AirMekRamAttackAction(currentEntity,
-                              target.getTargetType(),
-                              target.getId(),
-                              target.getPosition()).toHit(game, cmd);
+                                                          target.getTargetType(),
+                                                          target.getId(),
+                                                          target.getPosition()).toHit(game, cmd);
                     } else {
                         toHit = new ChargeAttackAction(currentEntity,
-                              target.getTargetType(),
-                              target.getId(),
-                              target.getPosition()).toHit(game, cmd);
+                                                       target.getTargetType(),
+                                                       target.getId(),
+                                                       target.getPosition()).toHit(game, cmd);
                     }
                 }
 
@@ -2039,31 +3154,31 @@ public class MovementDisplay extends ActionPhaseDisplay {
                     int toAttacker = 0;
                     if (currentlySelectedEntity.isAirborneVTOLorWIGE()) {
                         toAttacker = AirMekRamAttackAction.getDamageTakenBy(currentlySelectedEntity,
-                              target,
-                              cmd.getHexesMoved());
+                                                                            target,
+                                                                            cmd.getHexesMoved());
                         toDefender = AirMekRamAttackAction.getDamageFor(currentlySelectedEntity, cmd.getHexesMoved());
                     } else {
                         // Front-mounted saw charge uses flat damage (TM pp.241-243)
                         if (ChargeAttackAction.hasFrontMountedSaw(currentlySelectedEntity)
-                              && target.getTargetType() == Targetable.TYPE_ENTITY) {
+                            && target.getTargetType() == Targetable.TYPE_ENTITY) {
                             toDefender = ChargeAttackAction.getMaxSawChargeDamage(
-                                  currentlySelectedEntity, (Entity) target);
+                                    currentlySelectedEntity, (Entity) target);
                         } else {
                             toDefender = ChargeAttackAction.getDamageFor(
-                                  currentlySelectedEntity, game.getOptions()
-                                        .booleanOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_CHARGE_DAMAGE),
-                                  cmd.getHexesMoved());
+                                    currentlySelectedEntity, game.getOptions()
+                                                                 .booleanOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_CHARGE_DAMAGE),
+                                    cmd.getHexesMoved());
                         }
                         if (target.getTargetType() == Targetable.TYPE_ENTITY) {
                             Entity te = (Entity) target;
                             toAttacker = ChargeAttackAction.getDamageTakenBy(currentlySelectedEntity,
-                                  te,
-                                  game
-                                        .getOptions()
-                                        .booleanOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_CHARGE_DAMAGE),
-                                  cmd.getHexesMoved());
+                                                                             te,
+                                                                             game
+                                                                                     .getOptions()
+                                                                                     .booleanOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_CHARGE_DAMAGE),
+                                                                             cmd.getHexesMoved());
                         } else if ((target.getTargetType() == Targetable.TYPE_FUEL_TANK) ||
-                              (target.getTargetType() == Targetable.TYPE_BUILDING)) {
+                                   (target.getTargetType() == Targetable.TYPE_BUILDING)) {
                             IBuilding bldg = game.getBoard(currentlySelectedEntity).getBuildingAt(moveto);
                             toAttacker = ChargeAttackAction.getDamageTakenBy(currentlySelectedEntity, bldg, moveto);
                         }
@@ -2075,17 +3190,72 @@ public class MovementDisplay extends ActionPhaseDisplay {
                         title = "MovementDisplay.AirMekRamDialog.title";
                         msg = "MovementDisplay.AirMekRamDialog.message";
                     }
+                    // Warn if this charge would dishonor the player in the eyes of a Forced Withdrawal bot.
+                    String chargeDishonorWarning = needNagForDishonor()
+                          ? HonorNagHelper.warningFor(game, currentlySelectedEntity, target) : null;
+                    if (chargeDishonorWarning != null) {
+                        if (checkNagForDishonor(Messages.getString("HonorNag.title"), chargeDishonorWarning)) {
+                            clear();
+                            return;
+                        }
+                        // Player accepted; remember it so the rest of this turn isn't re-warned.
+                        HonorNagHelper.recordDishonor(game, currentlySelectedEntity, target);
+                    }
+
                     // Ask the player if they want to charge.
                     if (clientgui.doYesNoDialog(Messages.getString(title, target.getDisplayName()),
-                          Messages.getString(msg,
-                                toHit.getValueAsString(),
-                                Compute.oddsAbove(toHit.getValue()),
-                                toHit.getDesc(),
-                                toDefender,
-                                toHit.getTableDesc(),
-                                toAttacker))) {
+                                                Messages.getString(msg,
+                                                                   toHit.getValueAsString(),
+                                                                   Compute.oddsAbove(toHit.getValue()),
+                                                                   toHit.getDesc(),
+                                                                   toDefender,
+                                                                   toHit.getTableDesc(),
+                                                                   toAttacker))) {
                         // if they answer yes, charge the target.
                         cmd.getLastStep().setTarget(target);
+                        if (currentlySelectedEntity.hasShield()) {
+                            boolean hasLance = false;
+                            for (MiscMounted getClub : currentlySelectedEntity.getClubs()) {
+                                if (getClub.getType().hasFlag(MiscTypeFlag.S_LANCE)
+                                    && !getClub.isDestroyed()
+                                    && !getClub.isBreached()
+                                    && !getClub.isMissing()) {
+                                    hasLance = true;
+                                }
+                            }
+                            // No shield up when a lance is present
+                            if (!hasLance) {
+                                // Do we want to raise the shield?
+                                if (clientgui.doYesNoDialog(Messages.getString(
+                                                                    "MovementDisplay.ChargeDialog.RaiseShield"),
+                                                            Messages.getString(
+                                                                    "MovementDisplay.ChargeDialog.ShieldMessage"))) {
+                                    for (MiscMounted m : currentlySelectedEntity.getMisc()) {
+                                        MiscType type = m.getType();
+                                        if (((m.getLocation() == Mek.LOC_LEFT_ARM) || (m.getLocation()
+                                                                                       == Mek.LOC_RIGHT_ARM))
+                                            && type.hasFlag(MiscType.F_SHIELD)
+                                            && !m.isInoperable()
+                                            && (currentlySelectedEntity.getInternal(m.getLocation()) > 0)) {
+                                            // Only one shield needs to be raised
+                                            m.setMode(MiscType.S_ACTIVE_SHIELD);
+                                            Enumeration<EquipmentMode> shieldModes = m.getType().getModes();
+                                            int nMode = 0;
+                                            while (shieldModes.hasMoreElements()) {
+                                                EquipmentMode shieldMode = shieldModes.nextElement();
+                                                if (shieldMode.equals(MiscType.S_ACTIVE_SHIELD)) {
+                                                    break;
+                                                }
+                                                nMode++;
+                                            }
+                                            clientgui.getClient().sendModeChange(currentlySelectedEntity.getId(),
+                                                                                 m.equipmentIndex(), nMode);
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         ready();
                     } else {
                         // else clear movement
@@ -2095,9 +3265,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 }
                 // if not valid, tell why
                 String chargeReason = (toHit != null) ? toHit.getDesc()
-                      : Messages.getString("MovementDisplay.CantCharge.unknown");
+                                                      : Messages.getString("MovementDisplay.CantCharge.unknown");
                 clientgui.addToast(ToastLevel.WARNING,
-                      Messages.getString("MovementDisplay.CantCharge") + ": " + chargeReason, currentEntity());
+                                   Messages.getString("MovementDisplay.CantCharge") + ": " + chargeReason,
+                                   currentEntity());
 
                 clear();
 
@@ -2111,8 +3282,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 final Targetable target = chooseTarget(boardViewEvent.getCoords());
                 if ((target == null) || target.equals(currentlySelectedEntity)) {
                     clientgui.addToast(ToastLevel.WARNING,
-                          Messages.getString("MovementDisplay.CantDFA") + ": "
-                                + Messages.getString("MovementDisplay.NoTarget"), currentEntity());
+                                       Messages.getString("MovementDisplay.CantDFA") + ": "
+                                       + Messages.getString("MovementDisplay.NoTarget"), currentEntity());
                     clear();
 
                     if (currentlySelectedEntity != null) {
@@ -2121,7 +3292,6 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
                     return;
                 }
-
                 // check if it's a valid DFA
                 ToHitData toHit = DfaAttackAction.toHit(game, currentEntity, target, cmd);
                 if (toHit != null && toHit.getValue() != TargetRoll.IMPOSSIBLE) {
@@ -2129,22 +3299,40 @@ public class MovementDisplay extends ActionPhaseDisplay {
                     if (currentlySelectedEntity != null) {
                         // Calculate piloting roll to stay standing after DFA
                         PilotingRollData pilotRoll = currentlySelectedEntity.getBasePilotingRoll(
-                              EntityMovementType.MOVE_JUMP);
-                        pilotRoll.addModifier(4, Messages.getString("MovementDisplay.DFADialog.dfaModifier"));
+                                EntityMovementType.MOVE_JUMP);
+                        pilotRoll.addModifier(Game.rulesManager.getRulesPSR().getSuccessfulDFAModifier(),
+                                              Messages.getString(
+                                                      "MovementDisplay"
+                                                      + ".DFADialog"
+                                                      + ".dfaModifier"));
+
+                        // Warn if this DFA would dishonor the player in the eyes of a Forced Withdrawal bot.
+                        String dfaDishonorWarning = needNagForDishonor()
+                              ? HonorNagHelper.warningFor(game, currentlySelectedEntity, target) : null;
+                        if (dfaDishonorWarning != null) {
+                            if (checkNagForDishonor(Messages.getString("HonorNag.title"), dfaDishonorWarning)) {
+                                clear();
+                                return;
+                            }
+                            // Player accepted; remember it so the rest of this turn isn't re-warned.
+                            HonorNagHelper.recordDishonor(game, currentlySelectedEntity, target);
+                        }
 
                         if (clientgui.doYesNoDialog(Messages.getString("MovementDisplay.DFADialog.title",
-                                      target.getDisplayName()),
-                                Messages.getString("MovementDisplay.DFADialog.message",
-                                      toHit.getValueAsString(),
-                                      Compute.oddsAbove(toHit.getValue()),
-                                      toHit.getDesc(),
-                                      DfaAttackAction.getDamageFor(currentlySelectedEntity,
-                                            target.isConventionalInfantry()),
-                                      toHit.getTableDesc(),
-                                      DfaAttackAction.getDamageTakenBy(currentlySelectedEntity),
-                                      pilotRoll.getValueAsString(),
-                                      Compute.oddsAbove(pilotRoll.getValue()),
-                                      pilotRoll.getDesc()))) {
+                                                                       target.getDisplayName()),
+                                                    Messages.getString("MovementDisplay.DFADialog.message",
+                                                                       toHit.getValueAsString(),
+                                                                       Compute.oddsAbove(toHit.getValue()),
+                                                                       toHit.getDesc(),
+                                                                       DfaAttackAction.getDamageFor(
+                                                                               currentlySelectedEntity,
+                                                                               target.isConventionalInfantry()),
+                                                                       toHit.getTableDesc(),
+                                                                       DfaAttackAction.getDamageTakenBy(
+                                                                               currentlySelectedEntity),
+                                                                       pilotRoll.getValueAsString(),
+                                                                       Compute.oddsAbove(pilotRoll.getValue()),
+                                                                       pilotRoll.getDesc()))) {
                             // if they answer yes, DFA the target
                             cmd.getLastStep().setTarget(target);
                             ready();
@@ -2159,45 +3347,100 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 if (toHit != null) {
                     // if not valid, tell why
                     clientgui.addToast(ToastLevel.WARNING,
-                          Messages.getString("MovementDisplay.CantDFA") + ": " + toHit.getDesc(), currentEntity());
+                                       Messages.getString("MovementDisplay.CantDFA") + ": " + toHit.getDesc(),
+                                       currentEntity());
                 }
 
                 clear();
                 return;
             }
-            updateDonePanel();
-            updateProneButtons();
-            updateChaffButton();
-            updateRACButton();
-            updateSearchlightButton();
-            updateLoadButtons();
-            updateElevationButtons();
-            updateTakeOffButtons();
-            updateLandButtons();
-            updateEvadeButton();
-            updateBootleggerButton();
-            updateShutdownButton();
-            updateStartupButton();
-            updateSelfDestructButton();
-            updateTraitorButton();
-            updateFlyOffButton();
-            updateLaunchButton();
-            updateDropButton();
-            updateConvertModeButton();
-            updateRecklessButton();
-            updateBraceButton();
-            updateHoverButton();
-            updateManeuverButton();
-            updateSpeedButtons();
-            updateThrustButton();
-            updateRollButton();
-            updateTurnButton();
-            updateTakeCoverButton();
-            updateLayMineButton();
-            checkFuel();
-            checkOOC();
-            checkAtmosphere();
+            refreshButtons();
         }
+    }
+
+    private void deployTrain(Entity entity) {
+        if (entity.getAllTowedUnits().isEmpty()) {
+            return;
+        }
+
+        int trailerCount = entity.getAllTowedUnits().size();
+        List<Coords> trainPath = TrainLayout.deploymentPath(entity.getPosition(),
+                                                            entity.getFacing(),
+                                                            trailerCount);
+        List<Integer> trainFacings = new ArrayList<>();
+        for (int step = 0; step < trainPath.size(); step++) {
+            trainFacings.add(entity.getFacing());
+        }
+
+        List<TrainLayout.TrainPlacement> placements = TrainLayout.computeLayout(
+                entity.getGame(),
+                entity,
+                entity.getPosition(),
+                entity.getFacing(),
+                trainPath,
+                trainFacings);
+
+        // The footprint was checked against the deployment zone in receiveDeployment, before the tractor was placed.
+
+        TrainLayout.applyLayout(entity.getGame(), placements);
+
+        for (TrainLayout.TrainPlacement placement : placements) {
+            Entity trailer = entity.getGame().getEntity(placement.entityId());
+            if (trailer == null) {
+                continue;
+            }
+            trailer.setBoardId(entity.getBoardId());
+            trailer.setElevation(entity.getElevation());
+            trailer.setSecondaryFacing(trailer.getFacing());
+            trailer.setDeployed(true);
+            clientgui.boardViews().forEach(bv -> ((BoardView) bv).redrawEntity(trailer));
+        }
+    }
+
+    private void clearTrain(Entity entity) {
+        List<Integer> towedUnits = entity.getAllTowedUnits();
+        if (towedUnits.isEmpty()) {
+            return;
+        }
+        for (Integer unitId : towedUnits) {
+            Entity towedUnit = entity.getGame().getEntity(unitId);
+            towedUnit.setPosition(null);
+            towedUnit.setDeployed(false);
+            clientgui.boardViews().forEach(bv -> ((BoardView) bv).redrawEntity(towedUnit));
+        }
+    }
+
+    private void refreshButtons() {
+        updateProneButtons();
+        updateRACButton();
+        updateSearchlightButton();
+        updateElevationButtons();
+        updateElevatorButtons();
+        updateTakeOffButtons();
+        updateLandButtons();
+        updateFlyOffButton();
+        updateLaunchButton();
+        updateLoadButtons();
+        updateDropButton();
+        updateConvertModeButton();
+        updateRecklessButton();
+        updateHoverButton();
+        updateManeuverButton();
+        updateEvadeButton();
+        updateBootleggerButton();
+        updateShutdownButton();
+        updateStartupButton();
+        updateSelfDestructButton();
+        updateTraitorButton();
+        updateSpeedButtons();
+        updateThrustButton();
+        updateRollButton();
+        updateTakeCoverButton();
+        updateLayMineButton();
+        updateBraceButton();
+        checkFuel();
+        checkOOC();
+        checkAtmosphere();
     }
 
     private void updateTakeCoverButton() {
@@ -2233,7 +3476,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
     private synchronized void updateProneButtons() {
         final Entity currentEntity = currentEntity();
-        if (currentEntity == null) {
+        if (currentEntity == null || !currentEntity().isDeployed()) {
             setGetUpEnabled(false);
             setGoProneEnabled(false);
             setHullDownEnabled(false);
@@ -2241,14 +3484,15 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
 
         boolean isMek = currentEntity instanceof Mek;
-
-        if (cmd.getFinalProne()) {
+        if ((cmd != null) && cmd.getFinalProne()) {
             setGetUpEnabled(!currentEntity.isImmobile() && !currentEntity.isStuck());
             setGoProneEnabled(false);
             setHullDownEnabled(true);
-        } else if (cmd.getFinalHullDown()) {
+        } else if ((cmd != null) && cmd.getFinalHullDown()) {
             if (isMek) {
-                setGetUpEnabled(!currentEntity.isImmobile() && !currentEntity.isStuck() && !((Mek) currentEntity).cannotStandUpFromHullDown());
+                setGetUpEnabled(!currentEntity.isImmobile()
+                                && !currentEntity.isStuck()
+                                && !((Mek) currentEntity).cannotStandUpFromHullDown());
             } else {
                 setGetUpEnabled(!currentEntity.isImmobile() && !currentEntity.isStuck());
             }
@@ -2257,23 +3501,26 @@ public class MovementDisplay extends ActionPhaseDisplay {
         } else {
             setGetUpEnabled(false);
             setGoProneEnabled(!currentEntity.isImmobile() &&
-                  isMek &&
-                  !currentEntity.isStuck() &&
-                  !(getBtn(MoveCommand.MOVE_GET_UP).isEnabled()));
+                              isMek &&
+                              !currentEntity.isStuck() &&
+                              !(getBtn(MoveCommand.MOVE_GET_UP).isEnabled()));
             if (!(currentEntity instanceof Tank) &&
-                  !(currentEntity instanceof QuadVee && currentEntity.getConversionMode() == QuadVee.CONV_MODE_VEHICLE)) {
+                !(currentEntity instanceof QuadVee
+                  && currentEntity.getConversionMode() == QuadVee.CONV_MODE_VEHICLE)) {
                 setHullDownEnabled(currentEntity.canGoHullDown());
             } else {
                 // So that the vehicle can move and go hull-down, we have to check if it's moved into a fortified
                 // position
-                if (cmd.getLastStep() != null) {
+                if ((cmd != null) && cmd.getLastStep() != null) {
                     boolean hullDownEnabled = game
-                          .getOptions()
-                          .booleanOption(OptionsConstants.ADVANCED_GROUND_MOVEMENT_TAC_OPS_HULL_DOWN);
+                            .getOptions()
+                            .booleanOption(OptionsConstants.ADVANCED_GROUND_MOVEMENT_TAC_OPS_HULL_DOWN);
                     Hex occupiedHex = game.getBoard(currentEntity)
-                          .getHex(cmd.getLastStep().getPosition());
+                                          .getHex(cmd.getLastStep().getPosition());
                     boolean fortifiedHex = occupiedHex.containsTerrain(Terrains.FORTIFIED);
-                    setHullDownEnabled(hullDownEnabled && fortifiedHex);
+                    // Large Vehicles cannot use infantry-built (fortified) hexes for cover (TO:AR p.19).
+                    boolean isLargeVehicle = (currentEntity instanceof Tank tank) && tank.isLargeVehicleForHullDown();
+                    setHullDownEnabled(hullDownEnabled && fortifiedHex && !isLargeVehicle);
                 } else {
                     // If there's queued up movement, we can call the canGoHullDown() method in the Tank class.
                     setHullDownEnabled(currentEntity.canGoHullDown());
@@ -2281,6 +3528,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
             }
         }
+
+        // Two-state Hull Down button: "Go Hull Down" when the unit can enter hull-down, "Hull Down" (current
+        // state) once it already is, so the player can tell at a glance whether the unit is in cover.
+        getBtn(MoveCommand.MOVE_HULL_DOWN).setText(Messages.getString(cmd.getFinalHullDown()
+                                                                      ? "MovementDisplay.moveHullDownActive"
+                                                                      : "MovementDisplay.moveHullDownGo"));
     }
 
     private void updateRACButton() {
@@ -2291,16 +3544,16 @@ public class MovementDisplay extends ActionPhaseDisplay {
         isUnJammingRAC = false;
         GameOptions opts = game.getOptions();
         setUnjamEnabled(currentEntity.canUnjamRAC() &&
-              ((gear == MovementDisplay.GEAR_LAND) ||
-                    (gear == MovementDisplay.GEAR_TURN) ||
-                    (gear == MovementDisplay.GEAR_BACKUP)) &&
-              ((cmd.getMpUsed() <= currentEntity.getWalkMP()) ||
-                    (cmd.getLastStep().isOnlyPavementOrRoad() &&
+                        ((gear == MovementDisplay.GEAR_LAND) ||
+                         (gear == MovementDisplay.GEAR_TURN) ||
+                         (gear == MovementDisplay.GEAR_BACKUP)) &&
+                        ((cmd.getMpUsed() <= currentEntity.getWalkMP()) ||
+                         (cmd.getLastStep().isOnlyPavementOrRoad() &&
                           (cmd.getMpUsed() <= (currentEntity.getWalkMP() + 1)))) &&
-              !(opts.booleanOption(OptionsConstants.ADVANCED_TAC_OPS_TANK_CREWS) &&
-                    (cmd.getMpUsed() > 0) &&
-                    (currentEntity instanceof Tank) &&
-                    (currentEntity.getCrew().getSize() < 2)));
+                        !(opts.booleanOption(OptionsConstants.ADVANCED_TAC_OPS_TANK_CREWS) &&
+                          (cmd.getMpUsed() > 0) &&
+                          (currentEntity instanceof Tank) &&
+                          (currentEntity.getCrew().getSize() < 2)));
     }
 
     private void updateSearchlightButton() {
@@ -2309,39 +3562,181 @@ public class MovementDisplay extends ActionPhaseDisplay {
             return;
         }
         boolean isNight = game
-              .getPlanetaryConditions()
-              .getLight()
-              .isDuskOrFullMoonOrMoonlessOrPitchBack();
-        setSearchlightEnabled(isNight && currentEntity.hasSearchlight() && !cmd.contains(MoveStepType.SEARCHLIGHT),
-              currentEntity.isUsingSearchlight());
+                .getPlanetaryConditions()
+                .getLight()
+                .isDuskOrFullMoonOrMoonlessOrPitchBack();
+        setSearchlightEnabled(isNight &&
+                              currentEntity.hasSearchlight() &&
+                              !cmd.contains(MoveStepType.SEARCHLIGHT) &&
+                              currentEntity.getPosition() != null,
+                              currentEntity.isUsingSearchlight());
     }
 
     private synchronized void updateElevationButtons() {
         final Entity currentEntity = currentEntity();
         if (currentEntity == null) {
+            updateLowerButtonLabel(false);
             return;
         }
 
         if (currentEntity.isAirborne()) {
             // then use altitude not elevation
+            if (cmd.getFinalAltitude() == 0) {
+                setRaiseEnabled(false);
+                setLowerEnabled(false);
+                updateLowerButtonLabel(false);
+                return;
+            }
             setRaiseEnabled(currentEntity.canGoUp(cmd.getFinalAltitude(), cmd.getFinalCoords(), cmd.getFinalBoardId()));
-            setLowerEnabled(currentEntity.canGoDown(cmd.getFinalAltitude(), cmd.getFinalCoords(), cmd.getFinalBoardId()));
+            setLowerEnabled(currentEntity.canGoDown(cmd.getFinalAltitude(),
+                                                    cmd.getFinalCoords(),
+                                                    cmd.getFinalBoardId()));
+            updateLowerButtonLabel(false);
             return;
         }
         // WiGEs (and LAMs and glider ProtoMeks) cannot go up if they've used ground movement.
         if (currentEntity.getMovementMode().isWiGE() &&
-              !currentEntity.isAirborneVTOLorWIGE() &&
-              (cmd.getMpUsed() > 0) &&
-              !cmd.contains(MoveStepType.UP)) {
+            !currentEntity.isAirborneVTOLorWIGE() &&
+            (cmd.getMpUsed() > 0) &&
+            !cmd.contains(MoveStepType.UP)) {
             setRaiseEnabled(false);
         } else {
-            setRaiseEnabled(currentEntity.canGoUp(cmd.getFinalElevation(), cmd.getFinalCoords(), cmd.getFinalBoardId()));
+            setRaiseEnabled(currentEntity.canGoUp(cmd.getFinalElevation(),
+                                                  cmd.getFinalCoords(),
+                                                  cmd.getFinalBoardId()));
         }
         setLowerEnabled(currentEntity.canGoDown(cmd.getFinalElevation(), cmd.getFinalCoords(), cmd.getFinalBoardId()));
+        updateLowerButtonLabel(BuildingRoofEntry.isEnteringFromRoof(currentEntity, cmd.getFinalElevation(),
+              cmd.getFinalCoords(), cmd.getFinalBoardId()));
+    }
+
+    /** Whether the Go Down button currently reads "Enter Building", so the change is logged once, not every refresh. */
+    private boolean isLowerLabelledEnterBuilding;
+
+    /**
+     * Names the Go Down button "Enter Building" while going down takes the unit from a building's roof into the
+     * building (TW p. 169), and "Go Down" otherwise.
+     *
+     * @param isEnteringFromRoof whether going down enters the building from its roof
+     */
+    private void updateLowerButtonLabel(boolean isEnteringFromRoof) {
+        if (isEnteringFromRoof != isLowerLabelledEnterBuilding) {
+            LOGGER.debug("[RoofEntry] Go Down button now reads {}", isEnteringFromRoof ? "Enter Building" : "Go Down");
+            isLowerLabelledEnterBuilding = isEnteringFromRoof;
+        }
+        String key = isEnteringFromRoof ? "MovementDisplay.moveEnterBuilding" : "MovementDisplay.moveLowerElevation";
+        getBtn(MoveCommand.MOVE_LOWER_ELEVATION).setText(Messages.getString(key));
+    }
+
+    /**
+     * Tracks the last unusable-elevator toast shown by {@link #updateElevatorButtons()} so each state is announced
+     * once, not on every UI refresh.
+     */
+    private String lastElevatorToastKey;
+
+    /**
+     * Updates the elevator up/down buttons based on whether the entity is on a functional industrial elevator platform.
+     * The buttons stay disabled when there is no unit or path, the unit is airborne, or the path's final hex carries no
+     * industrial elevator; when an elevator is present but unusable, the reason is logged and announced to the player
+     * with a toast (once per state) so a missing button never reads as "broken".
+     */
+    private synchronized void updateElevatorButtons() {
+        final Entity currentEntity = currentEntity();
+        if ((currentEntity == null) || (cmd == null) || currentEntity.isAirborne()) {
+            setElevatorUpEnabled(false);
+            setElevatorDownEnabled(false);
+            return;
+        }
+
+        Coords finalPos = cmd.getFinalCoords();
+        int finalBoardId = cmd.getFinalBoardId();
+        int finalElevation = cmd.getFinalElevation();
+        if (finalPos == null) {
+            setElevatorUpEnabled(false);
+            setElevatorDownEnabled(false);
+            return;
+        }
+
+        Hex hex = game.getBoard(finalBoardId).getHex(finalPos);
+        if ((hex == null) || !hex.containsTerrain(Terrains.INDUSTRIAL_ELEVATOR)) {
+            lastElevatorToastKey = null;
+            setElevatorUpEnabled(false);
+            setElevatorDownEnabled(false);
+            return;
+        }
+
+        IndustrialElevator elevator = game.getIndustrialElevator(BoardLocation.of(finalPos, finalBoardId));
+        if (elevator == null) {
+            LOGGER.debug("[IndustrialElevator] Buttons disabled for {}: elevator terrain at {} but no elevator "
+                         + "registered with the game", currentEntity.getShortName(), finalPos);
+            setElevatorUpEnabled(false);
+            setElevatorDownEnabled(false);
+            return;
+        }
+        if (!elevator.isFunctional()) {
+            LOGGER.debug("[IndustrialElevator] Buttons disabled for {}: elevator at {} is disabled",
+                         currentEntity.getShortName(), finalPos);
+            showElevatorStateToast(currentEntity, finalPos, "disabled", ToastLevel.WARNING,
+                                   Messages.getString("MovementDisplay.ElevatorToast.disabled",
+                                                      currentEntity.getShortName()));
+            setElevatorUpEnabled(false);
+            setElevatorDownEnabled(false);
+            return;
+        }
+        int currentLoad = (int) elevator.getCurrentLoad(game);
+        if (currentLoad > elevator.getCapacityTons()) {
+            LOGGER.debug("[IndustrialElevator] Buttons disabled for {}: elevator at {} overloaded ({}t / {}t)",
+                         currentEntity.getShortName(), finalPos, currentLoad, elevator.getCapacityTons());
+            showElevatorStateToast(currentEntity, finalPos, "overloaded", ToastLevel.WARNING,
+                                   Messages.getString("MovementDisplay.ElevatorToast.overloaded",
+                                                      currentEntity.getShortName(),
+                                                      currentLoad,
+                                                      elevator.getCapacityTons()));
+            setElevatorUpEnabled(false);
+            setElevatorDownEnabled(false);
+            return;
+        }
+        if (!elevator.isPlatformAt(finalElevation)) {
+            LOGGER.debug("[IndustrialElevator] Buttons disabled for {}: platform at level {}, unit at level {}",
+                         currentEntity.getShortName(), elevator.getPlatformLevel(), finalElevation);
+            showElevatorStateToast(currentEntity, finalPos, "platform" + elevator.getPlatformLevel(), ToastLevel.INFO,
+                                   Messages.getString("MovementDisplay.ElevatorToast.platformElsewhere",
+                                                      currentEntity.getShortName(), elevator.getPlatformLevel()));
+            setElevatorUpEnabled(false);
+            setElevatorDownEnabled(false);
+            return;
+        }
+
+        setElevatorUpEnabled(finalElevation < elevator.getShaftTop());
+        setElevatorDownEnabled(finalElevation > elevator.getShaftBottom());
+    }
+
+    /**
+     * Shows a toast explaining why the elevator in the unit's hex cannot be used right now. Deduplicated per unit + hex
+     * + state: {@link #updateElevatorButtons()} runs on every UI refresh, but the player only needs to hear about each
+     * state once.
+     *
+     * @param entity  the unit whose elevator buttons are disabled
+     * @param hexPos  the elevator hex
+     * @param state   a short discriminator for the unusable state (part of the deduplication key)
+     * @param level   the toast level
+     * @param message the ready-to-display toast text
+     */
+    private void showElevatorStateToast(Entity entity,
+                                        Coords hexPos,
+                                        String state,
+                                        ToastLevel level,
+                                        String message) {
+        String toastKey = entity.getId() + "|" + hexPos + "|" + state;
+        if (toastKey.equals(lastElevatorToastKey)) {
+            return;
+        }
+        lastElevatorToastKey = toastKey;
+        clientgui.addToast(level, message, entity);
     }
 
     private synchronized void updateTakeOffButtons() {
-        if ((null != cmd) && (cmd.length() > 0)) {
+        if ((cmd != null) && (cmd.length() > 0)) {
             // you can't take off if you have already moved
             setTakeOffEnabled(false);
             setVTakeOffEnabled(false);
@@ -2349,8 +3744,11 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
 
         final Entity currentEntity = currentEntity();
-        if ((currentEntity instanceof IAero aero) && currentEntity.isAero() && !currentEntity.isAirborne() && !currentEntity.isShutDown()
-              && (usingAeroOnGroundMovement() || hasAtmosphericMapForLiftOff(game, currentEntity))) {
+        if ((currentEntity instanceof IAero aero)
+            && currentEntity.isAero()
+            && !currentEntity.isAirborne()
+            && !currentEntity.isShutDown()
+            && (usingAeroOnGroundMovement() || hasAtmosphericMapForLiftOff(game, currentEntity))) {
             setTakeOffEnabled(aero.canTakeOffHorizontally());
             setVTakeOffEnabled(aero.canTakeOffVertically());
         } else {
@@ -2365,12 +3763,13 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
     /**
      * @return True when there is a position on an existing atmospheric map that corresponds to the entity's current
-     *       ground map. TW p.88
+     * ground map. TW p.88
      */
-    public static boolean hasAtmosphericMapForLiftOff(IGame game, Entity entity) {
+    public static boolean hasAtmosphericMapForLiftOff(IGame game,
+                                                      Entity entity) {
         Board groundBoard = game.getBoard(entity);
         return (groundBoard != null) && (game.getEnclosingBoard(groundBoard) != null)
-              && game.getEnclosingBoard(groundBoard).isLowAltitude();
+               && game.getEnclosingBoard(groundBoard).isLowAltitude();
     }
 
     private synchronized void updateLandButtons() {
@@ -2393,10 +3792,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         // Without aero on ground movement, allow landing when over a ground map hex on an atmospheric map
         if (!usingAeroOnGroundMovement()
-              && (!game.hasBoardLocationOf(selectedEntity)
-              || !selectedEntity.isAirborne()
-              || !game.isOnAtmosphericMap(selectedEntity)
-              || !game.getBoard(selectedEntity).getEmbeddedBoardHexes().contains(finalPosition()))) {
+            && (!game.hasBoardLocationOf(selectedEntity)
+                || !selectedEntity.isAirborne()
+                || !game.isOnAtmosphericMap(selectedEntity)
+                || !game.getBoard(selectedEntity).getEmbeddedBoardHexes().contains(finalPosition()))) {
             return;
         }
 
@@ -2434,7 +3833,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
     private void updateHoverButton() {
         final Entity currentEntity = currentEntity();
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
@@ -2446,8 +3845,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 return;
             }
         } else if (!(currentEntity instanceof ProtoMek) &&
-              !(currentEntity instanceof LandAirMek && (currentEntity.getConversionMode() == LandAirMek.CONV_MODE_AIR_MEK)) &&
-              (currentEntity.getAltitude() <= 3)) {
+                   !(currentEntity instanceof LandAirMek && (currentEntity.getConversionMode()
+                                                             == LandAirMek.CONV_MODE_AIR_MEK)) &&
+                   (currentEntity.getAltitude() <= 3)) {
             return;
         }
 
@@ -2456,7 +3856,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
     private void updateThrustButton() {
         final Entity currentEntity = currentEntity();
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
@@ -2467,7 +3867,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // only allow thrust if there is thrust left to spend
         int mpUsed = 0;
         MoveStep last = cmd.getLastStep();
-        if (null != last) {
+        if (last != null) {
             mpUsed = last.getMpUsed();
         }
 
@@ -2476,11 +3876,21 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
     private synchronized void updateSpeedButtons() {
         final Entity currentEntity = currentEntity();
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
+        if (!currentEntity.isDeployed()) {
+            return;
+        }
         if (!currentEntity.isAero()) {
+            return;
+        }
+
+        // Large craft only use aero speed controls when not landed on the ground map.
+        if (currentEntity.isDropShip() && currentEntity.isAeroLandedOnGroundMap()) {
+            setAccEnabled(false);
+            setDecEnabled(false);
             return;
         }
 
@@ -2496,12 +3906,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // figure out implied velocity, so you can't decelerate below zero
         int currentVelocity = a.getCurrentVelocity();
         int nextVelocity = a.getNextVelocity();
-        if (null != last) {
+        if (last != null) {
             currentVelocity = last.getVelocity();
             nextVelocity = last.getVelocityN();
         }
 
-        if (null == last) {
+        if (last == null || pathZeroOrDeploy()) {
             setAccEnabled(true);
             if (currentVelocity > 0) {
                 setDecEnabled(true);
@@ -2528,14 +3938,14 @@ public class MovementDisplay extends ActionPhaseDisplay {
         setAccNEnabled(false);
         setDecNEnabled(false);
         if (Stream.of(MoveStepType.ACC, MoveStepType.DEC, MoveStepType.DECELERATION)
-              .noneMatch(moveStepType -> cmd.contains(moveStepType))) {
+                  .noneMatch(moveStepType -> cmd.contains(moveStepType))) {
             setAccNEnabled(true);
         }
 
         if (!cmd.contains(MoveStepType.ACC) &&
-              !cmd.contains(MoveStepType.DEC) &&
-              !cmd.contains(MoveStepType.ACCELERATION) &&
-              (nextVelocity > 0)) {
+            !cmd.contains(MoveStepType.DEC) &&
+            !cmd.contains(MoveStepType.ACCELERATION) &&
+            (nextVelocity > 0)) {
             setDecNEnabled(true);
         }
 
@@ -2548,8 +3958,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         // Disable accelerate/decelerate if a jumpship has changed facing
         if ((a instanceof Jumpship) &&
-              ((Jumpship) a).hasStationKeepingDrive() &&
-              (cmd.contains(MoveStepType.TURN_LEFT) || cmd.contains(MoveStepType.TURN_RIGHT))) {
+            ((Jumpship) a).hasStationKeepingDrive() &&
+            (cmd.contains(MoveStepType.TURN_LEFT) || cmd.contains(MoveStepType.TURN_RIGHT))) {
             setDecNEnabled(false);
             setAccNEnabled(false);
         }
@@ -2598,8 +4008,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         // Check if at altitude 10 - can climb out of atmosphere (requires both return flyover and climb out options)
         boolean canClimbOut = altitude == 10 && board.isGround()
-              && game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_RETURN_FLYOVER)
-              && game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_CLIMB_OUT);
+                              && game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_RETURN_FLYOVER)
+                              && game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_CLIMB_OUT);
 
         // Check if can fly off edge (calculate before using)
         boolean canFlyOffEdge = false;
@@ -2607,27 +4017,27 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // for spheroids in atmosphere we just need to check being on the edge
         if (a.isSpheroid() && !board.isSpace()) {
             canFlyOffEdge = (position != null) &&
-                  (currentEntity.getWalkMP() > 0) &&
-                  ((position.getX() == 0) ||
-                        (position.getX() == (board.getWidth() - 1)) ||
-                        (position.getY() == 0) ||
-                        (position.getY() == (board.getHeight() - 1)));
+                            (currentEntity.getWalkMP() > 0) &&
+                            ((position.getX() == 0) ||
+                             (position.getX() == (board.getWidth() - 1)) ||
+                             (position.getY() == 0) ||
+                             (position.getY() == (board.getHeight() - 1)));
         } else if (position != null) {
             // for all aerodynes and spheroids in space, it is more complicated - the nose of the aircraft must be facing
             // in the right direction, and there must be velocity remaining
             boolean evenX = (position.getX() % 2) == 0;
             canFlyOffEdge = (velocityLeft > 0) &&
-                  (((position.getX() == 0) && ((facing == 5) || (facing == 4))) ||
-                        ((position.getX() == (board.getWidth() - 1)) &&
+                            (((position.getX() == 0) && ((facing == 5) || (facing == 4))) ||
+                             ((position.getX() == (board.getWidth() - 1)) &&
                               ((facing == 1) || (facing == 2))) ||
-                        ((position.getY() == 0) &&
+                             ((position.getY() == 0) &&
                               ((facing == 1) || (facing == 5) || (facing == 0)) &&
                               evenX) ||
-                        ((position.getY() == 0) && (facing == 0)) ||
-                        ((position.getY() == (board.getHeight() - 1)) &&
+                             ((position.getY() == 0) && (facing == 0)) ||
+                             ((position.getY() == (board.getHeight() - 1)) &&
                               ((facing == 2) || (facing == 3) || (facing == 4)) &&
                               !evenX) ||
-                        ((position.getY() == (board.getHeight() - 1)) && (facing == 3)));
+                             ((position.getY() == (board.getHeight() - 1)) && (facing == 3)));
         }
 
         // Determine button state and label
@@ -2648,22 +4058,22 @@ public class MovementDisplay extends ActionPhaseDisplay {
     private void updateLaunchButton() {
         final Entity currentEntity = currentEntity();
 
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
         setLaunchEnabled(!currentEntity.getLaunchableFighters().isEmpty() ||
-              !currentEntity.getLaunchableSmallCraft().isEmpty() ||
-              !currentEntity.getLaunchableDropships().isEmpty());
+                         !currentEntity.getLaunchableSmallCraft().isEmpty() ||
+                         !currentEntity.getLaunchableDropships().isEmpty());
     }
 
     /**
      * @param bay          Instance
      * @param droppedUnits Set of unit ids of entities already dropped this turn.
-     *
      * @return true if there are available droppable units in this bay
      */
-    private boolean checkBayDropEnable(Bay bay, Set<Integer> droppedUnits) {
+    private boolean checkBayDropEnable(Bay bay,
+                                       Set<Integer> droppedUnits) {
         // If this bay has unloaded more units this turn than
         // it has doors* for, we should move on
         // *(excluding Infantry, see StratOps pg. 20)
@@ -2707,10 +4117,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
     /**
      * @param compartment  Instance
      * @param droppedUnits Set of unit ids of entities already dropped this turn.
-     *
      * @return true if there are available droppable units in this compartment
      */
-    private boolean checkCompartmentDropEnable(InfantryCompartment compartment, Set<Integer> droppedUnits) {
+    private boolean checkCompartmentDropEnable(InfantryCompartment compartment,
+                                               Set<Integer> droppedUnits) {
         List<Entity> droppableUnits = compartment.getDroppableUnits();
         return droppableUnits.stream().map(Entity::getId).anyMatch(u -> !droppedUnits.contains(u));
     }
@@ -2745,7 +4155,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
     private void updateEvadeButton() {
         final Entity currentEntity = currentEntity();
 
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
@@ -2758,19 +4168,19 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
 
         setEvadeEnabled((cmd.getLastStepMovementType() != EntityMovementType.MOVE_JUMP) &&
-              (cmd.getLastStepMovementType() != EntityMovementType.MOVE_SPRINT));
+                        (cmd.getLastStepMovementType() != EntityMovementType.MOVE_SPRINT));
     }
 
     private void updateBootleggerButton() {
         final Entity currentEntity = currentEntity();
 
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
         if (!game
-              .getOptions()
-              .booleanOption(OptionsConstants.ADVANCED_GROUND_MOVEMENT_VEHICLE_ADVANCED_MANEUVERS)) {
+                .getOptions()
+                .booleanOption(OptionsConstants.ADVANCED_GROUND_MOVEMENT_VEHICLE_ADVANCED_MANEUVERS)) {
             return;
         }
 
@@ -2779,8 +4189,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
 
         if (currentEntity.getMovementMode() != EntityMovementMode.WHEELED &&
-              currentEntity.getMovementMode() != EntityMovementMode.HOVER &&
-              currentEntity.getMovementMode() != EntityMovementMode.VTOL) {
+            currentEntity.getMovementMode() != EntityMovementMode.HOVER &&
+            currentEntity.getMovementMode() != EntityMovementMode.VTOL) {
             return;
         }
 
@@ -2790,7 +4200,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
     private void updateShutdownButton() {
         final Entity currentEntity = currentEntity();
 
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
@@ -2804,7 +4214,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
     private void updateStartupButton() {
         final Entity currentEntity = currentEntity();
 
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
@@ -2818,13 +4228,13 @@ public class MovementDisplay extends ActionPhaseDisplay {
     private void updateSelfDestructButton() {
         final Entity currentEntity = currentEntity();
 
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
         if (!game
-              .getOptions()
-              .booleanOption(OptionsConstants.ADVANCED_TAC_OPS_SELF_DESTRUCT)) {
+                .getOptions()
+                .booleanOption(OptionsConstants.ADVANCED_TAC_OPS_SELF_DESTRUCT)) {
             return;
         }
 
@@ -2833,15 +4243,15 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
 
         setSelfDestructEnabled(currentEntity.hasEngine() &&
-              currentEntity.getEngine().isFusion() &&
-              !currentEntity.getSelfDestructing() &&
-              !currentEntity.getSelfDestructInitiated());
+                               currentEntity.getEngine().isFusion() &&
+                               !currentEntity.getSelfDestructing() &&
+                               !currentEntity.getSelfDestructInitiated());
     }
 
     private void updateTraitorButton() {
         final Entity currentEntity = currentEntity();
 
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
@@ -2860,7 +4270,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         final Entity currentEntity = currentEntity();
 
-        if (null == currentEntity) {
+        if (currentEntity == null) {
+            setModeConvertEnabled(false);
+            return;
+        }
+
+        if (!currentEntity.isDeployed() || currentEntity.getPosition() == null) {
             setModeConvertEnabled(false);
             return;
         }
@@ -2868,7 +4283,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
         if (currentEntity instanceof LandAirMek) {
             boolean canConvert = false;
             for (int i = 0; i < 3; i++) {
-                if (i != currentEntity.getConversionMode() && ((LandAirMek) currentEntity).canConvertTo(currentEntity.getConversionMode(), i)) {
+                if (i != currentEntity.getConversionMode()
+                    && ((LandAirMek) currentEntity).canConvertTo(currentEntity.getConversionMode(), i)) {
                     canConvert = true;
                 }
             }
@@ -2876,7 +4292,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 setModeConvertEnabled(false);
                 return;
             }
-        } else if (!((currentEntity instanceof QuadVee) || ((currentEntity instanceof Mek) && ((Mek) currentEntity).hasTracks()))) {
+        } else if (!((currentEntity instanceof QuadVee) || ((currentEntity instanceof Mek)
+                                                            && ((Mek) currentEntity).hasTracks()))) {
             setModeConvertEnabled(false);
             return;
         }
@@ -2892,7 +4309,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
             return;
         }
 
-        if ((currentEntity instanceof QuadVee) && (((QuadVee) currentEntity).conversionCost() > currentEntity.getRunMP())) {
+        if ((currentEntity instanceof QuadVee) && (((QuadVee) currentEntity).conversionCost()
+                                                   > currentEntity.getRunMP())) {
             setModeConvertEnabled(false);
             return;
         }
@@ -2903,7 +4321,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
     private void updateRecklessButton() {
         final Entity currentEntity = currentEntity();
 
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
@@ -2914,29 +4332,449 @@ public class MovementDisplay extends ActionPhaseDisplay {
         if (currentEntity instanceof ProtoMek) {
             setRecklessEnabled(false);
         } else {
-            setRecklessEnabled((null == cmd) || (cmd.length() == 0));
+            setRecklessEnabled((cmd == null) || (pathZeroOrDeploy()));
         }
     }
 
     private void updateBraceButton() {
-        if (null == currentEntity()) {
+        if (currentEntity() == null) {
             return;
         }
 
         MovePath movePath = cmd;
-        if (null == movePath) {
+        if (movePath == null) {
             movePath = new MovePath(game, currentEntity());
         }
 
         setBraceEnabled(!movePath.contains(MoveStepType.BRACE) &&
-              movePath.isValidPositionForBrace(movePath.getFinalCoords(), finalBoardId(),
-                    movePath.getFinalFacing()));
+                        movePath.isValidPositionForBrace(movePath.getFinalCoords(), finalBoardId(),
+                                                         movePath.getFinalFacing()));
+    }
+
+    private void updateClimbButton() {
+        updateClimbModeButtonText();
+    }
+
+    /**
+     * Rebuilds {@link #cmd} as a direct edge-descent path: turn-to-cliff + CLIMB_MODE_ON + FORWARDS. For the
+     * direct-path case (planner already produced a single FORWARDS) we just strip and re-add the climb-mode marker. For
+     * the routed-around case (planner walked around because the direct step was illegal) we throw out the routed path
+     * and build a fresh one with proper facing.
+     *
+     * @param edgeMek        the climbing Mek
+     * @param edgeTarget     the lower hex the player clicked (adjacent to entity start)
+     * @param isRoutedAround true if {@link #cmd} contains 2+ FORWARDS steps from a planner detour
+     */
+    private void rebuildPathForEdgeDescent(Mek edgeMek,
+                                           Coords edgeTarget,
+                                           boolean isRoutedAround) {
+        if (isRoutedAround) {
+            cmd = new MovePath(game, edgeMek);
+            cmd.rotatePathfinder(edgeMek.getPosition().direction(edgeTarget), false,
+                                 ManeuverType.MAN_NONE);
+            cmd.addStep(MoveStepType.CLIMB_MODE_ON);
+            cmd.addStep(MoveStepType.FORWARDS);
+        } else {
+            // Direct path: existing FORWARDS is the right step, just inject CLIMB_MODE_ON before it.
+            cmd.removeLastStep();
+            cmd.addStep(MoveStepType.CLIMB_MODE_ON);
+            cmd.addStep(MoveStepType.FORWARDS);
+        }
+    }
+
+    /**
+     * Returns the step immediately before {@code target} in {@link #cmd}, or null if {@code target} is the first step
+     * (or not in the path).
+     */
+    @Nullable
+    private MoveStep findPreviousStep(MoveStep target) {
+        if (cmd == null) {
+            return null;
+        }
+        List<MoveStep> steps = cmd.getStepVector();
+        MoveStep prev = null;
+        for (MoveStep s : steps) {
+            if (s == target) {
+                return prev;
+            }
+            prev = s;
+        }
+        return null;
+    }
+
+    /**
+     * Shows a dialog for a mid-climb entity to choose climbing action this turn. Uses the entity's current
+     * position/facing to derive the climb target.
+     */
+    private ClimbingChoiceDialog.ClimbingOption showContinueClimbingDialog(Mek mek) {
+        return showClimbingLevelDialog(mek, true, null);
+    }
+
+    /**
+     * Shows a dialog for an entity starting a new climb to choose climbing action. The {@code climbingStep} is the
+     * path's climbing FORWARDS step — its source/destination is used instead of the entity's current position/facing,
+     * which can be wrong if the path walked or turned before reaching the cliff.
+     */
+    private ClimbingChoiceDialog.ClimbingOption showStartClimbingDialog(Mek mek,
+                                                                        @Nullable MoveStep climbingStep) {
+        return showClimbingLevelDialog(mek, false, climbingStep);
+    }
+
+    /**
+     * Shows a climbing level chooser dialog (TO:AR p.20).
+     *
+     * @param mek            the climbing Mek
+     * @param isContinuation true if continuing a multi-turn climb, false if starting fresh
+     * @param climbingStep   for a fresh climb, the path's climbing step (used to derive source/target hexes when the
+     *                       path walks or turns before climbing); may be null to fall back to entity-derived
+     *                       position/facing (the continuation case)
+     * @return the chosen option, or null if cancelled / no levels remain
+     */
+    private ClimbingChoiceDialog.ClimbingOption showClimbingLevelDialog(Mek mek,
+                                                                        boolean isContinuation,
+                                                                        @Nullable MoveStep climbingStep) {
+        LOGGER.debug("[CLIMB-TRACE] showClimbingLevelDialog: entity={}, isContinuation={}, " +
+                     "position={}, elevation={}, facing={}, climbingStep={}",
+                     mek.getDisplayName(), isContinuation, mek.getPosition(), mek.getElevation(), mek.getFacing(),
+                     (climbingStep != null) ? climbingStep.getPosition() : "null");
+        int costPerLevel = ClimbingHelper.getClimbingMPCostPerLevel(mek);
+        int walkMP = mek.getWalkMP();
+        int currentElevation = mek.getElevation();
+
+        // Determine the climb's source and target hexes. For a fresh climb (climbingStep != null) the path
+        // tells us where the climb actually starts and ends — the entity's pre-path position/facing is
+        // unreliable when the player walked or turned before the climb. For continuation, the entity itself
+        // is the source and the hex it faces is the target.
+        Coords sourceCoords;
+        int sourceElevation;
+        Coords targetCoords;
+        if (climbingStep != null) {
+            targetCoords = climbingStep.getPosition();
+            // Predecessor step holds the position the mek climbs FROM. If there's no predecessor (climb is
+            // the first step), the entity's current pose is the source.
+            MoveStep prevStep = (cmd != null) ? findPreviousStep(climbingStep) : null;
+            sourceCoords = (prevStep != null) ? prevStep.getPosition() : mek.getPosition();
+            sourceElevation = (prevStep != null) ? prevStep.getElevation() : mek.getElevation();
+        } else {
+            sourceCoords = mek.getPosition();
+            sourceElevation = currentElevation;
+            targetCoords = sourceCoords.translated(mek.getFacing());
+        }
+        Hex targetHex = game.getBoard(mek).getHex(targetCoords);
+        Hex currentHex = game.getBoard(mek).getHex(sourceCoords);
+
+        if ((targetHex == null) || (currentHex == null)) {
+            return null;
+        }
+
+        // Use the top of whatever climbable feature is in the target hex — building roof OR
+        // bridge surface — as the climb destination. Centralized in ClimbingHelper so both
+        // fresh-climb and continuation dialogs agree on what "destination level" means.
+        int targetLevel = ClimbingHelper.getClimbDestinationLevel(targetHex);
+        int currentAbsolute = currentHex.getLevel() + sourceElevation;
+        int totalLevelsRemaining = targetLevel - currentAbsolute;
+
+        LOGGER.debug("[CLIMB-TRACE] showClimbingLevelDialog: sourceCoords={}, sourceElevation={}, "
+                     + "targetLevel={}, currentAbsolute={}, totalLevelsRemaining={}, targetHex={}, isBuilding={}",
+                     sourceCoords, sourceElevation, targetLevel, currentAbsolute, totalLevelsRemaining,
+                     targetCoords, targetHex.containsTerrain(Terrains.BUILDING));
+
+        if (totalLevelsRemaining <= 0) {
+            LOGGER.debug("[CLIMB-TRACE] showClimbingLevelDialog: no levels remaining, returning null");
+            return null;
+        }
+
+        boolean isBuilding = targetHex.containsTerrain(Terrains.BUILDING);
+
+        // Calculate available MP for climbing. For a fresh start the path may walk and/or
+        // turn before the climbing step — those steps already consumed MP, and we can't
+        // assume the climb gets the full walk MP. The previous step's mpUsed captures
+        // everything spent up to and including entry into the climb hex (one base MP).
+        // For continuation (no climbingStep), the unit hasn't moved yet this turn so the
+        // legacy walkMP - 1 is correct.
+        int mpAlreadyUsed;
+        if (climbingStep != null) {
+            MoveStep prevForBudget = findPreviousStep(climbingStep);
+            mpAlreadyUsed = (prevForBudget != null) ? prevForBudget.getMpUsed() : 1;
+        } else {
+            mpAlreadyUsed = 1;
+        }
+        int availableMP = Math.max(0, walkMP - mpAlreadyUsed);
+        int maxAffordableLevels = availableMP / costPerLevel;
+        int maxLevels = Math.min(totalLevelsRemaining, maxAffordableLevels);
+        if ((maxLevels <= 0) && !isContinuation) {
+            // Fresh climb but the path's walk/turn ate all the MP — no level is affordable.
+            // Skip the dialog rather than showing an empty list, but surface a toast so the
+            // player knows the click on the cliff hex had no effect (otherwise it looks
+            // like the path silently truncates).
+            LOGGER.debug("[CLIMB-TRACE] showClimbingLevelDialog: no MP left for climbing "
+                         + "(walkMP={}, mpAlreadyUsed={}), returning null",
+                         walkMP, mpAlreadyUsed);
+            clientgui.addToast(ToastLevel.WARNING,
+                               Messages.getString("MovementDisplay.ClimbingDialog.noMpToast",
+                                                  mek.getDisplayName(), mpAlreadyUsed, walkMP, costPerLevel),
+                               mek);
+            return null;
+        }
+
+        // Build the dialog header message
+        String messageKey;
+        String headerMessage;
+        if (isContinuation) {
+            messageKey = isBuilding
+                         ? "MovementDisplay.ClimbingDialog.continueBuilding"
+                         : "MovementDisplay.ClimbingDialog.continueCliff";
+            headerMessage = Messages.getString(messageKey,
+                                               mek.getDisplayName(), currentElevation, totalLevelsRemaining,
+                                               costPerLevel, availableMP);
+        } else {
+            messageKey = isBuilding
+                         ? "MovementDisplay.ClimbingDialog.startBuilding"
+                         : "MovementDisplay.ClimbingDialog.startCliff";
+            headerMessage = Messages.getString(messageKey,
+                                               mek.getDisplayName(), totalLevelsRemaining,
+                                               costPerLevel, availableMP);
+        }
+
+        // Calculate PSR info for climbing
+        int basePiloting = mek.getCrew().getPiloting();
+        int climbPsrTarget = basePiloting + ClimbingHelper.getClimbingRollModifier(mek);
+
+        // Build climbing options
+        List<ClimbingChoiceDialog.ClimbingOption> climbingOptions = new ArrayList<>();
+        for (int i = 1; i <= maxLevels; i++) {
+            int cost = i * costPerLevel;
+            String baseLabel = (i == 1)
+                               ? Messages.getString("MovementDisplay.ClimbingDialog.levelOption", i, cost)
+                               : Messages.getString("MovementDisplay.ClimbingDialog.levelsOption", i, cost);
+            String label = baseLabel + " - PSR " + climbPsrTarget + "+ per level";
+            climbingOptions.add(new ClimbingChoiceDialog.ClimbingOption(i, cost, label,
+                                                                        ClimbingChoiceDialog.ClimbingActionType.CLIMB_UP));
+        }
+        // Climb Down: controlled descent at the same MP cost and PSRs as climbing up
+        // (TO:AR p.20). Available whenever there's anywhere to descend — including the
+        // underwater portion of a cliff/bridge face in water hexes, capped at the hex floor
+        // (water bottom for water, basement floor for basement).
+        int currentHexFloorRelativeForDescent = currentHex.floor() - currentHex.getLevel();
+        int descendableLevels = currentElevation - currentHexFloorRelativeForDescent;
+        if (isContinuation && (descendableLevels > 0)) {
+            int maxDescend = Math.min(descendableLevels, maxAffordableLevels);
+            for (int i = 1; i <= maxDescend; i++) {
+                int cost = i * costPerLevel;
+                String baseLabel = (i == 1)
+                                   ? Messages.getString("MovementDisplay.ClimbingDialog.descendOption", i, cost)
+                                   : Messages.getString("MovementDisplay.ClimbingDialog.descendOptions", i, cost);
+                String label = baseLabel + " - PSR " + climbPsrTarget + "+ per level";
+                climbingOptions.add(new ClimbingChoiceDialog.ClimbingOption(i, cost, label,
+                                                                            ClimbingChoiceDialog.ClimbingActionType.CLIMB_DOWN));
+            }
+        }
+        // Dangle-and-Drop: available mid-climb or mid-dangle with 2 functional arms
+        // (TO:AR p.20). Allows controlled descent from any climbing/dangling position,
+        // including the underwater portion of a cliff/bridge face when there's water below.
+        if (isContinuation && (descendableLevels > 0) && ClimbingHelper.canDangle(mek)) {
+            int dangleLevels = Math.min(ClimbingHelper.DANGLE_LEVELS_PER_TURN, descendableLevels);
+            climbingOptions.add(new ClimbingChoiceDialog.ClimbingOption(dangleLevels, 0,
+                                                                        Messages.getString(
+                                                                                "MovementDisplay.ClimbingDialog.dangleOption",
+                                                                                dangleLevels) + " - no PSR",
+                                                                        ClimbingChoiceDialog.ClimbingActionType.DANGLE_DOWN));
+        }
+        // Drop option: available from any climbing or dangling position (TO:AR p.20).
+        // From dangling: PSR modifiers reduced by 2. From climbing: standard leaping modifiers.
+        // Also offered when clinging at water surface (elev 0 in a hex with water/basement
+        // below) — the Mek can't grip the underwater portion to "climb down" further, so the
+        // only way down is to let go and sink the rest of the way (no fall PSR since the
+        // water cushions the descent, just the in-water sink).
+        int currentHexFloorRelative = currentHex.floor() - currentHex.getLevel();
+        boolean canDrop = currentElevation > currentHexFloorRelative;
+        if (isContinuation && canDrop && (walkMP >= ClimbingHelper.DROP_MP_COST)) {
+            // Dry portion of the drop: only the levels above the hex surface incur PSRs.
+            // Levels below the surface are sinking through water/basement — no fall damage.
+            int dryDropDistance = Math.max(0, currentElevation);
+            int totalDropDistance = currentElevation - currentHexFloorRelative;
+            int modReduction = mek.isDangling() ? ClimbingHelper.DANGLE_LEVELS_PER_TURN : 0;
+            int effectiveDrop = Math.max(0, dryDropDistance - modReduction);
+            int legTarget = basePiloting + (2 * effectiveDrop);
+            int fallTarget = basePiloting + effectiveDrop;
+            String dropLabel = Messages.getString("MovementDisplay.ClimbingDialog.dropOption",
+                                                  ClimbingHelper.DROP_MP_COST)
+                               + ((effectiveDrop > 0)
+                                  ? " - Leg PSR " + legTarget + "+, Fall PSR " + fallTarget + "+"
+                                  : " - sink to floor (no PSR)");
+            climbingOptions.add(new ClimbingChoiceDialog.ClimbingOption(totalDropDistance,
+                                                                        ClimbingHelper.DROP_MP_COST, dropLabel,
+                                                                        ClimbingChoiceDialog.ClimbingActionType.DROP));
+        }
+        if (isContinuation) {
+            climbingOptions.add(new ClimbingChoiceDialog.ClimbingOption(0, 0,
+                                                                        Messages.getString(
+                                                                                "MovementDisplay.ClimbingDialog.clingOption"),
+                                                                        ClimbingChoiceDialog.ClimbingActionType.CLING));
+        }
+
+        // Show the dialog
+        ClimbingChoiceDialog dialog = new ClimbingChoiceDialog(
+                clientgui.getFrame(), headerMessage, climbingOptions);
+        dialog.setVisible(true);
+
+        ClimbingChoiceDialog.ClimbingOption chosen = dialog.getFirstChoice();
+        if (chosen == null) {
+            // Dialog cancelled (Esc)
+            return null;
+        }
+
+        return chosen;
+    }
+
+    private void updateClimbModeButtonText() {
+        boolean climbModeOn = (cmd != null) ? cmd.getFinalClimbMode()
+                                            : (currentEntity() != null && currentEntity().climbMode());
+        String baseLabel = climbModeOn
+                           ? Messages.getString("MovementDisplay.moveClimbModeOn")
+                           : Messages.getString("MovementDisplay.moveClimbModeOff");
+        ClimbModeContext context = computeClimbModeContext(climbModeOn);
+        String label;
+        if (context.fullLabel() != null) {
+            label = context.fullLabel();
+        } else if (context.suffix() != null) {
+            label = baseLabel + " " + context.suffix();
+        } else {
+            label = baseLabel;
+        }
+        getBtn(MoveCommand.MOVE_CLIMB_MODE).setText(label);
+        getBtn(MoveCommand.MOVE_CLIMB_MODE).setToolTipText(context.tooltip());
+    }
+
+    /**
+     * Climb-mode button context, used to give the player at-a-glance feedback about what the Climbing / Move Thru
+     * toggle actually does in their current situation.
+     *
+     * @param suffix    short label appended to the base "Climbing" / "Move Thru" button text, or null if no climbable
+     *                  terrain
+     * @param fullLabel when non-null, replaces the base + suffix label entirely — used for contexts where an
+     *                  action-style label ("Move onto Bridge") reads better than the mode + tag pattern ("Climbing
+     *                  Bridge")
+     * @param tooltip   HTML tooltip describing the toggle's current effect
+     */
+    private record ClimbModeContext(@Nullable String suffix,
+                                    @Nullable String fullLabel,
+                                    String tooltip) {
+
+    }
+
+    /**
+     * Inspects the entity's current/pending position and facing to determine what the Climb Mode toggle currently
+     * controls. Used by {@link #updateClimbModeButtonText()} to produce a context-aware button label and tooltip.
+     */
+    private ClimbModeContext computeClimbModeContext(boolean climbModeOn) {
+        Entity entity = currentEntity();
+        if (entity == null) {
+            return new ClimbModeContext(null, null, Messages.getString("MovementDisplay.climbModeTip.none"));
+        }
+        // For WiGE movement the toggle means Keep Elevation / Follow Terrain, whatever terrain is nearby
+        EntityMovementMode pathMovementMode = (cmd != null) ? cmd.getFinalConversionMode()
+                                                            : entity.getMovementMode();
+        if (pathMovementMode == EntityMovementMode.WIGE) {
+            String wigeLabel = climbModeOn
+                               ? Messages.getString("MovementDisplay.climbModeBtn.wigeKeepElevation")
+                               : Messages.getString("MovementDisplay.climbModeBtn.wigeFollowTerrain");
+            return new ClimbModeContext(null, wigeLabel, Messages.getString("MovementDisplay.climbModeTip.wige"));
+        }
+        // Use end-of-path position/facing if a path is being plotted, else the entity's current state.
+        Coords curPos = entity.getPosition();
+        int curFacing = entity.getFacing();
+        int curElevation = entity.getElevation();
+        if ((cmd != null) && (cmd.getLastStep() != null)) {
+            curPos = cmd.getLastStep().getPosition();
+            curFacing = cmd.getLastStep().getFacing();
+            curElevation = cmd.getLastStep().getElevation();
+        }
+        if (curPos == null) {
+            return new ClimbModeContext(null, null, Messages.getString("MovementDisplay.climbModeTip.none"));
+        }
+        // Tooltip text branches on game-option state — the climbing rule actually changes what
+        // each mode does. Leaping matters for the at-edge case (no climb dialog, but leaping
+        // still gates the fall-vs-illegal behaviour).
+        boolean tacOpsClimbing = game.getOptions()
+                                     .booleanOption(OptionsConstants.ADVANCED_GROUND_MOVEMENT_TAC_OPS_CLIMBING);
+        boolean tacOpsLeaping = game.getOptions()
+                                    .booleanOption(OptionsConstants.ADVANCED_GROUND_MOVEMENT_TAC_OPS_LEAPING);
+        Hex curHex = game.getBoard(entity).getHex(curPos);
+        Coords frontPos = curPos.translated(curFacing);
+        Hex frontHex = game.getBoard(entity).getHex(frontPos);
+        // Bridge in current or front hex: toggle controls on-top vs underneath.
+        boolean bridgeHere = (curHex != null) && curHex.containsTerrain(Terrains.BRIDGE);
+        boolean bridgeFront = (frontHex != null) && frontHex.containsTerrain(Terrains.BRIDGE);
+        if (bridgeHere || bridgeFront) {
+            String bridgeTipKey = tacOpsClimbing
+                                  ? "MovementDisplay.climbModeTip.bridge"
+                                  : "MovementDisplay.climbModeTip.bridge.standard";
+            // Bridge gets an action-style label override — "Move onto Bridge" / "Move under
+            // Bridge" reads more clearly than "Climbing Bridge" / "Move Thru Bridge" because
+            // it tells the player which physical level the current toggle puts them at.
+            String bridgeBtn = climbModeOn
+                               ? Messages.getString("MovementDisplay.climbModeBtn.bridgeOnto")
+                               : Messages.getString("MovementDisplay.climbModeBtn.bridgeUnder");
+            return new ClimbModeContext(Messages.getString("MovementDisplay.climbModeCtx.bridge"),
+                                        bridgeBtn, Messages.getString(bridgeTipKey));
+        }
+        if (frontHex != null) {
+            int curAlt = ((curHex != null) ? curHex.getLevel() : 0) + curElevation;
+            int frontTopAlt = frontHex.getLevel();
+            if (frontHex.containsTerrain(Terrains.BUILDING)) {
+                frontTopAlt += frontHex.terrainLevel(Terrains.BLDG_ELEV);
+            }
+            int diff = frontTopAlt - curAlt;
+            // Climbing UP: front hex is 3+ levels higher. With TacOps Climbing ON the climb is
+            // possible; with it OFF the step is illegal in either mode.
+            if (diff >= ClimbingHelper.MIN_CLIMBING_LEVELS) {
+                boolean isBuilding = frontHex.containsTerrain(Terrains.BUILDING);
+                String suffixKey = isBuilding
+                                   ? "MovementDisplay.climbModeCtx.upBuilding"
+                                   : "MovementDisplay.climbModeCtx.upCliff";
+                String tipKey;
+                if (tacOpsClimbing) {
+                    tipKey = isBuilding
+                             ? "MovementDisplay.climbModeTip.upBuilding"
+                             : "MovementDisplay.climbModeTip.upCliff";
+                } else {
+                    tipKey = isBuilding
+                             ? "MovementDisplay.climbModeTip.upBuilding.standard"
+                             : "MovementDisplay.climbModeTip.upCliff.standard";
+                }
+                return new ClimbModeContext(Messages.getString(suffixKey), null,
+                                            Messages.getString(tipKey, diff));
+            }
+            // At edge of a 3+ level drop: with TacOps Climbing ON the descent dialog fires;
+            // with it OFF, behaviour depends on TacOps Leaping (leap-with-fall-PSRs vs illegal).
+            if (-diff >= ClimbingHelper.MIN_CLIMBING_LEVELS) {
+                String tipKey;
+                if (tacOpsClimbing) {
+                    tipKey = "MovementDisplay.climbModeTip.atEdge";
+                } else if (tacOpsLeaping) {
+                    tipKey = "MovementDisplay.climbModeTip.atEdge.leaping";
+                } else {
+                    tipKey = "MovementDisplay.climbModeTip.atEdge.standardIllegal";
+                }
+                return new ClimbModeContext(Messages.getString("MovementDisplay.climbModeCtx.atEdge"), null,
+                                            Messages.getString(tipKey, -diff));
+            }
+            // Building adjacent (small one): toggle controls roof vs walk-through. Works in
+            // both rule modes since the step is within normal max elevation change.
+            if (frontHex.containsTerrain(Terrains.BUILDING)
+                || ((curHex != null) && curHex.containsTerrain(Terrains.BUILDING))) {
+                return new ClimbModeContext(Messages.getString("MovementDisplay.climbModeCtx.building"), null,
+                                            Messages.getString("MovementDisplay.climbModeTip.building"));
+            }
+        }
+        return new ClimbModeContext(null, null, Messages.getString("MovementDisplay.climbModeTip.none"));
     }
 
     private void updateManeuverButton() {
         final Entity currentEntity = currentEntity();
 
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
@@ -2962,7 +4800,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             setManeuverEnabled(false);
         }
 
-        setManeuverEnabled((null == cmd) || !cmd.contains(MoveStepType.MANEUVER));
+        setManeuverEnabled((cmd == null) || !cmd.contains(MoveStepType.MANEUVER));
     }
 
     private void updateStrafeButton() {
@@ -2986,10 +4824,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
 
         if (currentEntity().isBomber()
-              && ((currentEntity() instanceof LandAirMek)
-              || game.getOptions()
-              .booleanOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_VTOL_ATTACKS))
-              && ((IBomber) currentEntity()).getBombPoints() > 0) {
+            && ((currentEntity() instanceof LandAirMek)
+                || game.getOptions()
+                       .booleanOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_VTOL_ATTACKS))
+            && ((IBomber) currentEntity()).getBombPoints() > 0) {
             setBombEnabled(true);
         }
     }
@@ -3006,19 +4844,21 @@ public class MovementDisplay extends ActionPhaseDisplay {
         updateDropCargoButton();
     }
 
-    /** Updates the status of the "pickup cargo" button */
+    /**
+     * Updates the status of the "pickup cargo" button
+     */
     private void updatePickupCargoButton() {
         final Entity currentEntity = currentEntity();
         // there has to be an entity, objects are on the ground,
         // the entity can pick them up
         if ((currentEntity == null) ||
-              ((game.getGroundObjects(finalPosition(), currentEntity).isEmpty())
-                    && (game.getEntitiesVector(finalPosition())
-                    .stream()
-                    .filter(currentEntity::canPickupCarryableObject)
-                    .toList()
-                    .isEmpty())) ||
-              ((cmd.getLastStep() != null) && (cmd.getLastStep().getType() == MoveStepType.PICKUP_CARGO))) {
+            ((game.getGroundObjects(finalPosition(), currentEntity).isEmpty())
+             && (game.getEntitiesVector(finalPosition())
+                     .stream()
+                     .filter(currentEntity::canPickupCarryableObject)
+                     .toList()
+                     .isEmpty())) ||
+            ((cmd.getLastStep() != null) && (cmd.getLastStep().getType() == MoveStepType.PICKUP_CARGO))) {
             setPickupCargoEnabled(false);
             return;
         }
@@ -3026,17 +4866,19 @@ public class MovementDisplay extends ActionPhaseDisplay {
         setPickupCargoEnabled(true);
     }
 
-    /** Updates the status of the "drop cargo" button */
+    /**
+     * Updates the status of the "drop cargo" button
+     */
     private void updateDropCargoButton() {
         final Entity currentlySelectedEntity = currentEntity();
         // there has to be an entity, objects are on the ground, the entity can pick them up
         if ((currentlySelectedEntity == null)
-              || (currentlySelectedEntity.getCarriedObjects().isEmpty()
-              && currentlySelectedEntity.getTransports()
-              .stream()
-              .filter(t -> t instanceof ExternalCargo)
-              .flatMap(t -> ((ExternalCargo) t).getCarryables().stream())
-              .toList().isEmpty())) {
+            || (currentlySelectedEntity.getCarriedObjects().isEmpty()
+                && currentlySelectedEntity.getTransports()
+                                          .stream()
+                                          .filter(t -> t instanceof ExternalCargo)
+                                          .flatMap(t -> t.getCarryables().stream())
+                                          .toList().isEmpty())) {
             setDropCargoEnabled(false);
             return;
         }
@@ -3044,72 +4886,151 @@ public class MovementDisplay extends ActionPhaseDisplay {
         setDropCargoEnabled(true);
     }
 
-    /** Updates the status of the Load button. */
+    /**
+     * Updates the status of the Load button.
+     */
     private void updateLoadButton() {
         final Entity currentEntity = currentEntity();
-        if ((currentEntity == null) || (currentEntity.getWalkMP() <= 0 && !currentEntity.isAerospace()) || (currentEntity.isAerospace() && currentEntity.isAirborne())) {
+        if (currentEntity == null) {
+            setLoadEnabled(false);
+            return;
+        }
+        if (!currentEntity.isDeployed() || (currentEntity.getWalkMP() <= 0 && !currentEntity.isAerospace()) || (
+                currentEntity.isAerospace() && currentEntity.isAirborne())) {
             setLoadEnabled(false);
             return;
         }
 
         // Different vehicles can load from different areas
-        Vector<Entity> candidates = new Vector<Entity>();
-        for (Coords coords: Compute.getLoadableCoords(currentEntity, finalPosition(), finalBoardId())) {
+        Vector<Entity> candidates = new Vector<>();
+        for (Coords coords : Compute.getLoadableCoords(currentEntity, finalPosition(), finalBoardId())) {
             candidates.addAll(game.getEntitiesVector(coords, finalBoardId()));
         }
 
-        final boolean canLoad = candidates
-              .stream()
-              .filter(other -> !currentEntity.canTow(other.getId()))
-              .filter(Entity::isLoadableThisTurn)
-              .anyMatch(other -> currentEntity.canLoad(other, true, cmd.getFinalElevation()) &&
-                    other.getTargetBay() == UNSET_BAY);
+        boolean canLoad = false;
+        for (Entity other : candidates) {
+            if (currentEntity.canTow(other.getId()) || !other.isLoadableThisTurn()) {
+                continue;
+            }
+            // VTOLs, fighters and small craft board a grounded carrier only by crane (TW p.87, p.90)
+            if (CraneRules.mustBoardByCrane(currentEntity, other)) {
+                continue;
+            }
+            if (currentEntity.canLoad(other, true, cmd.getFinalElevation()) && (other.getTargetBay() == UNSET_BAY)) {
+                canLoad = true;
+                break;
+            }
+        }
         setLoadEnabled(canLoad);
     }
 
-    /** Updates the status of the Unload button. */
+    /**
+     * Updates the status of the Unload button.
+     */
     private void updateUnloadButton() {
         final Entity currentEntity = currentEntity();
         if (currentEntity == null) {
+            setLoadEnabled(false);
+            return;
+        }
+        if (!currentEntity.isDeployed()) {
             setUnloadEnabled(false);
             return;
         }
 
+        setUnloadButtonLabel(MoveCommand.MOVE_UNLOAD.getCmd());
         if ((currentEntity instanceof SmallCraft) || currentEntity.isSupportVehicle()) {
-            setUnloadEnabled(!unloadableUnits.isEmpty() && !currentEntity.isAirborne());
+            // A grounded carrier's Unload also offers the units only its cranes can unload (TW p.91), and the units
+            // the cranes are already unloading, so that work can be stopped
+            boolean hasUnitToUnload = !unloadableUnits.isEmpty() || !craneUnloadChoices(currentEntity).isEmpty();
+            if (isCarrierAirborneAtEndOfPath(currentEntity)) {
+                // A support VTOL or WiGE that has not landed lets only jump and VTOL infantry out (TW p.225)
+                hasUnitToUnload = hasAirborneDismountableUnit(currentEntity);
+            }
+            boolean hasUnitToStopUnloading = !craneStopUnloadingChoices(currentEntity).isEmpty();
+            if (hasUnitToStopUnloading && !hasUnitToUnload) {
+                // Nothing to unload, only crane unloading to stop: the button says so, as Mount reads Stop Loading
+                setUnloadButtonLabel("moveStopUnloadingByCrane");
+                LOGGER.debug("[Crane] {}: Unload button reads Stop Unloading", currentEntity.getDisplayName());
+            }
+            setUnloadEnabled((hasUnitToUnload || hasUnitToStopUnloading) && !currentEntity.isAirborne());
             return;
         }
 
         final boolean legalGear = ((gear == GEAR_LAND) ||
-              (gear == GEAR_TURN) ||
-              (gear == GEAR_BACKUP) ||
-              (gear == GEAR_JUMP));
+                                   (gear == GEAR_TURN) ||
+                                   (gear == GEAR_BACKUP) ||
+                                   (gear == GEAR_JUMP));
         final int unloadEl = cmd.getFinalElevation();
         final Hex hex = game.getBoard(currentEntity).getHex(cmd.getFinalCoords());
         boolean canUnloadHere = false;
 
         // A unit that has somehow exited the map is assumed to be unable to unload
-        if (isFinalPositionOnBoard()) {
+        if (isFinalPositionOnBoard() && isCarrierAirborneAtEndOfPath(currentEntity)) {
+            // A VTOL or WiGE that has not landed lets only jump and VTOL infantry out (TW p.225, errata v12.0)
+            canUnloadHere = hasAirborneDismountableUnit(currentEntity);
+        } else if (isFinalPositionOnBoard()) {
             canUnloadHere = unloadableUnits.stream()
-                  .anyMatch(en -> en.isElevationValid(unloadEl, hex) || (en.getJumpMP() > 0));
+                                           .anyMatch(en -> en.isElevationValid(unloadEl, hex) || (en.getJumpMP() > 0));
             // Zip lines, TO pg 219
-            if (game.getOptions().booleanOption(ADVANCED_GROUND_MOVEMENT_TAC_OPS_ZIPLINES) && (currentEntity instanceof VTOL)) {
+            if (game.getOptions().booleanOption(ADVANCED_GROUND_MOVEMENT_TAC_OPS_ZIPLINES)
+                && (currentEntity instanceof VTOL)) {
                 canUnloadHere |= unloadableUnits.stream()
-                      .filter(Entity::isInfantry)
-                      .anyMatch(en -> !((Infantry) en).isMechanized());
+                                                .filter(Entity::isInfantry)
+                                                .anyMatch(en -> !((Infantry) en).isMechanized());
             }
             // Glider wings allow infantry to exit VTOLs as if jump infantry (IO p.85)
             if (currentEntity instanceof VTOL) {
                 canUnloadHere |= unloadableUnits.stream()
-                      .filter(Entity::isInfantry)
-                      .anyMatch(en -> ((Infantry) en).canExitVTOLWithGliderWings());
+                                                .filter(Entity::isInfantry)
+                                                .anyMatch(en -> ((Infantry) en).canExitVTOLWithGliderWings());
             }
         }
         setUnloadEnabled(legalGear && canUnloadHere && !unloadableUnits.isEmpty());
     }
 
+    /**
+     * Checks whether the current unit is a VTOL or WiGE that is still airborne at the end of its planned path, so only
+     * jump and VTOL infantry may leave it (TW p.225, errata v12.0).
+     *
+     * @param carrier the unit that would unload
+     *
+     * @return {@code true} if the carrier has not landed at the end of its path
+     */
+    private boolean isCarrierAirborneAtEndOfPath(Entity carrier) {
+        if ((cmd == null) || (cmd.getFinalCoords() == null)) {
+            return false;
+        }
+        Hex hex = game.getBoard(carrier).getHex(cmd.getFinalCoords());
+        return AirborneDismountRules.isCarrierAirborne(carrier, hex, cmd.getFinalElevation());
+    }
+
+    /**
+     * Checks whether any carried unit may leave the airborne carrier (TW p.225, errata v12.0).
+     *
+     * @param carrier the airborne VTOL or WiGE
+     *
+     * @return {@code true} if at least one unit may dismount
+     */
+    private boolean hasAirborneDismountableUnit(Entity carrier) {
+        for (Entity passenger : unloadableUnits) {
+            if (AirborneDismountRules.canDismountFromAirborneCarrier(game, carrier, passenger)) {
+                LOGGER.debug("[Airborne dismount] {} may leave airborne {}", passenger.getDisplayName(),
+                      carrier.getDisplayName());
+                return true;
+            }
+        }
+        LOGGER.debug("[Airborne dismount] no unit may leave airborne {}", carrier.getDisplayName());
+        return false;
+    }
+
     private void updateMountButton() {
         final Entity movingEntity = currentEntity();
+        if ((movingEntity != null) && CraneRules.isCraneOnlyUnit(movingEntity)) {
+            updateLoadByCraneButton(movingEntity);
+            return;
+        }
+        setMountButtonLabel(MoveCommand.MOVE_MOUNT.getCmd());
         if ((movingEntity == null) || (movingEntity instanceof SmallCraft)) {
             setMountEnabled(false);
             return;
@@ -3118,41 +5039,266 @@ public class MovementDisplay extends ActionPhaseDisplay {
         final Coords pos = finalPosition();
         int elev = movingEntity.getElevation();
         int mpUsed = movingEntity.mpUsed;
-        if (null != cmd) {
+        if (cmd != null) {
             elev = cmd.getFinalElevation();
             mpUsed = cmd.getMpUsed();
         }
-        final boolean canMount = isFinalPositionOnBoard() &&
-              !movingEntity.isAirborne() &&
-              (mpUsed <= Math.ceil(movingEntity.getWalkMP() / 2.0)) &&
+        final boolean hasMountableUnit = isFinalPositionOnBoard() &&
               !Compute.getMountableUnits(movingEntity, pos, finalBoardId(),
                     elev + game.getBoard(movingEntity).getHex(pos).getLevel(),
                     game).isEmpty();
+        // Same rule the MOUNT step enforces on the path, so the button only lights when the mount would be legal
+        final boolean isJumping = (cmd != null) && cmd.isJumping();
+        final MountPathHelper.MountRestriction restriction = MountPathHelper.mountRestriction(movingEntity,
+              movingEntity.getWalkMP(), mpUsed, isJumping);
+        final boolean canMount = hasMountableUnit &&
+              !movingEntity.isAirborne() &&
+              (restriction == MountPathHelper.MountRestriction.NONE);
+        if (hasMountableUnit) {
+            // Only logged next to a transport, when the player expects the button, so the log is not flooded
+            LOGGER.debug("[Mount] {}: Mount button {} (MP used {} of Walking MP {}, jumping {}, restriction {})",
+                  movingEntity.getDisplayName(), canMount ? "enabled" : "disabled", mpUsed,
+                  movingEntity.getWalkMP(), isJumping, restriction);
+        }
         setMountEnabled(canMount);
+    }
+
+    /**
+     * VTOLs, fighters and small craft cannot mount under their own power (TW p.90), so for them the Mount button reads
+     * Load by Crane. Declaring it must be the unit's only action this turn.
+     */
+    private void updateLoadByCraneButton(Entity unit) {
+        final boolean hasPlottedMove = (cmd != null) && (cmd.length() > 0);
+        SmallCraft waitingForCarrier = CraneRules.findCarrierWorkingOn(unit.getId(), game);
+        if (waitingForCarrier != null) {
+            // Already waiting for a carrier's cranes, so the button offers to stop waiting
+            setMountButtonLabel("moveStopLoadingByCrane");
+            LOGGER.debug("[Crane] {}: Mount button reads Stop Loading, {} (waiting for {})", unit.getDisplayName(),
+                  hasPlottedMove ? "disabled" : "enabled", waitingForCarrier.getDisplayName());
+            setMountEnabled(!hasPlottedMove);
+            return;
+        }
+        setMountButtonLabel("moveLoadByCrane");
+        boolean canLoadByCrane = false;
+        if (!hasPlottedMove) {
+            canLoadByCrane = !CraneRules.carriersInReach(unit, game).isEmpty();
+            LOGGER.debug("[Crane] {}: Mount button reads Load by Crane, {} (carrier in reach {})",
+                  unit.getDisplayName(), canLoadByCrane ? "enabled" : "disabled", canLoadByCrane);
+        }
+        setMountEnabled(canLoadByCrane);
+    }
+
+    /**
+     * Labels the Mount button, which reads Load by Crane or Stop Loading for units only a crane can load.
+     *
+     * @param command the message key of the label, without the "MovementDisplay." prefix
+     */
+    private void setMountButtonLabel(String command) {
+        getBtn(MoveCommand.MOVE_MOUNT).setText(Messages.getString("MovementDisplay." + command));
+        getBtn(MoveCommand.MOVE_MOUNT).setToolTipText(
+              createToolTip(command, "MovementDisplay.", MoveCommand.MOVE_MOUNT.getHotKeyDesc()));
+    }
+
+    /**
+     * Lists the carried units the cranes could unload right now. Crane unloading needs a grounded carrier and must be
+     * its only action this turn (TW p.91).
+     *
+     * @param carrier the selected unit
+     *
+     * @return the units only the cranes can unload, or an empty list when the selected unit cannot use cranes now
+     */
+    private List<Entity> craneUnloadChoices(@Nullable Entity carrier) {
+        if (!(carrier instanceof SmallCraft smallCraft)) {
+            return List.of();
+        }
+        List<Entity> craneUnits = CraneRules.craneUnloadableUnits(smallCraft);
+        if (craneUnits.isEmpty()) {
+            return List.of();
+        }
+        final boolean hasPlottedMove = (cmd != null) && (cmd.length() > 0);
+        final boolean isGrounded = CraneRules.isGroundedCarrier(smallCraft);
+        LOGGER.debug("[Crane] {}: Unload offers {} unit(s) by crane: {} (plotted move {}, grounded {})",
+              smallCraft.getDisplayName(), craneUnits.size(), !hasPlottedMove && isGrounded, hasPlottedMove,
+              isGrounded);
+        if (hasPlottedMove || !isGrounded) {
+            return List.of();
+        }
+        return craneUnits;
+    }
+
+    /**
+     * Lists the carried units the cranes are already unloading, which the player may choose to stop unloading.
+     *
+     * @param carrier the selected unit
+     *
+     * @return the units being unloaded by crane, or an empty list when the selected unit is not unloading any
+     */
+    private List<Entity> craneStopUnloadingChoices(@Nullable Entity carrier) {
+        List<Entity> unitsBeingUnloaded = new ArrayList<>();
+        if (!(carrier instanceof SmallCraft smallCraft)) {
+            return unitsBeingUnloaded;
+        }
+        for (Entity loadedUnit : smallCraft.getLoadedUnits()) {
+            CraneOperation operation = smallCraft.getCraneOperations().findFor(loadedUnit.getId());
+            if ((operation != null) && !operation.isLoading()) {
+                unitsBeingUnloaded.add(loadedUnit);
+            }
+        }
+        return unitsBeingUnloaded;
+    }
+
+    /**
+     * Starts crane unloading (TW p.91): highlights the hexes the cranes can reach so the player can click one. The
+     * facing is asked for after the click.
+     *
+     * @param carrier the grounded carrier doing the unloading
+     * @param unit    the carried unit only the cranes can unload
+     */
+    private void unloadByCrane(SmallCraft carrier, Entity unit) {
+        startUnloadHexSelection(carrier, unit, CraneRules.unloadPositions(carrier, unit, game));
+    }
+
+    /**
+     * Highlights the hexes a unit can be unloaded into from a grounded Small Craft or DropShip so the player can click
+     * one; the facing is asked for after the click. Used both for crane unloading and for units dismounting under their
+     * own power (TW p.91).
+     *
+     * @param carrier   the grounded carrier doing the unloading
+     * @param unit      the carried unit to unload
+     * @param positions the hexes the unit may be unloaded into
+     */
+    private void startUnloadHexSelection(SmallCraft carrier, Entity unit, List<Coords> positions) {
+        String logTag = CraneRules.isCraneOnlyUnit(unit) ? "[Crane]" : "[Mount]";
+        if (positions.isEmpty()) {
+            LOGGER.debug("{} {}: no hex to unload {} into", logTag, carrier.getDisplayName(), unit.getDisplayName());
+            clientgui.addToast(ToastLevel.ERROR, Messages.getString("MovementDisplay.NoPlaceToUnload.message"),
+                  carrier);
+            return;
+        }
+        unloadHexUnit = unit;
+        validUnloadHexes.clear();
+        validUnloadHexes.addAll(positions);
+        // Mark each hex on its own: the movement envelope outlines both edges of the band around a DropShip, which
+        // reads as two rings
+        clientgui.clearMovementEnvelope();
+        if (clientgui.getBoardView(carrier) instanceof BoardView boardView) {
+            for (Coords coords : validUnloadHexes) {
+                unloadTargetSprites.add(new CraneUnloadTargetSprite(boardView, coords, GUIP.getMoveDefaultColor()));
+            }
+            boardView.addSprites(unloadTargetSprites);
+        }
+        String selectHexKey = CraneRules.isCraneOnlyUnit(unit)
+              ? "MovementDisplay.CraneUnload.selectHex"
+              : "MovementDisplay.Dismount.selectHex";
+        setStatusBarText(Messages.getString(selectHexKey, unit.getShortName()));
+        LOGGER.debug("{} {}: choosing the hex to unload {} into from {}", logTag, carrier.getDisplayName(),
+              unit.getDisplayName(), positions);
+    }
+
+    /**
+     * Handles a board click while the player chooses the hex to unload a unit into. A click outside the highlighted
+     * hexes is ignored with a hint, so a stray click does not throw the choice away.
+     *
+     * @param clicked the clicked hex
+     */
+    private void handleUnloadHexClick(Coords clicked) {
+        Entity unit = unloadHexUnit;
+        if (!(currentEntity() instanceof SmallCraft carrier) || (unit == null)) {
+            cancelUnloadHexSelection();
+            return;
+        }
+        boolean byCrane = CraneRules.isCraneOnlyUnit(unit);
+        String logTag = byCrane ? "[Crane]" : "[Mount]";
+        if (!validUnloadHexes.contains(clicked)) {
+            LOGGER.debug("{} {}: ignoring click at {}, not a highlighted unload hex {}", logTag,
+                  carrier.getDisplayName(), clicked, validUnloadHexes);
+            String invalidHexMessage = byCrane
+                  ? Messages.getString("MovementDisplay.CraneUnload.invalidHex", carrier.getShortName())
+                  : Messages.getString("MovementDisplay.Dismount.invalidHex", unit.getShortName());
+            clientgui.addToast(ToastLevel.WARNING, invalidHexMessage, carrier);
+            return;
+        }
+        cancelUnloadHexSelection();
+        Integer facing = CraneCommandDialogs.chooseFacing(clientgui.getFrame(), unit);
+        if (facing == null) {
+            LOGGER.debug("{} {}: facing choice cancelled; not unloading {}", logTag, carrier.getDisplayName(),
+                  unit.getDisplayName());
+            return;
+        }
+        if (byCrane) {
+            LOGGER.debug("[Crane] {}: declaring Unload by Crane of {} into {} facing {}", carrier.getDisplayName(),
+                  unit.getDisplayName(), clicked, facing);
+            addStepToMovePath(MoveStepType.UNLOAD_BY_CRANE, unit, clicked,
+                  Map.of(MoveStep.CRANE_UNLOAD_FACING_KEY, facing));
+        } else {
+            LOGGER.debug("[Mount] {}: unloading {} into {} facing {}", carrier.getDisplayName(),
+                  unit.getDisplayName(), clicked, facing);
+            int length = cmd.length();
+            addStepToMovePath(MoveStepType.UNLOAD, unit, clicked, Map.of(MoveStep.UNLOAD_FACING_KEY, facing));
+            if (!((length == cmd.length()) || (cmd.getLastStepMovementType() == EntityMovementType.MOVE_ILLEGAL))) {
+                // Record the hashcode of the target hex temporarily, for filtering
+                unit.setTargetBay(clicked.hashCode());
+            }
+        }
+        // Small Craft and DropShips get extra unloading turns, so ready them now
+        ready();
+    }
+
+    /**
+     * Asks the player to confirm, then declares that the carrier stops unloading a unit, which stays aboard.
+     *
+     * @param carrier the carrier doing the unloading
+     * @param unit    the unit the cranes are unloading
+     */
+    private void stopCraneUnloading(SmallCraft carrier, Entity unit) {
+        int answer = JOptionPane.showConfirmDialog(clientgui.getFrame(),
+              Messages.getString("MovementDisplay.StopCraneUnloadingDialog.message", unit.getShortName(),
+                    carrier.getShortName()),
+              Messages.getString("MovementDisplay.StopCraneUnloadingDialog.title"),
+              JOptionPane.YES_NO_OPTION);
+        if (answer != JOptionPane.YES_OPTION) {
+            LOGGER.debug("[Crane] {}: kept unloading {}", carrier.getDisplayName(), unit.getDisplayName());
+            return;
+        }
+        LOGGER.debug("[Crane] {}: declaring Stop Unloading for {}", carrier.getDisplayName(), unit.getDisplayName());
+        addStepToMovePath(MoveStepType.STOP_CRANE_OPERATION, unit);
+        ready();
+    }
+
+    /** Ends the unloading hex choice and clears the highlighting. */
+    private void cancelUnloadHexSelection() {
+        unloadHexUnit = null;
+        validUnloadHexes.clear();
+        clientgui.boardViews().forEach(boardView -> boardView.removeSprites(unloadTargetSprites));
+        unloadTargetSprites.clear();
+        clientgui.clearMovementEnvelope();
     }
 
     /** Updates the status of the Tow and Disconnect buttons. */
     private void updateTowingButtons() {
         final Entity currentEntity = currentEntity();
-        if ((currentEntity == null) || (currentEntity instanceof SmallCraft)) {
+        if ((currentEntity == null) || (currentEntity instanceof SmallCraft) || currentEntity.getPosition() == null) {
             setTowEnabled(false);
             setDisconnectEnabled(false);
             return;
         }
 
         final boolean legalGear = ((gear == GEAR_LAND) ||
-              (gear == GEAR_TURN) ||
-              (gear == GEAR_BACKUP) ||
-              (gear == GEAR_JUMP));
+                                   (gear == GEAR_TURN) ||
+                                   (gear == GEAR_BACKUP) ||
+                                   (gear == GEAR_JUMP));
         final Hex hex = game.getBoard(currentEntity).getHex(cmd.getFinalCoords());
         final int unloadEl = cmd.getFinalElevation();
         final boolean canDropTrailerHere = towedUnits.stream().anyMatch(en -> en.isElevationValid(unloadEl, hex));
-        setDisconnectEnabled(legalGear && isFinalPositionOnBoard() && canDropTrailerHere);
+        // An off board train stays hooked up. There is no board hex to leave a trailer in, and the train is the only
+        // thing holding the trailer's place off the map edge.
+        setDisconnectEnabled(legalGear && isFinalPositionOnBoard() && canDropTrailerHere
+                             && !currentEntity.isOffBoard());
 
         final boolean canTow = currentEntity.getHitchLocations()
-              .stream()
-              .flatMap(c -> game.getEntitiesVector(c).stream())
-              .anyMatch(e -> currentEntity.canTow(e.getId()));
+                                            .stream()
+                                            .flatMap(c -> game.getEntitiesVector(c).stream())
+                                            .anyMatch(e -> currentEntity.canTow(e.getId()));
         setTowEnabled(canTow);
     }
 
@@ -3168,7 +5314,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
      */
     private boolean isFinalPositionOnBoard() {
         return game.getBoard(currentEntity().getBoardId())
-              .contains(cmd == null ? currentEntity().getPosition() : cmd.getFinalCoords());
+                   .contains(cmd == null ? currentEntity().getPosition() : cmd.getFinalCoords());
     }
 
     private int finalBoardId() {
@@ -3181,7 +5327,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
     private void updateLayMineButton() {
         final Entity currentEntity = currentEntity();
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
@@ -3189,24 +5335,27 @@ public class MovementDisplay extends ActionPhaseDisplay {
             setLayMineEnabled(false);
         } else if (currentEntity instanceof BattleArmor) {
             setLayMineEnabled(cmd.getLastStep() == null ||
-                  cmd.isJumping() ||
-                  cmd.getLastStepMovementType().equals(EntityMovementType.MOVE_VTOL_WALK));
+                              cmd.isJumping() ||
+                              cmd.getLastStepMovementType().equals(EntityMovementType.MOVE_VTOL_WALK));
         } else {
             setLayMineEnabled(true);
         }
     }
 
-    private Entity getMountedUnit() {
+    private @Nullable Entity getMountedUnit() {
         Entity currentEntity = currentEntity();
         Entity choice = null;
+        if (currentEntity == null) {
+            return null;
+        }
         Coords pos = currentEntity.getPosition();
         int elev = currentEntity.getElevation();
-        if (null != cmd) {
+        if (cmd != null) {
             pos = cmd.getFinalCoords();
             elev = cmd.getFinalElevation();
         }
         Hex hex = game.getBoard(finalBoardId()).getHex(pos);
-        if (null != hex) {
+        if (hex != null) {
             elev += hex.getLevel();
         }
 
@@ -3218,16 +5367,19 @@ public class MovementDisplay extends ActionPhaseDisplay {
         } else if (mountableUnits.size() > 1) {
             // If we have multiple choices, display a selection dialog.
             String input = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
-                  Messages.getString("MovementDisplay.MountUnitDialog.message", currentEntity.getShortName()),
-                  Messages.getString("MovementDisplay.MountUnitDialog.title"),
-                  JOptionPane.QUESTION_MESSAGE,
-                  null,
-                  SharedUtility.getDisplayArray(mountableUnits),
-                  null);
+                                                                Messages.getString(
+                                                                        "MovementDisplay.MountUnitDialog.message",
+                                                                        currentEntity.getShortName()),
+                                                                Messages.getString(
+                                                                        "MovementDisplay.MountUnitDialog.title"),
+                                                                JOptionPane.QUESTION_MESSAGE,
+                                                                null,
+                                                                SharedUtility.getDisplayArray(mountableUnits),
+                                                                null);
             choice = (Entity) SharedUtility.getTargetPicked(mountableUnits, input);
         } else {
             // Only one choice.
-            choice = mountableUnits.get(0);
+            choice = mountableUnits.getFirst();
         }
 
         if (choice != null && !(currentEntity instanceof Infantry)) {
@@ -3250,6 +5402,13 @@ public class MovementDisplay extends ActionPhaseDisplay {
                       null,
                       retVal,
                       null);
+                if (bayString == null) {
+                    // The player cancelled the bay choice, so do not mount
+                    LOGGER.debug("[Mount] {} cancelled the bay choice for {}; not mounting",
+                          currentEntity.getDisplayName(), choice.getDisplayName());
+                    currentEntity.setTargetBay(UNSET_BAY);
+                    return null;
+                }
                 currentEntity.setTargetBay(MathUtility.parseInt(bayString.substring(0, bayString.indexOf(" "))));
                 // We need to update the entity here so that the server knows
                 // about our target bay
@@ -3269,12 +5428,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
         Entity choice;
 
         Vector<Entity> choices = new Vector<>();
-        for (Coords coords: Compute.getLoadableCoords(currentEntity(), finalPosition(), finalBoardId())) {
+        for (Coords coords : Compute.getLoadableCoords(currentEntity(), finalPosition(), finalBoardId())) {
             for (Entity other : game.getEntitiesVector(coords)) {
                 // Only allow selecting units that aren't already getting loaded
                 if (other.isLoadableThisTurn() && (currentEntity() != null) && currentEntity().canLoad(other, true,
-                      cmd.getFinalElevation()) && (other.getTargetBay() == UNSET_BAY))
-                {
+                      cmd.getFinalElevation()) && (other.getTargetBay() == UNSET_BAY)
+                      && !CraneRules.mustBoardByCrane(currentEntity(), other)) {
                     choices.addElement(other);
                 }
             }
@@ -3289,24 +5448,25 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // If we have multiple choices, display a selection dialog.
         if (choices.size() > 1) {
             String input = (String) JOptionPane
-                  .showInputDialog(clientgui.getFrame(),
-                        Messages.getString(
-                              "DeploymentDisplay.loadUnitDialog.message",
-                              currentEntity().getShortName(),
-                              currentEntity().getUnusedString()),
-                        Messages.getString("DeploymentDisplay.loadUnitDialog.title"),
-                        JOptionPane.QUESTION_MESSAGE,
-                        null,
-                        SharedUtility.getDisplayArray(choices),
-                        null);
+                    .showInputDialog(clientgui.getFrame(),
+                                     Messages.getString(
+                                             "DeploymentDisplay.loadUnitDialog.message",
+                                             currentEntity().getShortName(),
+                                             currentEntity().getUnusedString()),
+                                     Messages.getString("DeploymentDisplay.loadUnitDialog.title"),
+                                     JOptionPane.QUESTION_MESSAGE,
+                                     null,
+                                     SharedUtility.getDisplayArray(choices),
+                                     null);
             choice = (Entity) SharedUtility.getTargetPicked(choices, input); // Add matching notification below
         } else {
             // Only one choice.
-            choice = choices.get(0);
+            choice = choices.getFirst();
             // Notify user
             clientgui.addToast(ToastLevel.INFO,
-                  Messages.getString("DeploymentDisplay.loadUnitToDefault.message",
-                        currentEntity().getShortName(), choice.getShortName()), currentEntity());
+                               Messages.getString("DeploymentDisplay.loadUnitToDefault.message",
+                                                  currentEntity().getShortName(), choice.getShortName()),
+                               currentEntity());
         }
 
         // Handle canceled dialog
@@ -3326,27 +5486,29 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         if (bayChoices.size() == 1) {
             clientgui.addToast(ToastLevel.INFO,
-                  Messages.getString("MovementDisplay.loadUnitBayNumberDefault.message",
-                        currentEntity().getShortName(), choice.getShortName(),
-                        String.format("Bay %s", bayChoices.get(0))), currentEntity());
-            choice.setTargetBay(bayChoices.get(0));
+                               Messages.getString("MovementDisplay.loadUnitBayNumberDefault.message",
+                                                  currentEntity().getShortName(), choice.getShortName(),
+                                                  String.format("Bay %s", bayChoices.getFirst())), currentEntity());
+            choice.setTargetBay(bayChoices.getFirst());
         } else if (bayChoices.size() > 1) {
             String[] bayChoicesArray = new String[bayChoices.size()];
             int i = 0;
             for (Integer bayNumber : bayChoices) {
                 bayChoicesArray[i++] = bayNumber.toString()
-                      + " (Free Slots: "
-                      + (int) currentEntity().getBayById(bayNumber).getUnused()
-                      + ")";
+                                       + " (Free Slots: "
+                                       + (int) currentEntity().getBayById(bayNumber).getUnused()
+                                       + ")";
             }
             String bayString = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
-                  Messages.getString("MovementDisplay.loadUnitBayNumberDialog.message",
-                        currentEntity().getShortName()),
-                  Messages.getString("MovementDisplay.loadUnitBayNumberDialog.title"),
-                  JOptionPane.QUESTION_MESSAGE,
-                  null,
-                  bayChoicesArray,
-                  null);
+                                                                    Messages.getString(
+                                                                            "MovementDisplay.loadUnitBayNumberDialog.message",
+                                                                            currentEntity().getShortName()),
+                                                                    Messages.getString(
+                                                                            "MovementDisplay.loadUnitBayNumberDialog.title"),
+                                                                    JOptionPane.QUESTION_MESSAGE,
+                                                                    null,
+                                                                    bayChoicesArray,
+                                                                    null);
             // Handle canceled dialog
             if (bayString == null) {
                 return null;
@@ -3368,17 +5530,19 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 int i = 0;
                 for (Integer bayNumber : bayChoices) {
                     clampChoicesArray[i++] = bayNumber > 0 ?
-                          Messages.getString("MovementDisplay.loadProtoClampMountDialog.rear") :
-                          Messages.getString("MovementDisplay.loadProtoClampMountDialog.front");
+                                             Messages.getString("MovementDisplay.loadProtoClampMountDialog.rear") :
+                                             Messages.getString("MovementDisplay.loadProtoClampMountDialog.front");
                 }
                 String bayString = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
-                      Messages.getString("MovementDisplay.loadProtoClampMountDialog.message",
-                            currentEntity().getShortName()),
-                      Messages.getString("MovementDisplay.loadProtoClampMountDialog.title"),
-                      JOptionPane.QUESTION_MESSAGE,
-                      null,
-                      clampChoicesArray,
-                      null);
+                                                                        Messages.getString(
+                                                                                "MovementDisplay.loadProtoClampMountDialog.message",
+                                                                                currentEntity().getShortName()),
+                                                                        Messages.getString(
+                                                                                "MovementDisplay.loadProtoClampMountDialog.title"),
+                                                                        JOptionPane.QUESTION_MESSAGE,
+                                                                        null,
+                                                                        clampChoicesArray,
+                                                                        null);
 
                 if (bayString == null) {
                     // Cancelled out, best to cancel the loading.
@@ -3386,7 +5550,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 }
 
                 choice.setTargetBay(bayString.equals(Messages.getString(
-                      "MovementDisplay.loadProtoClampMountDialog.front")) ? 0 : 1);
+                        "MovementDisplay.loadProtoClampMountDialog.front")) ? 0 : 1);
                 // We need to update the entity here so that the server knows
                 // about our target bay
                 clientgui.getClient().sendUpdateEntity(choice);
@@ -3402,7 +5566,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
      * loaded units.
      *
      * @return The <code>Entity</code> that the player wants to tow. This value may be null if there are no eligible
-     *       targets
+     * targets
      */
     private Entity getTowedUnit() {
         Entity choice;
@@ -3428,27 +5592,33 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // If we have multiple choices, display a selection dialog.
         if (choices.size() > 1) {
             String input = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
-                  Messages.getString("DeploymentDisplay.towUnitDialog.message", currentEntity().getShortName()),
-                  Messages.getString("DeploymentDisplay.towUnitDialog.title"),
-                  JOptionPane.QUESTION_MESSAGE,
-                  null,
-                  SharedUtility.getDisplayArray(choices),
-                  null);
+                                                                Messages.getString(
+                                                                        "DeploymentDisplay.towUnitDialog.message",
+                                                                        currentEntity().getShortName()),
+                                                                Messages.getString(
+                                                                        "DeploymentDisplay.towUnitDialog.title"),
+                                                                JOptionPane.QUESTION_MESSAGE,
+                                                                null,
+                                                                SharedUtility.getDisplayArray(choices),
+                                                                null);
             choice = (Entity) SharedUtility.getTargetPicked(choices, input);
         } else {
             // Only one choice.
-            choice = choices.get(0);
+            choice = choices.getFirst();
         }
 
         // Set up the correct hitch/transporter to use
         // We need lots of data about the hitch to store in different places. Save that
         // here
         final class HitchChoice {
+
             private final int id;
             private final int number;
             private final TankTrailerHitch hitch;
 
-            private HitchChoice(int id, int number, TankTrailerHitch t) {
+            private HitchChoice(int id,
+                                int number,
+                                TankTrailerHitch t) {
                 this.id = id;
                 this.number = number;
                 this.hitch = t;
@@ -3499,8 +5669,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 if (transporter.canTow(choice)) {
                     TankTrailerHitch tankTrailerHitch = (TankTrailerHitch) transporter;
                     HitchChoice hitch = new HitchChoice(entity.getId(),
-                          entity.getTransports().indexOf(transporter),
-                          tankTrailerHitch);
+                                                        entity.getTransports().indexOf(transporter),
+                                                        tankTrailerHitch);
                     hitchChoices.add(hitch);
                 }
             }
@@ -3515,12 +5685,15 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 retVal[i++] = hc.toString();
             }
             String selection = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
-                  Messages.getString("MovementDisplay.loadUnitHitchDialog.message", currentEntity().getShortName()),
-                  Messages.getString("MovementDisplay.loadUnitHitchDialog.title"),
-                  JOptionPane.QUESTION_MESSAGE,
-                  null,
-                  retVal,
-                  null);
+                                                                    Messages.getString(
+                                                                            "MovementDisplay.loadUnitHitchDialog.message",
+                                                                            currentEntity().getShortName()),
+                                                                    Messages.getString(
+                                                                            "MovementDisplay.loadUnitHitchDialog.title"),
+                                                                    JOptionPane.QUESTION_MESSAGE,
+                                                                    null,
+                                                                    retVal,
+                                                                    null);
             HitchChoice hc = null;
             if (selection != null) {
                 for (HitchChoice hitchChoice : hitchChoices) {
@@ -3539,8 +5712,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
             }
         } else {
             // and in case there's just one choice...
-            choice.setTargetBay(hitchChoices.get(0).getNumber());
-            choice.setTowedBy(hitchChoices.get(0).getId());
+            choice.setTargetBay(hitchChoices.getFirst().getNumber());
+            choice.setTowedBy(hitchChoices.getFirst().getId());
         }
 
         // We need to update the entities here so that the server knows
@@ -3570,19 +5743,21 @@ public class MovementDisplay extends ActionPhaseDisplay {
         } else if (currentEntity.getAllTowedUnits().size() > 1) {
             // If we have multiple choices, display a selection dialog.
             String input = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
-                  Messages.getString("MovementDisplay.DisconnectUnitDialog.message",
-                        currentEntity.getShortName(),
-                        currentEntity.getUnusedString()),
-                  Messages.getString("MovementDisplay.DisconnectUnitDialog.title"),
-                  JOptionPane.QUESTION_MESSAGE,
-                  null,
-                  SharedUtility.getDisplayArray(towedUnits),
-                  null);
+                                                                Messages.getString(
+                                                                        "MovementDisplay.DisconnectUnitDialog.message",
+                                                                        currentEntity.getShortName(),
+                                                                        currentEntity.getUnusedString()),
+                                                                Messages.getString(
+                                                                        "MovementDisplay.DisconnectUnitDialog.title"),
+                                                                JOptionPane.QUESTION_MESSAGE,
+                                                                null,
+                                                                SharedUtility.getDisplayArray(towedUnits),
+                                                                null);
             choice = (Entity) SharedUtility.getTargetPicked(towedUnits, input);
         } else {
             // Only one choice.
-            choice = towedUnits.get(0);
-            towedUnits.remove(0);
+            choice = towedUnits.getFirst();
+            towedUnits.removeFirst();
         }
 
         // Return the chosen unit.
@@ -3599,14 +5774,34 @@ public class MovementDisplay extends ActionPhaseDisplay {
      */
     private @Nullable Entity getUnloadedUnit() {
         Entity currentEntity = currentEntity();
+        // Units only the cranes can unload, then units the cranes are already unloading (choosing one stops that work)
+        List<Entity> unitsBeingUnloaded = craneStopUnloadingChoices(currentEntity);
+        List<Entity> craneUnits = new ArrayList<>(craneUnloadChoices(currentEntity));
+        craneUnits.addAll(unitsBeingUnloaded);
         Entity choice = null;
-        if (unloadableUnits.isEmpty()) {
+        if (unloadableUnits.isEmpty() && craneUnits.isEmpty()) {
             LOGGER.error("No loaded units");
-        } else if (unloadableUnits.size() > 1) {
-            // Only show the units we are not already planning to unload
-            List<Entity> filteredUnits = unloadableUnits
-                  .stream()
-                  .filter(entity -> entity.getTargetBay() == UNSET_BAY).collect(Collectors.toList());
+        } else if ((unloadableUnits.size() + craneUnits.size()) > 1) {
+            // Only show the units we are not already planning to unload, then the units only the cranes can unload
+            // An airborne VTOL or WiGE offers only the units that may leave it in the air (TW p.225, errata v12.0)
+            boolean carrierAirborne = isCarrierAirborneAtEndOfPath(currentEntity);
+            List<Entity> filteredUnits = new ArrayList<>();
+            for (Entity unloadable : unloadableUnits) {
+                boolean mayLeave = !carrierAirborne
+                      || AirborneDismountRules.canDismountFromAirborneCarrier(game, currentEntity, unloadable);
+                if ((unloadable.getTargetBay() == UNSET_BAY) && mayLeave) {
+                    filteredUnits.add(unloadable);
+                }
+            }
+            filteredUnits.addAll(craneUnits);
+            // Units the cranes are already unloading are labelled as a stop, so they read differently from an unload
+            String[] choiceLabels = new String[filteredUnits.size()];
+            for (int index = 0; index < filteredUnits.size(); index++) {
+                Entity unit = filteredUnits.get(index);
+                choiceLabels[index] = unitsBeingUnloaded.contains(unit)
+                      ? Messages.getString("MovementDisplay.UnloadUnitDialog.stopUnloading", unit.getDisplayName())
+                      : unit.getDisplayName();
+            }
             // If we have multiple choices, display a selection dialog.
             String input = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
                   Messages.getString("MovementDisplay.UnloadUnitDialog.message",
@@ -3615,13 +5810,21 @@ public class MovementDisplay extends ActionPhaseDisplay {
                   Messages.getString("MovementDisplay.UnloadUnitDialog.title"),
                   JOptionPane.QUESTION_MESSAGE,
                   null,
-                  SharedUtility.getDisplayArray(filteredUnits),
+                  choiceLabels,
                   null);
-            choice = (Entity) SharedUtility.getTargetPicked(filteredUnits, input);
+            for (int index = 0; index < choiceLabels.length; index++) {
+                if (choiceLabels[index].equals(input)) {
+                    choice = filteredUnits.get(index);
+                    break;
+                }
+            }
+        } else if (unloadableUnits.isEmpty()) {
+            // Only one choice, and only the cranes can unload it.
+            choice = craneUnits.getFirst();
         } else {
             // Only one choice.
-            choice = unloadableUnits.get(0);
-            unloadableUnits.remove(0);
+            choice = unloadableUnits.getFirst();
+            unloadableUnits.removeFirst();
         }
 
         // Return the chosen unit.
@@ -3629,21 +5832,24 @@ public class MovementDisplay extends ActionPhaseDisplay {
     }
 
     /**
-     * Returns a position to unload a unit into or null if the player cancels the dialog.
+     * Returns the hexes the current unit can unload a carried unit into.
      *
      * @param unloaded The unit to unload
      *
-     * @return The position to unload to
+     * @return The positions the unit may be unloaded into; empty if there are none
      */
-    private @Nullable Coords getUnloadPosition(Entity unloaded) {
+    private List<Coords> unloadPositions(Entity unloaded) {
         Entity currentEntity = currentEntity();
+        if (currentEntity == null) {
+            return null;
+        }
         // we need to allow the user to select a hex for offloading
         Coords pos = currentEntity.getPosition();
         int elev = game.getBoard(currentEntity).getHex(pos).getLevel() + currentEntity.getElevation();
         int altitude = 0;
 
         // Special handling for unloading on the move
-        if (null != cmd) {
+        if (cmd != null) {
             pos = cmd.getFinalCoords();
             elev = (currentEntity.isAirborne()) ? 999 : cmd.getFinalElevation();
             altitude = (currentEntity.isAirborne()) ? cmd.getFinalAltitude() : 0;
@@ -3685,10 +5891,22 @@ public class MovementDisplay extends ActionPhaseDisplay {
             }
         }
         ring.removeAll(toRemove);
+        return ring;
+    }
 
+    /**
+     * Returns a position to unload a unit into or null if the player cancels the dialog.
+     *
+     * @param unloaded The unit to unload
+     *
+     * @return The position to unload to
+     */
+    private @Nullable Coords getUnloadPosition(Entity unloaded) {
+        Entity currentEntity = currentEntity();
+        List<Coords> ring = unloadPositions(unloaded);
         if (ring.isEmpty()) {
             clientgui.addToast(ToastLevel.ERROR,
-                  Messages.getString("MovementDisplay.NoPlaceToUnload.message"), currentEntity());
+                               Messages.getString("MovementDisplay.NoPlaceToUnload.message"), currentEntity());
             return null;
         }
         String[] choices = new String[ring.size()];
@@ -3697,13 +5915,15 @@ public class MovementDisplay extends ActionPhaseDisplay {
             choices[i++] = c.toString();
         }
         String selected = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
-              Messages.getString("MovementDisplay.ChooseHex" + ".message", currentEntity.getShortName(), currentEntity.getUnusedString()),
-              Messages.getString("MovementDisplay.ChooseHex.title"),
+                                                               Messages.getString("MovementDisplay.ChooseHex" + ".message",
+                                                                                  currentEntity.getShortName(),
+                                                                                  currentEntity.getUnusedString()),
+                                                               Messages.getString("MovementDisplay.ChooseHex.title"),
 
-              JOptionPane.QUESTION_MESSAGE,
-              null,
-              choices,
-              null);
+                                                               JOptionPane.QUESTION_MESSAGE,
+                                                               null,
+                                                               choices,
+                                                               null);
         if (selected == null) {
             return null;
         }
@@ -3720,7 +5940,6 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
     /**
      * @param abandoned - The vessel we're escaping from
-     *
      * @return Uses player input to find a legal hex where an EjectedCrew unit can be placed
      */
     private Coords getEjectPosition(Entity abandoned) {
@@ -3740,7 +5959,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         ring = Compute.getAcceptableUnloadPositions(ring, finalBoardId(), crew, game, elev);
         if (ring.isEmpty()) {
             clientgui.addToast(ToastLevel.ERROR,
-                  Messages.getString("MovementDisplay.NoPlaceToEject.message"), currentEntity());
+                               Messages.getString("MovementDisplay.NoPlaceToEject.message"), currentEntity());
             return null;
         }
         String[] choices = new String[ring.size()];
@@ -3749,10 +5968,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
             choices[i++] = c.toString();
         }
         String selected = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
-              Messages.getString("MovementDisplay.ChooseEjectHex.message",
-                    abandoned.getShortName(), abandoned.getUnusedString()),
-              Messages.getString("MovementDisplay.ChooseHex.title"),
-              JOptionPane.QUESTION_MESSAGE, null, choices, null);
+                                                               Messages.getString(
+                                                                       "MovementDisplay.ChooseEjectHex.message",
+                                                                       abandoned.getShortName(),
+                                                                       abandoned.getUnusedString()),
+                                                               Messages.getString("MovementDisplay.ChooseHex.title"),
+                                                               JOptionPane.QUESTION_MESSAGE, null, choices, null);
         if (selected == null) {
             return null;
         }
@@ -3773,7 +5994,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
      */
     private synchronized void updateRecoveryButton() {
         final Entity currentEntity = currentEntity();
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
@@ -3790,10 +6011,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 // Is the other unit friendly and not the current entity? must be done with its movement it also must
                 // be the same heading and velocity
                 if ((other instanceof Aero oa) &&
-                      other.isDone() &&
-                      other.canLoad(currentEntity) &&
-                      (cmd.getFinalFacing() == other.getFacing()) &&
-                      !other.isCapitalFighter()) {
+                    other.isDone() &&
+                    other.canLoad(currentEntity) &&
+                    (cmd.getFinalFacing() == other.getFacing()) &&
+                    !other.isCapitalFighter()) {
                     // now let's check velocity
                     // depends on movement rules
                     if (game.useVectorMove()) {
@@ -3839,7 +6060,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
 
         final Entity currentEntity = currentEntity();
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
@@ -3857,10 +6078,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
             // Is the other unit friendly and not the current entity? Must be done with its movement it also must be
             // the same heading and velocity
             if (currentEntity.getOwner().equals(other.getOwner()) &&
-                  other.isCapitalFighter() &&
-                  other.isDone() &&
-                  other.canLoad(currentEntity) &&
-                  (cmd.getFinalFacing() == other.getFacing())) {
+                other.isCapitalFighter() &&
+                other.isDone() &&
+                other.canLoad(currentEntity) &&
+                (cmd.getFinalFacing() == other.getFacing())) {
                 // now let's check velocity
                 // depends on movement rules
                 Aero oa = (Aero) other;
@@ -3897,6 +6118,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
     private TreeMap<Integer, Vector<Integer>> getLaunchedUnits() {
         Entity currentEntity = currentEntity();
         TreeMap<Integer, Vector<Integer>> choices = new TreeMap<>();
+        if (currentEntity == null) {
+            LOGGER.error("MovementDisplay#getLaunchedUnits() called without a valid entity");
+            return choices;
+        }
 
         Vector<Entity> launchableFighters = currentEntity.getLaunchableFighters();
         Vector<Entity> launchableSmallCraft = currentEntity.getLaunchableSmallCraft();
@@ -3930,9 +6155,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
             }
             String[] names = new String[currentFighters.size()];
             String question = Messages.getString("MovementDisplay.LaunchFighterDialog.message",
-                  currentEntity.getShortName(),
-                  doors * 2,
-                  bayNum);
+                                                 currentEntity.getShortName(),
+                                                 doors * 2,
+                                                 bayNum);
             for (int loop = 0; loop < names.length; loop++) {
                 names[loop] = currentFighters.get(loop).getShortName();
             }
@@ -3941,11 +6166,11 @@ public class MovementDisplay extends ActionPhaseDisplay {
             ChoiceDialog choiceDialog = null;
             while (!doIt) {
                 choiceDialog = new ChoiceDialog(clientgui.getFrame(),
-                      Messages.getString("MovementDisplay.LaunchFighterDialog.title",
-                            currentBay.getTransporterType(),
-                            bayNum),
-                      question,
-                      names);
+                                                Messages.getString("MovementDisplay.LaunchFighterDialog.title",
+                                                                   currentBay.getTransporterType(),
+                                                                   bayNum),
+                                                question,
+                                                names);
                 choiceDialog.setVisible(true);
                 if (choiceDialog.getChoices() == null) {
                     doIt = true;
@@ -3964,8 +6189,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
                         }
                         modifier += currentFighters.get(choice).getCrew().getPiloting();
                         String damageMsg = Messages.getString("MovementDisplay.LaunchFighterDialog.controlroll",
-                              names[choice],
-                              modifier);
+                                                              names[choice],
+                                                              modifier);
                         pilotSkillRolls.append("\t").append(damageMsg).append("\n");
                     }
                     String title = Messages.getString("MovementDisplay.areYouSure");
@@ -4008,6 +6233,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
     private TreeMap<Integer, Vector<Integer>> getUndockedUnits() {
         Entity currentlySelectedEntity = currentEntity();
         TreeMap<Integer, Vector<Integer>> choices = new TreeMap<>();
+        if (currentlySelectedEntity == null) {
+            LOGGER.error("MovementDisplay#getUndockedUnits() called without a valid entity");
+            return choices;
+        }
 
         Vector<Entity> launchableFighters = currentlySelectedEntity.getLaunchableFighters();
         Vector<Entity> launchableSmallCraft = currentlySelectedEntity.getLaunchableSmallCraft();
@@ -4026,33 +6255,34 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 if (!currentDropships.isEmpty()) {
                     String[] names = new String[currentDropships.size()];
                     String question = Messages.getString("MovementDisplay.LaunchDropshipDialog.message",
-                          currentlySelectedEntity.getShortName(),
-                          1,
-                          collarNum);
+                                                         currentlySelectedEntity.getShortName(),
+                                                         1,
+                                                         collarNum);
                     for (int loop = 0; loop < names.length; loop++) {
                         names[loop] = currentDropships.get(loop).getShortName();
                     }
 
                     boolean doIt = false;
                     ChoiceDialog choiceDialog = new ChoiceDialog(clientgui.getFrame(),
-                          Messages.getString("MovementDisplay.LaunchDropshipDialog.title",
-                                collar.getTransporterType(),
-                                collarNum),
-                          question,
-                          names);
+                                                                 Messages.getString(
+                                                                         "MovementDisplay.LaunchDropshipDialog.title",
+                                                                         collar.getTransporterType(),
+                                                                         collarNum),
+                                                                 question,
+                                                                 names);
                     while (!doIt) {
                         choiceDialog = new ChoiceDialog(clientgui.getFrame(),
-                              Messages.getString("MovementDisplay.LaunchDropshipDialog.title",
-                                    collar.getTransporterType(),
-                                    collarNum),
-                              question,
-                              names);
+                                                        Messages.getString("MovementDisplay.LaunchDropshipDialog.title",
+                                                                           collar.getTransporterType(),
+                                                                           collarNum),
+                                                        question,
+                                                        names);
                         choiceDialog.setVisible(true);
                         if ((choiceDialog.getChoices() != null) && (choiceDialog.getChoices().length > 1)) {
                             ConfirmDialog nag = new ConfirmDialog(clientgui.getFrame(),
-                                  Messages.getString("MovementDisplay.areYouSure"),
-                                  Messages.getString("MovementDisplay.ConfirmLaunch"),
-                                  true);
+                                                                  Messages.getString("MovementDisplay.areYouSure"),
+                                                                  Messages.getString("MovementDisplay.ConfirmLaunch"),
+                                                                  true);
                             nag.setVisible(true);
                             doIt = nag.getAnswer();
                         } else {
@@ -4067,7 +6297,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
                             collarChoices.add(currentDropships.get(element).getId());
                             // Prompt the player to load passengers aboard the launching ship(s)
                             Entity en = game
-                                  .getEntity(currentDropships.get(element).getId());
+                                    .getEntity(currentDropships.get(element).getId());
                             if (en instanceof SmallCraft) {
                                 loadPassengerAtLaunch((SmallCraft) en);
                             }
@@ -4101,13 +6331,15 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         int space = getSpace(craft, currentEntity);
         ConfirmDialog takePassenger = new ConfirmDialog(clientgui.getFrame(),
-              Messages.getString("MovementDisplay.FillSmallCraftPassengerDialog.Title"),
-              Messages.getString("MovementDisplay.FillSmallCraftPassengerDialog.message",
-                    craft.getShortName(),
-                    space,
-                    currentEntity.getShortName() + "'",
-                    currentEntity.getNPassenger()),
-              false);
+                                                        Messages.getString(
+                                                                "MovementDisplay.FillSmallCraftPassengerDialog.Title"),
+                                                        Messages.getString(
+                                                                "MovementDisplay.FillSmallCraftPassengerDialog.message",
+                                                                craft.getShortName(),
+                                                                space,
+                                                                currentEntity.getShortName() + "'",
+                                                                currentEntity.getNPassenger()),
+                                                        false);
         takePassenger.setVisible(true);
         if (takePassenger.getAnswer()) {
             // Move the passengers
@@ -4121,7 +6353,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
     }
 
-    private static int getSpace(SmallCraft craft, Entity currentEntity) {
+    private static int getSpace(SmallCraft craft,
+                                Entity currentEntity) {
         int space = 0;
         for (Bay b : craft.getTransportBays()) {
             if ((b instanceof CargoBay) || (b instanceof InfantryBay) || (b instanceof BattleArmorBay)) {
@@ -4175,11 +6408,6 @@ public class MovementDisplay extends ActionPhaseDisplay {
             if (currentTransporter instanceof InfantryTransporter infantryTransporter) {
                 isInfantryTransporter = true;
 
-                // Can't drop infantry from above 8 Altitude
-                if (cmd.getFinalAltitude() > 8) {
-                    continue;
-                }
-
                 for (Entity entity : infantryTransporter.getDroppableUnits()) {
                     if (!alreadyDropped.contains(entity.getId())) {
                         currentUnits.add(entity);
@@ -4206,21 +6434,21 @@ public class MovementDisplay extends ActionPhaseDisplay {
             if (!currentUnits.isEmpty() && (isInfantryTransporter || (doorsEligibleForDrop > 0))) {
                 String[] names = new String[currentUnits.size()];
                 String question = Messages.getString("MovementDisplay.DropUnitDialog.message",
-                      doorsEligibleForDrop,
-                      bayNum);
+                                                     doorsEligibleForDrop,
+                                                     bayNum);
                 for (int loop = 0; loop < names.length; loop++) {
                     names[loop] = currentUnits.get(loop).getShortName();
                 }
                 // If this is an infantry-transporting bay (cargo, Infantry Bay, etc.), no limit on drops
                 int max = (isInfantryTransporter) ? -1 : doorsEligibleForDrop;
                 ChoiceDialog choiceDialog = new ChoiceDialog(clientgui.getFrame(),
-                      Messages.getString("MovementDisplay.DropUnitDialog.title",
-                            currentTransporter.getTransporterType(),
-                            bayNum),
-                      question,
-                      names,
-                      false,
-                      max);
+                                                             Messages.getString("MovementDisplay.DropUnitDialog.title",
+                                                                                currentTransporter.getTransporterType(),
+                                                                                bayNum),
+                                                             question,
+                                                             names,
+                                                             false,
+                                                             max);
                 choiceDialog.setVisible(true);
                 if (choiceDialog.getAnswer()) {
                     // load up the choices
@@ -4247,7 +6475,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
     private int getRecoveryUnit() {
         final Entity currentEntity = currentEntity();
         List<Entity> choices = new ArrayList<>();
-
+        if (currentEntity == null) {
+            LOGGER.error("MovementDisplay#getRecoveryUnits() called without a valid entity");
+            return NO_UNIT_SELECTED;
+        }
         // collect all possible choices
         Coords loadedPos = cmd.getFinalCoords();
         if (game.useVectorMove()) {
@@ -4258,11 +6489,11 @@ public class MovementDisplay extends ActionPhaseDisplay {
             // Is the other unit friendly and not the current entity? Must be done with its movement it also must be
             // the same heading and velocity
             if ((other instanceof Aero oa) &&
-                  !oa.isOutControlTotal() &&
-                  other.isDone() &&
-                  other.canLoad(currentEntity) &&
-                  currentEntity.isLoadableThisTurn() &&
-                  (cmd.getFinalFacing() == other.getFacing())) {
+                !oa.isOutControlTotal() &&
+                other.isDone() &&
+                other.canLoad(currentEntity) &&
+                currentEntity.isLoadableThisTurn() &&
+                (cmd.getFinalFacing() == other.getFacing())) {
                 // now let's check velocity
                 // depends on movement rules
                 if (game.useVectorMove()) {
@@ -4281,31 +6512,33 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
 
         if (choices.size() == 1) {
-            if (choices.get(0).mpUsed > 0) {
+            if (choices.getFirst().mpUsed > 0) {
                 if (clientgui.doYesNoDialog(Messages.getString("MovementDisplay.RecoverSureDialog.title"),
-                      Messages.getString("MovementDisplay.RecoverSureDialog.message"))) {
-                    return choices.get(0).getId();
+                                            Messages.getString("MovementDisplay.RecoverSureDialog.message"))) {
+                    return choices.getFirst().getId();
                 }
             } else {
-                return choices.get(0).getId();
+                return choices.getFirst().getId();
             }
             return NO_UNIT_SELECTED;
         }
 
         String input = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
-              Messages.getString("MovementDisplay.RecoverFighterDialog.message"),
-              Messages.getString("MovementDisplay.RecoverFighterDialog.title"),
-              JOptionPane.QUESTION_MESSAGE,
-              null,
-              SharedUtility.getDisplayArray(choices),
-              null);
+                                                            Messages.getString(
+                                                                    "MovementDisplay.RecoverFighterDialog.message"),
+                                                            Messages.getString(
+                                                                    "MovementDisplay.RecoverFighterDialog.title"),
+                                                            JOptionPane.QUESTION_MESSAGE,
+                                                            null,
+                                                            SharedUtility.getDisplayArray(choices),
+                                                            null);
         Entity picked = (Entity) SharedUtility.getTargetPicked(choices, input);
 
         if (picked != null) {
             // if this unit is thrusting, make sure they are aware
             if (picked.mpUsed > 0) {
                 if (clientgui.doYesNoDialog(Messages.getString("MovementDisplay.RecoverSureDialog.title"),
-                      Messages.getString("MovementDisplay.RecoverSureDialog.message"))) {
+                                            Messages.getString("MovementDisplay.RecoverSureDialog.message"))) {
                     return picked.getId();
                 }
             } else {
@@ -4322,6 +6555,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
         final Entity currentEntity = currentEntity();
         List<Entity> choices = new ArrayList<>();
 
+        if (currentEntity == null) {
+            LOGGER.error("MovementDisplay#getUnitJoined() called without a valid entity");
+            return NO_UNIT_SELECTED;
+        }
         // collect all possible choices
         Coords loadedPos = cmd.getFinalCoords();
         if (game.useVectorMove()) {
@@ -4332,11 +6569,11 @@ public class MovementDisplay extends ActionPhaseDisplay {
             // Is the other unit friendly and not the current entity? Must be done with its movement it also must be
             // the same heading and velocity
             if ((other instanceof Aero oa) &&
-                  !oa.isOutControlTotal() &&
-                  other.isDone() &&
-                  other.canLoad(currentEntity) &&
-                  currentEntity.isLoadableThisTurn() &&
-                  (cmd.getFinalFacing() == other.getFacing())) {
+                !oa.isOutControlTotal() &&
+                other.isDone() &&
+                other.canLoad(currentEntity) &&
+                currentEntity.isLoadableThisTurn() &&
+                (cmd.getFinalFacing() == other.getFacing())) {
                 // now let's check velocity
                 // depends on movement rules
                 if (game.useVectorMove()) {
@@ -4355,16 +6592,18 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
 
         if (choices.size() == 1) {
-            return choices.get(0).getId();
+            return choices.getFirst().getId();
         }
 
         String input = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
-              Messages.getString("MovementDisplay.JoinSquadronDialog.message"),
-              Messages.getString("MovementDisplay.JoinSquadronDialog.title"),
-              JOptionPane.QUESTION_MESSAGE,
-              null,
-              SharedUtility.getDisplayArray(choices),
-              null);
+                                                            Messages.getString(
+                                                                    "MovementDisplay.JoinSquadronDialog.message"),
+                                                            Messages.getString(
+                                                                    "MovementDisplay.JoinSquadronDialog.title"),
+                                                            JOptionPane.QUESTION_MESSAGE,
+                                                            null,
+                                                            SharedUtility.getDisplayArray(choices),
+                                                            null);
         Entity picked = (Entity) SharedUtility.getTargetPicked(choices, input);
         if (picked != null) {
             return picked.getId();
@@ -4377,7 +6616,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
      */
     private void checkOOC() {
         final Entity currentEntity = currentEntity();
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
@@ -4395,8 +6634,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
             setForwardIniEnabled(true);
             if (currentEntity instanceof Aero) {
                 setLaunchEnabled(!currentEntity.getLaunchableFighters().isEmpty() ||
-                      !currentEntity.getLaunchableSmallCraft().isEmpty() ||
-                      !currentEntity.getLaunchableDropships().isEmpty());
+                                 !currentEntity.getLaunchableSmallCraft().isEmpty() ||
+                                 !currentEntity.getLaunchableDropships().isEmpty());
             }
         }
     }
@@ -4410,7 +6649,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
     }
 
-    /** Checks Aerospace for remaining fuel and adjusts buttons when necessary. */
+    /**
+     * Checks Aerospace for remaining fuel and adjusts buttons when necessary.
+     */
     private void checkFuel() {
         final Entity currentEntity = currentEntity();
         if ((currentEntity == null) || !currentEntity.isAero()) {
@@ -4425,8 +6666,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
             setForwardIniEnabled(true);
             if (currentEntity instanceof Aero) {
                 setLaunchEnabled(!currentEntity.getLaunchableFighters().isEmpty() ||
-                      !currentEntity.getLaunchableSmallCraft().isEmpty() ||
-                      !currentEntity.getLaunchableDropships().isEmpty());
+                                 !currentEntity.getLaunchableSmallCraft().isEmpty() ||
+                                 !currentEntity.getLaunchableDropships().isEmpty());
             }
             updateRACButton();
             updateJoinButton();
@@ -4439,6 +6680,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
      */
     private void checkAtmosphere() {
         final Entity currentEntity = currentEntity();
+        if (currentEntity == null) {
+            return;
+        }
         if ((currentEntity instanceof IAero aero) && !aero.isSpaceborne()) {
             PlanetaryConditions conditions = game.getPlanetaryConditions();
             if (aero.isSpheroid() || conditions.getAtmosphere().isLighterThan(Atmosphere.THIN)) {
@@ -4460,7 +6704,6 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         // Assume that we have *no* choice.
         Targetable choice = null;
-
         // Get the available choices.
 
         // Convert the choices into a List of targets.
@@ -4482,15 +6725,17 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // Do we have a single choice?
         if (targets.size() == 1) {
             // Return that choice.
-            choice = targets.get(0);
+            choice = targets.getFirst();
         } else if (targets.size() > 1) {
             // If we have multiple choices, display a selection dialog.
             choice = TargetChoiceDialog.showSingleChoiceDialog(clientgui.getFrame(),
-                  "MovementDisplay.ChooseTargetDialog.title",
-                  Messages.getString("MovementDisplay.ChooseTargetDialog.message", pos.getBoardNum()),
-                  targets,
-                  clientgui,
-                  currentEntity());
+                                                               "MovementDisplay.ChooseTargetDialog.title",
+                                                               Messages.getString(
+                                                                       "MovementDisplay.ChooseTargetDialog.message",
+                                                                       pos.getBoardNum()),
+                                                               targets,
+                                                               clientgui,
+                                                               currentEntity());
 
         }
 
@@ -4503,33 +6748,59 @@ public class MovementDisplay extends ActionPhaseDisplay {
         return mld.getAnswer() ? mld.getMine() : -1;
     }
 
+    /**
+     * Builds the lift-off confirmation. Lifting off cancels every crane operation the carrier has in progress (TW
+     * p.90-91), so when there are any the confirmation says so.
+     *
+     * @return the confirmation text to show the player
+     */
+    private String takeOffConfirmationMessage() {
+        Entity entity = currentEntity();
+        String message = Messages.getString("MovementDisplay.TakeOffDialog.message");
+        int craneOperations = CraneRules.pendingOperationCount(entity);
+        if (craneOperations > 0) {
+            LOGGER.debug("[Crane] {} asks to lift off with {} crane operation(s) in progress; warning shown",
+                  entity.getDisplayName(), craneOperations);
+            return message + "\n\n"
+                  + Messages.getString("MovementDisplay.TakeOffDialog.craneWarning", craneOperations);
+        }
+        LOGGER.debug("[Crane] {} asks to lift off with no crane operations in progress; no warning",
+              entity.getDisplayName());
+        return message;
+    }
+
     private void dumpBombs() {
-        if (!currentEntity().isAero()) {
+        final Entity currentEntity = currentEntity();
+        if (currentEntity == null) {
+            return;
+        }
+        if (!currentEntity.isAero()) {
             return;
         }
 
         EntityMovementType overallMoveType = EntityMovementType.MOVE_NONE;
-        if (null != cmd) {
+        if (cmd != null) {
             overallMoveType = cmd.getLastStepMovementType();
         }
         // bring up a dialog to dump bombs, then make a control roll and report success or failure should update mp
         // available
-        int numFighters = currentEntity().getActiveSubEntities().size();
+        int numFighters = currentEntity.getActiveSubEntities().size();
         BombPayloadDialog dumpBombsDialog = new BombPayloadDialog(clientgui.getFrame(),
-              Messages.getString("MovementDisplay.BombDumpDialog.title"),
-              currentEntity().getBombLoadout(),
-              false,
-              true,
-              -1,
-              numFighters);
+                                                                  Messages.getString(
+                                                                          "MovementDisplay.BombDumpDialog.title"),
+                                                                  currentEntity().getBombLoadout(),
+                                                                  false,
+                                                                  true,
+                                                                  -1,
+                                                                  numFighters);
         dumpBombsDialog.setVisible(true);
         if (dumpBombsDialog.getAnswer()) {
             dumpBombsDialog.getChoices();
             // first make a control roll
-            PilotingRollData psr = currentEntity().getBasePilotingRoll(overallMoveType);
+            PilotingRollData psr = currentEntity.getBasePilotingRoll(overallMoveType);
             Roll diceRoll = Compute.rollD6(2);
             Report report = new Report(9500);
-            report.subject = currentEntity().getId();
+            report.subject = currentEntity.getId();
             report.add(currentEntity().getDisplayName());
             report.add(psr);
             report.add(diceRoll);
@@ -4538,14 +6809,14 @@ public class MovementDisplay extends ActionPhaseDisplay {
             if (diceRoll.getIntValue() < psr.getValue()) {
                 report.choose(false);
                 clientgui.addToast(ToastLevel.ERROR,
-                      Messages.getString("MovementDisplay.DumpFailure.message"), currentEntity());
+                                   Messages.getString("MovementDisplay.DumpFailure.message"), currentEntity());
                 // failed the roll, so dump all bombs
                 currentEntity().getBombLoadout();
             } else {
                 // avoided damage
                 report.choose(true);
                 clientgui.addToast(ToastLevel.SUCCESS,
-                      Messages.getString("MovementDisplay.DumpSuccessful.message"), currentEntity());
+                                   Messages.getString("MovementDisplay.DumpSuccessful.message"), currentEntity());
             }
         }
 
@@ -4555,6 +6826,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
      * based on maneuver type add the appropriate steps return true if we should redraw the movement data
      */
     private boolean addManeuver(int type) {
+        final Entity currentEntity = currentEntity();
+        if (currentEntity == null) {
+            return false;
+        }
         cmd.addManeuver(type);
         switch (type) {
             case ManeuverType.MAN_HAMMERHEAD:
@@ -4573,13 +6848,13 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 gear = MovementDisplay.GEAR_SPLIT_S;
                 return false;
             case ManeuverType.MAN_VIFF:
-                if (!currentEntity().isAero()) {
+                if (!currentEntity.isAero()) {
                     return false;
                 }
-                IAero a = (IAero) currentEntity();
+                IAero a = (IAero) currentEntity;
                 MoveStep last = cmd.getLastStep();
                 int vel = a.getCurrentVelocity();
-                if (null != last) {
+                if (last != null) {
                     vel = last.getVelocityLeft();
                 }
                 while (vel > 0) {
@@ -4591,7 +6866,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             case ManeuverType.MAN_SIDE_SLIP_LEFT:
                 // If we are on a ground map, slide slip works slightly differently
                 // See Total Warfare pg 85
-                if (game.getBoard(currentEntity()).isGround()) {
+                if (game.getBoard(currentEntity).isGround()) {
                     for (int i = 0; i < 8; i++) {
                         addStepToMovePath(MoveStepType.LATERAL_LEFT, true, true, type);
                     }
@@ -4605,7 +6880,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             case ManeuverType.MAN_SIDE_SLIP_RIGHT:
                 // If we are on a ground map, slide slip works slightly differently
                 // See Total Warfare pg 85
-                if (game.getBoard(currentEntity()).isGround()) {
+                if (game.getBoard(currentEntity).isGround()) {
                     for (int i = 0; i < 8; i++) {
                         addStepToMovePath(MoveStepType.LATERAL_RIGHT, true, true, type);
                     }
@@ -4624,7 +6899,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
     }
 
-    private void setStatusBarTextOthersTurn(@Nullable Player player, String s) {
+    private void setStatusBarTextOthersTurn(@Nullable Player player,
+                                            String s) {
         String playerName = (player != null) ? player.getName() : "Unknown";
         setStatusBarText(Messages.getString("MovementDisplay.its_others_turn", playerName) + s);
     }
@@ -4644,8 +6920,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // generated
         // Except on the first turn
         if (game.getPhase().isSimultaneous(game) &&
-              (e.getPreviousPlayerId() != clientgui.getClient().getLocalPlayerNumber()) &&
-              (game.getTurnIndex() != 0)) {
+            (e.getPreviousPlayerId() != clientgui.getClient().getLocalPlayerNumber()) &&
+            (game.getTurnIndex() != 0)) {
             return;
         }
 
@@ -4653,9 +6929,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         // if all our entities are actually done, don't start up the turn.
         if (game
-              .getPlayerEntities(clientgui.getClient().getLocalPlayer(), false)
-              .stream()
-              .allMatch(Entity::isDone)) {
+                .getPlayerEntities(clientgui.getClient().getLocalPlayer(), false)
+                .stream()
+                .allMatch(Entity::isDone)) {
             setStatusBarTextOthersTurn(e.getPlayer(), s);
             clientgui.bingOthersTurn();
             return;
@@ -4670,7 +6946,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             // Can the player unload entities stranded on immobile transports?
             if (clientgui.getClient().canUnloadStranded()) {
                 unloadStranded();
-            } else if (currentEntity == Entity.NONE) {
+            } else if (needsUnitSelectedForTurn()) {
                 setStatusBarText(Messages.getString("MovementDisplay.its_your_turn") + s);
                 beginMyTurn();
             }
@@ -4689,6 +6965,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
     @Override
     public void gamePhaseChange(GamePhaseChangeEvent e) {
         // In case of a /reset command, ensure the state gets reset
+        markDeploymentHexes(null);
         if (game.getPhase().isLounge()) {
             endMyTurn();
         }
@@ -4707,7 +6984,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
     }
 
-    private int maxMP(Entity en, int mvMode) {
+    private int maxMP(Entity en,
+                      int mvMode) {
         int maxMP;
         if (mvMode == GEAR_DFA) {
             maxMP = en.getJumpMP();
@@ -4719,8 +6997,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
         } else if (mvMode == GEAR_BACKUP) {
             maxMP = en.getWalkMP();
         } else if ((currentEntity() instanceof Mek) &&
-              !(currentEntity() instanceof QuadVee) &&
-              (currentEntity().getMovementMode() == EntityMovementMode.TRACKED)) {
+                   !(currentEntity() instanceof QuadVee) &&
+                   (currentEntity().getMovementMode() == EntityMovementMode.TRACKED)) {
             // A non-QuadVee `Mek that is using tracked movement is limited to walking
             maxMP = en.getWalkMP();
         } else {
@@ -4742,6 +7020,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
      * @param suggestion The suggested Entity to use to compute the movement envelope.
      */
     public void computeMovementEnvelope(Entity suggestion) {
+        if (!suggestion.isDeployed()) {
+            return;
+        }
         if (suggestion.isAero()) {
             computeAeroMovementEnvelope(suggestion);
         } else {
@@ -4779,17 +7060,42 @@ public class MovementDisplay extends ActionPhaseDisplay {
             entity = suggestion;
         }
 
+        // This guards against a null position. Go to suggestion if it is null.
+        if (entity.getPosition() == null) {
+            entity = suggestion;
+        }
+        // If the suggestion position is null, exit.
+        if (suggestion.getPosition() == null) {
+            return;
+        }
+
         if (entity.isDone()) {
             return;
         }
 
         MovePath movePath = new MovePath(game, entity);
+        // If we are using WoD, clone the deployment step and possible jump steps.
+        if (cmd.contains(MoveStepType.DEPLOY)) {
+            if (cmd.getStep(0).getType() == MoveStepType.START_JUMP) {
+                movePath.addStep(cmd.getStep(0));
+                if (jumpSubGear == GEAR_SUB_MEK_BOOSTERS) {
+                    movePath.addStep(cmd.getStep(1));
+                    movePath.addStep(cmd.getStep(2));
+                } else {
+                    movePath.addStep(cmd.getStep(1));
+                }
+            } else {
+                movePath.addStep(cmd.getStep(0));
+            }
+        }
 
         MoveStepType stepType = (movementGear == GEAR_BACKUP) ? MoveStepType.BACKWARDS : MoveStepType.FORWARDS;
         if (movementGear == GEAR_JUMP || movementGear == GEAR_DFA) {
-            movePath.addStep(MoveStepType.START_JUMP);
-            if (jumpSubGear == GEAR_SUB_MEK_BOOSTERS) {
-                movePath.addStep(MoveStepType.JUMP_MEK_MECHANICAL_BOOSTER);
+            if (!movePath.contains(MoveStepType.START_JUMP)) {
+                movePath.addStep(MoveStepType.START_JUMP);
+                if (jumpSubGear == GEAR_SUB_MEK_BOOSTERS) {
+                    movePath.addStep(MoveStepType.JUMP_MEK_MECHANICAL_BOOSTER);
+                }
             }
         }
 
@@ -4811,7 +7117,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
         clientgui.showMovementEnvelope(entity, movementEnvelopeMP, movementGear);
     }
 
-    private ShortestPathFinder getShortestPathFinder(Entity en, int maxMP, MoveStepType stepType) {
+    private ShortestPathFinder getShortestPathFinder(Entity en,
+                                                     int maxMP,
+                                                     MoveStepType stepType) {
         ShortestPathFinder shortestPathFinder;
         if (en.isAerodyne() && !en.isAeroLandedOnGroundMap()) {
             shortestPathFinder = ShortestPathFinder.newInstanceOfOneToAllAero(maxMP, stepType, game);
@@ -4880,7 +7188,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         LongestPathFinder lpf = LongestPathFinder.newInstanceOfLongestPath(maxMP, stepType, currentEntity.getGame());
         final int timeLimit = PreferenceManager.getClientPreferences().getMaxPathfinderTime();
         StopConditionTimeout<MovePath> timeoutCondition = new StopConditionTimeout<>(
-              timeLimit * 10);
+                timeLimit * 10);
         lpf.addStopCondition(timeoutCondition);
         lpf.run(movePath);
         clientgui.showMovementModifiers(lpf.getLongestComputedPaths());
@@ -4893,15 +7201,34 @@ public class MovementDisplay extends ActionPhaseDisplay {
         } else if (gear == GEAR_BACKUP) {
             maxMP = currentEntity.getWalkMP();
         } else if (
-              (currentEntity instanceof Mek mek) &&
-                    !(mek instanceof QuadVee) &&
-                    (mek.getMovementMode() == EntityMovementMode.TRACKED)) {
+                (currentEntity instanceof Mek mek) &&
+                !(mek instanceof QuadVee) &&
+                (mek.getMovementMode() == EntityMovementMode.TRACKED)) {
             // A non-QuadVee `Mek that is using tracked movement (or converting to it) is limited to walking
             maxMP = mek.getWalkMP();
         } else {
             maxMP = currentEntity.getRunMP();
         }
         return maxMP;
+    }
+
+    /**
+     * Recomputes the collapse warnings when the board changes under the selected unit.
+     *
+     * <p>The warnings mark hexes where the unit's weight would bring a building down, and they are worked out once
+     * when the unit is selected. A gamemaster removing a building, or changing its construction factor, changes the
+     * answer without the unit having moved, so they have to be worked out again - otherwise the marker sits over a hex
+     * whose building is no longer there.</p>
+     */
+    @Override
+    public void gameBoardChanged(GameBoardChangeEvent event) {
+        if (isIgnoringEvents()) {
+            return;
+        }
+        Entity selectedEntity = currentEntity();
+        if (selectedEntity != null) {
+            computeCFWarningHexes(selectedEntity);
+        }
     }
 
     private void computeCFWarningHexes(Entity ce) {
@@ -4947,17 +7274,17 @@ public class MovementDisplay extends ActionPhaseDisplay {
             String title = Messages.getString("MovementDisplay.UnjamRAC.title");
             String msg = Messages.getString("MovementDisplay.UnjamRAC.message");
             if ((gear == MovementDisplay.GEAR_JUMP) ||
-                  (gear == MovementDisplay.GEAR_CHARGE) ||
-                  (gear == MovementDisplay.GEAR_DFA) ||
-                  ((cmd.getMpUsed() > entity.getWalkMP()) &&
-                        !(cmd.getLastStep().isOnlyPavementOrRoad() &&
-                              (cmd.getMpUsed() <= (entity.getWalkMP() + 1)))) ||
-                  (opts.booleanOption("tacops_tank_crews") &&
-                        (cmd.getMpUsed() > 0) &&
-                        (entity instanceof Tank) &&
-                        (entity.getCrew().getSize() < 2)) ||
-                  (gear == MovementDisplay.GEAR_SWIM) ||
-                  (gear == MovementDisplay.GEAR_RAM)) {
+                (gear == MovementDisplay.GEAR_CHARGE) ||
+                (gear == MovementDisplay.GEAR_DFA) ||
+                ((cmd.getMpUsed() > entity.getWalkMP()) &&
+                 !(cmd.getLastStep().isOnlyPavementOrRoad() &&
+                   (cmd.getMpUsed() <= (entity.getWalkMP() + 1)))) ||
+                (opts.booleanOption("tacops_tank_crews") &&
+                 (cmd.getMpUsed() > 0) &&
+                 (entity instanceof Tank) &&
+                 (entity.getCrew().getSize() < 2)) ||
+                (gear == MovementDisplay.GEAR_SWIM) ||
+                (gear == MovementDisplay.GEAR_RAM)) {
 
                 setUnjamEnabled(false);
             } else if (clientgui.doYesNoDialog(title, msg)) {
@@ -4984,9 +7311,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
             computeMovementEnvelope(entity);
         } else if (actionCmd.equals(MoveCommand.MOVE_JUMP.getCmd())) {
             if ((gear != MovementDisplay.GEAR_JUMP) &&
-                  !((cmd.getLastStep() != null) &&
-                        cmd.getLastStep().isFirstStep() &&
-                        (cmd.getLastStep().getType() == MoveStepType.LAY_MINE))) {
+                !((cmd.getLastStep() != null) &&
+                  cmd.getLastStep().isFirstStep() &&
+                  (cmd.getLastStep().getType() == MoveStepType.LAY_MINE))) {
                 clear();
             }
             gear = MovementDisplay.GEAR_JUMP;
@@ -4995,9 +7322,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 String[] choices = { "Mechanical Jump Boosters", "Jump Jets" };
 
                 int jumpChoice = JOptionPane.showOptionDialog(JOptionPane.getFrameForComponent(this),
-                      "Choose jump type:", "Choose Jump Type",
-                      JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
-                      null, choices, choices[1]);
+                                                              "Choose jump type:", "Choose Jump Type",
+                                                              JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
+                                                              null, choices, choices[1]);
 
                 if (jumpChoice == 0) {
                     jumpSubGear = GEAR_SUB_MEK_BOOSTERS;
@@ -5008,9 +7335,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
                     jumpSubGear = GEAR_SUB_MEK_BOOSTERS;
                 }
             }
-            if (!cmd.isJumping()) {
-                initializeJumpMovePath();
-            }
+            declareJumpForCurrentPath();
             Color jumpColor = GUIP.getMoveJumpColor();
             clientgui.boardViews().forEach(bv -> ((BoardView) bv).setHighlightColor(jumpColor));
             computeMovementEnvelope(entity);
@@ -5020,8 +7345,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
             }
             gear = MovementDisplay.GEAR_SWIM;
             entity.setMovementMode((entity instanceof BipedMek) ?
-                  EntityMovementMode.BIPED_SWIM :
-                  EntityMovementMode.QUAD_SWIM);
+                                   EntityMovementMode.BIPED_SWIM :
+                                   EntityMovementMode.QUAD_SWIM);
         } else if (actionCmd.equals(MoveCommand.MOVE_MODE_CONVERT.getCmd())) {
             EntityMovementMode nextMode = entity.nextConversionMode(cmd.getFinalConversionMode());
             // LAMs may have to skip the next mode due to damage
@@ -5035,12 +7360,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
             }
             adjustConvertSteps(nextMode);
         } else if (actionCmd.equals(MoveCommand.MOVE_MODE_LEG.getCmd())) {
-            if (entity instanceof QuadVee) {
-                adjustConvertSteps(EntityMovementMode.QUAD);
-            } else if (entity instanceof TripodMek) {
-                adjustConvertSteps(EntityMovementMode.TRIPOD);
-            } else if (entity instanceof BipedMek) {
-                adjustConvertSteps(EntityMovementMode.BIPED);
+            switch (entity) {
+                case QuadVee ignored -> adjustConvertSteps(EntityMovementMode.QUAD);
+                case TripodMek ignored -> adjustConvertSteps(EntityMovementMode.TRIPOD);
+                case BipedMek ignored -> adjustConvertSteps(EntityMovementMode.BIPED);
+                default -> {
+                }
             }
         } else if (actionCmd.equals(MoveCommand.MOVE_MODE_VEE.getCmd())) {
             if (entity instanceof QuadVee quadVee && quadVee.getMotiveType() == QuadVee.MOTIVE_WHEEL) {
@@ -5079,8 +7404,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
             clear();
             if (!game.containsMinefield(entity.getPosition())) {
                 clientgui.addToast(ToastLevel.WARNING,
-                      Messages.getString("MovementDisplay.CantClearMinefield") + ": "
-                            + Messages.getString("MovementDisplay.NoMinefield"), currentEntity());
+                                   Messages.getString("MovementDisplay.CantClearMinefield") + ": "
+                                   + Messages.getString("MovementDisplay.NoMinefield"), currentEntity());
                 return;
             }
 
@@ -5088,8 +7413,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
             int clear = Minefield.CLEAR_NUMBER_INFANTRY;
             int boom = Minefield.CLEAR_NUMBER_INFANTRY_ACCIDENT;
             // Check for Minesweeping Engineers
-            if ((currentEntity() instanceof Infantry inf)) {
-                if (inf.hasSpecialization(Infantry.MINE_ENGINEERS)) {
+            if (currentEntity() instanceof ConvInfantry inf) {
+                if (inf.hasSpecialization(ConvInfantry.MINE_ENGINEERS)) {
                     clear = Minefield.CLEAR_NUMBER_INF_ENG;
                     boom = Minefield.CLEAR_NUMBER_INF_ENG_ACCIDENT;
                 }
@@ -5113,12 +7438,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
             String title = Messages.getString("MovementDisplay.ChooseMinefieldDialog.title");
             String body = Messages.getString("MovementDisplay.ChooseMinefieldDialog.message");
             String input = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
-                  body,
-                  title,
-                  JOptionPane.QUESTION_MESSAGE,
-                  null,
-                  choices,
-                  null);
+                                                                body,
+                                                                title,
+                                                                JOptionPane.QUESTION_MESSAGE,
+                                                                null,
+                                                                choices,
+                                                                null);
             Minefield mf = null;
             if (input != null) {
                 for (int loop = 0; loop < choices.length; loop++) {
@@ -5130,7 +7455,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             }
             title = Messages.getString("MovementDisplay.ClearMinefieldDialog.title");
             body = Messages.getString("MovementDisplay.ClearMinefieldDialog.message", clear, boom);
-            if ((null != mf) && clientgui.doYesNoDialog(title, body)) {
+            if ((mf != null) && clientgui.doYesNoDialog(title, body)) {
                 addStepToMovePath(MoveStepType.CLEAR_MINEFIELD, mf);
                 ready();
             }
@@ -5146,9 +7471,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             }
             gear = MovementDisplay.GEAR_DFA;
             computeMovementEnvelope(entity);
-            if (!cmd.isJumping()) {
-                initializeJumpMovePath();
-            }
+            declareJumpForCurrentPath();
         } else if (actionCmd.equals(MoveCommand.MOVE_RAM.getCmd())) {
             if (gear != MovementDisplay.GEAR_LAND) {
                 clear();
@@ -5166,7 +7489,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             }
 
             if (opts.booleanOption(OptionsConstants.ADVANCED_GROUND_MOVEMENT_TAC_OPS_CAREFUL_STAND)
-                  && (entity.getWalkMP() > 2)) {
+                && (entity.getWalkMP() > 2)) {
                 String title = Messages.getString("MovementDisplay.CarefulStand.title");
                 String body = Messages.getString("MovementDisplay.CarefulStand.message");
                 boolean response = clientgui.doYesNoDialog(title, body);
@@ -5199,7 +7522,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         } else if (actionCmd.equals(MoveCommand.MOVE_BRACE.getCmd())) {
             var options = currentEntity().getValidBraceLocations();
             if (options.size() == 1) {
-                addStepToMovePath(MoveStepType.BRACE, options.get(0));
+                addStepToMovePath(MoveStepType.BRACE, options.getFirst());
             } else if (options.size() > 1) {
                 String[] locationNames = new String[options.size()];
 
@@ -5211,12 +7534,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 String title = "Choose Brace Location";
                 String body = "Choose the location to brace:";
                 String option = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
-                      body,
-                      title,
-                      JOptionPane.QUESTION_MESSAGE,
-                      null,
-                      locationNames,
-                      locationNames[0]);
+                                                                     body,
+                                                                     title,
+                                                                     JOptionPane.QUESTION_MESSAGE,
+                                                                     null,
+                                                                     locationNames,
+                                                                     locationNames[0]);
 
                 // Verify that we have a valid option...
                 if (option != null) {
@@ -5226,8 +7549,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 }
             }
         } else if (actionCmd.equals(MoveCommand.MOVE_FLEE.getCmd()) &&
-              clientgui.doYesNoDialog(Messages.getString("MovementDisplay.EscapeDialog.title"),
-                    Messages.getString("MovementDisplay.EscapeDialog.message"))) {
+                   clientgui.doYesNoDialog(Messages.getString("MovementDisplay.EscapeDialog.title"),
+                                           Messages.getString("MovementDisplay.EscapeDialog.message"))) {
             addStepToMovePath(MoveStepType.FLEE);
             ready();
             clear();
@@ -5236,14 +7559,14 @@ public class MovementDisplay extends ActionPhaseDisplay {
         } else if (actionCmd.equals(MoveCommand.MOVE_EJECT.getCmd())) {
             if (entity instanceof Tank) {
                 if (clientgui.doYesNoDialog(Messages.getString("MovementDisplay.AbandonDialog.title"),
-                      Messages.getString("MovementDisplay.AbandonDialog.message"))) {
+                                            Messages.getString("MovementDisplay.AbandonDialog.message"))) {
                     clear();
                     addStepToMovePath(MoveStepType.EJECT);
                     ready();
                 }
             } else if (entity.isLargeCraft()) {
                 if (clientgui.doYesNoDialog(Messages.getString("MovementDisplay.AbandonDialog.title"),
-                      Messages.getString("MovementDisplay.AbandonDialog.message"))) {
+                                            Messages.getString("MovementDisplay.AbandonDialog.message"))) {
                     clear();
                     // If we're abandoning while grounded, find a legal position to put an
                     // EjectedCrew unit
@@ -5256,7 +7579,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
                     ready();
                 }
             } else if (clientgui.doYesNoDialog(Messages.getString("MovementDisplay.AbandonDialog1.title"),
-                  Messages.getString("MovementDisplay.AbandonDialog1.message"))) {
+                                               Messages.getString("MovementDisplay.AbandonDialog1.message"))) {
                 clear();
                 addStepToMovePath(MoveStepType.EJECT);
                 ready();
@@ -5265,8 +7588,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
             // Mek abandonment (two-phase per TacOps:AR p.165)
             if ((entity instanceof Mek mek) && mek.canAbandon()) {
                 if (clientgui.doYesNoDialog(
-                      Messages.getString("MovementDisplay.MekAbandonDialog.title"),
-                      Messages.getString("MovementDisplay.MekAbandonDialog.message"))) {
+                        Messages.getString("MovementDisplay.MekAbandonDialog.title"),
+                        Messages.getString("MovementDisplay.MekAbandonDialog.message"))) {
                     clear();
                     addStepToMovePath(MoveStepType.ABANDON);
                     ready();
@@ -5304,31 +7627,66 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 addStepToMovePath(MoveStepType.DISCONNECT, other);
             } // else - didn't find a unit to tow
         } else if (actionCmd.equals(MoveCommand.MOVE_MOUNT.getCmd())) {
-            Entity other = getMountedUnit();
-            if (other != null) {
-                addStepToMovePath(MoveStepType.MOUNT, other);
+            SmallCraft waitingForCarrier = CraneRules.isCraneOnlyUnit(currentEntity())
+                  ? CraneRules.findCarrierWorkingOn(currentEntity().getId(), game) : null;
+            if (waitingForCarrier != null) {
+                // For a unit already waiting for the cranes the Mount button reads Stop Loading
+                LOGGER.debug("[Crane] {}: declaring Stop Loading for {}", currentEntity().getDisplayName(),
+                      waitingForCarrier.getDisplayName());
+                addStepToMovePath(MoveStepType.STOP_CRANE_OPERATION, waitingForCarrier);
                 ready();
+            } else if (CraneRules.isCraneOnlyUnit(currentEntity())) {
+                // For VTOLs, fighters and small craft the Mount button reads Load by Crane (TW p.90)
+                SmallCraft carrier = CraneCommandDialogs.chooseCarrier(clientgui.getFrame(), currentEntity(),
+                      CraneRules.carriersInReach(currentEntity(), game));
+                if (carrier != null) {
+                    addStepToMovePath(MoveStepType.LOAD_BY_CRANE, carrier);
+                    ready();
+                }
+            } else {
+                Entity other = getMountedUnit();
+                if (other != null) {
+                    addStepToMovePath(MoveStepType.MOUNT, other);
+                    ready();
+                }
             }
         } else if (actionCmd.equals(MoveCommand.MOVE_UNLOAD.getCmd())) {
             Entity other = getUnloadedUnit();
-            if (other != null) {
-                if (!other.isInfantry() ||
-                      currentEntity() instanceof SmallCraft ||
-                      (currentEntity().isSupportVehicle() && (currentEntity().getWeightClass()
-                            == EntityWeightClass.WEIGHT_LARGE_SUPPORT))
-                      // FIXME: unclear why towed/towing is checked here:
-                      ||
-                      !currentEntity().getAllTowedUnits().isEmpty() ||
-                      currentEntity().getTowedBy() != Entity.NONE) {
+            if ((other != null) && (currentEntity() instanceof SmallCraft carrier)
+                  && CraneRules.isCraneOnlyUnit(other)) {
+                if (carrier.getCraneOperations().findFor(other.getId()) != null) {
+                    stopCraneUnloading(carrier, other);
+                } else {
+                    unloadByCrane(carrier, other);
+                }
+            } else if (other != null) {
+                // A unit leaving a VTOL or WiGE that has not landed stays in its hex (TW p.225, errata v12.0)
+                boolean unloadsIntoCarrierHex = isCarrierAirborneAtEndOfPath(currentEntity());
+                if (!unloadsIntoCarrierHex && (!other.isInfantry() ||
+                    currentEntity() instanceof SmallCraft ||
+                    (currentEntity().isSupportVehicle() && (currentEntity().getWeightClass()
+                                                            == EntityWeightClass.WEIGHT_LARGE_SUPPORT))
+                    // FIXME: unclear why towed/towing is checked here:
+                    ||
+                    !currentEntity().getAllTowedUnits().isEmpty() ||
+                    currentEntity().getTowedBy() != Entity.NONE)) {
                     // unload into adjacent hexes
-                    Coords pos = getUnloadPosition(other);
-                    if (null != pos) {
+                    Coords pos = null;
+                    if (currentEntity() instanceof SmallCraft carrier) {
+                        // A unit dismounting a Small Craft or DropShip is placed by clicking a highlighted hex, then
+                        // chooses its facing (TW p.91); the click handler declares the step
+                        startUnloadHexSelection(carrier, other, unloadPositions(other));
+                    } else {
+                        pos = getUnloadPosition(other);
+                    }
+                    if (pos != null) {
                         // set other's position and end this turn - the unloading unit will get
                         // another turn for further unloading later
                         // Also mark the chosen unit as planning to unload this turn.
                         int length = cmd.length();
                         addStepToMovePath(MoveStepType.UNLOAD, other, pos);
-                        if (!(length == cmd.length() || cmd.getLastStepMovementType() == EntityMovementType.MOVE_ILLEGAL)) {
+                        if (!(length == cmd.length()
+                              || cmd.getLastStepMovementType() == EntityMovementType.MOVE_ILLEGAL)) {
                             // Record the hashcode of the target hex temporarily, for filtering.
                             other.setTargetBay(pos.hashCode());
                         }
@@ -5338,9 +7696,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
                             ready();
                         } else {
                             List<Entity> filteredUnits = unloadableUnits
-                                  .stream()
-                                  .filter(unloadable -> unloadable.getTargetBay() == UNSET_BAY)
-                                  .collect(Collectors.toList());
+                                    .stream()
+                                    .filter(unloadable -> unloadable.getTargetBay() == UNSET_BAY)
+                                    .toList();
                             if (filteredUnits.isEmpty()) {
                                 ready();
                             }
@@ -5356,11 +7714,14 @@ public class MovementDisplay extends ActionPhaseDisplay {
         } else if (actionCmd.equals(MoveCommand.MOVE_DROP_CARGO.getCmd())) {
             var options = currentEntity().getDistinctCarriedObjects();
             List<ICarryable> moreOptions = entity.getTransports()
-                  .stream()
-                  .filter(t -> t instanceof ExternalCargo)
-                  .map(t -> ((ExternalCargo) t).getCarryables().toArray(ICarryable[]::new))
-                  .flatMap(Arrays::stream)
-                  .toList().stream().filter(carryable -> !options.contains(carryable)).collect(Collectors.toList());
+                                                 .stream()
+                                                 .filter(t -> t instanceof ExternalCargo)
+                                                 .map(t -> t.getCarryables().toArray(ICarryable[]::new))
+                                                 .flatMap(Arrays::stream)
+                                                 .toList()
+                                                 .stream()
+                                                 .filter(carryable -> !options.contains(carryable))
+                                                 .toList();
 
             List<ICarryable> fullOptions = new ArrayList<>(options);
             fullOptions.addAll(moreOptions);
@@ -5378,12 +7739,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 String title = "Choose Cargo to Drop";
                 String body = "Choose the cargo to drop:";
                 String option = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
-                      body,
-                      title,
-                      JOptionPane.QUESTION_MESSAGE,
-                      null,
-                      locationMap.keySet().toArray(),
-                      locationMap.keySet().toArray()[0]);
+                                                                     body,
+                                                                     title,
+                                                                     JOptionPane.QUESTION_MESSAGE,
+                                                                     null,
+                                                                     locationMap.keySet().toArray(),
+                                                                     locationMap.keySet().toArray()[0]);
 
                 // Verify that we have a valid option...
                 if (option != null) {
@@ -5395,24 +7756,52 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
         if (actionCmd.equals(MoveCommand.MOVE_RAISE_ELEVATION.getCmd())) {
             addStepToMovePath(MoveStepType.UP);
+        } else if (actionCmd.equals(MoveCommand.MOVE_DESCEND.getCmd())) {
+            // On-demand Descend dialog: only meaningful for a mid-climb / dangling Mek.
+            // Replaces the auto-prompt that fired at turn start.
+            if ((entity instanceof Mek climbingMek) && entity.isClimbing()
+                && ClimbingHelper.canClimb(entity)) {
+                promptContinueClimbing(climbingMek);
+            }
         } else if (actionCmd.equals(MoveCommand.MOVE_LOWER_ELEVATION.getCmd())) {
             if (entity.isAero()) {
                 PlanetaryConditions conditions = game.getPlanetaryConditions();
                 boolean spheroidOrLessThanThin = ((IAero) entity).isSpheroid() ||
-                      conditions.getAtmosphere().isLighterThan(Atmosphere.THIN);
-                if ((null != cmd.getLastStep()) &&
-                      (cmd.getLastStep().getNDown() == 1) &&
-                      (cmd.getLastStep().getVelocity() < 12) &&
-                      !spheroidOrLessThanThin) {
+                                                 conditions.getAtmosphere().isLighterThan(Atmosphere.THIN);
+                if ((cmd.getLastStep() != null) &&
+                    (cmd.getLastStep().getNDown() == 1) &&
+                    (cmd.getLastStep().getVelocity() < 12) &&
+                    !spheroidOrLessThanThin) {
                     addStepToMovePath(MoveStepType.ACC, true);
                     computeMovementEnvelope(entity);
                 }
             }
             addStepToMovePath(MoveStepType.DOWN);
+        } else if (actionCmd.equals(MoveCommand.MOVE_ELEVATOR_UP.getCmd())) {
+            addStepToMovePath(MoveStepType.ELEVATOR_ASCEND);
+        } else if (actionCmd.equals(MoveCommand.MOVE_ELEVATOR_DOWN.getCmd())) {
+            addStepToMovePath(MoveStepType.ELEVATOR_DESCEND);
         } else if (actionCmd.equals(MoveCommand.MOVE_CLIMB_MODE.getCmd())) {
+            // When toggling climb mode ON, check if the Mek can actually climb
+            boolean turningOn = !cmd.getFinalClimbMode();
             MoveStep ms = cmd.getLastStep();
             if ((ms != null) &&
-                  ((ms.getType() == MoveStepType.CLIMB_MODE_ON) || (ms.getType() == MoveStepType.CLIMB_MODE_OFF))) {
+                ((ms.getType() == MoveStepType.CLIMB_MODE_ON) || (ms.getType() == MoveStepType.CLIMB_MODE_OFF))) {
+                turningOn = (ms.getType() == MoveStepType.CLIMB_MODE_OFF);
+            }
+            if (turningOn && game.getOptions()
+                                 .booleanOption(OptionsConstants.ADVANCED_GROUND_MOVEMENT_TAC_OPS_CLIMBING)) {
+                String reason = ClimbingHelper.getClimbingImpossibleReason(entity);
+                if (reason != null) {
+                    JOptionPane.showMessageDialog(clientgui.getFrame(), reason,
+                                                  Messages.getString("MovementDisplay.ClimbingDialog.title"),
+                                                  JOptionPane.WARNING_MESSAGE);
+                }
+            }
+
+            ms = cmd.getLastStep();
+            if ((ms != null) &&
+                ((ms.getType() == MoveStepType.CLIMB_MODE_ON) || (ms.getType() == MoveStepType.CLIMB_MODE_OFF))) {
                 MoveStep lastStep = cmd.getLastStep();
                 cmd.removeLastStep();
                 // Add another climb mode step. Without this, we end up with 3 effect modes: no climb step, climb step
@@ -5428,6 +7817,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             } else {
                 addStepToMovePath(MoveStepType.CLIMB_MODE_ON);
             }
+            updateClimbModeButtonText();
             computeMovementEnvelope(entity);
         } else if (actionCmd.equals(MoveCommand.MOVE_LAY_MINE.getCmd())) {
             int i = chooseMineToLay();
@@ -5437,10 +7827,14 @@ public class MovementDisplay extends ActionPhaseDisplay {
                     VibrabombSettingDialog vsd = new VibrabombSettingDialog(clientgui.getFrame());
                     vsd.setVisible(true);
                     m.setVibraSetting(vsd.getSetting());
+                } else if (m.getMineType() == MiscMounted.MINE_EMP) {
+                    EMPMineSettingDialog empDialog = new EMPMineSettingDialog(clientgui.getFrame());
+                    empDialog.setVisible(true);
+                    m.setEmpSetting(empDialog.getSetting());
                 }
                 if (cmd.getLastStep() == null &&
-                      entity instanceof BattleArmor &&
-                      entity.getMovementMode().equals(EntityMovementMode.INF_JUMP)) {
+                    entity instanceof BattleArmor &&
+                    entity.getMovementMode().equals(EntityMovementMode.INF_JUMP)) {
                     initializeJumpMovePath();
                     gear = GEAR_JUMP;
                     Color jumpColor = GUIP.getMoveJumpColor();
@@ -5453,9 +7847,44 @@ public class MovementDisplay extends ActionPhaseDisplay {
             ((Infantry) entity).createLocalSupport();
             clientgui.getClient().sendUpdateEntity(currentEntity());
         } else if (actionCmd.equals(MoveCommand.MOVE_DIG_IN.getCmd())) {
-            addStepToMovePath(MoveStepType.DIG_IN);
+            if (MoveStep.isFortifiableTerrain(game.getHexOf(entity))) {
+                addStepToMovePath(MoveStepType.DIG_IN);
+            } else {
+                clientgui.addToast(ToastLevel.WARNING,
+                                   Messages.getString("MovementDisplay.digInIllegalTerrain.toast"), entity);
+            }
+        } else if (actionCmd.equals(MoveCommand.MOVE_HIT_DECK.getCmd())) {
+            addStepToMovePath(MoveStepType.HIT_THE_DECK);
+            // Field-weapon infantry may only fire in their front arc while on the deck (TO:AR p.106). There is no
+            // facing-selection dialog, so hint that turning in place (free) designates the facing.
+            if ((entity instanceof ConvInfantry convInfantry) && convInfantry.hasActiveFieldWeapon()) {
+                clientgui.addToast(ToastLevel.INFO,
+                                   Messages.getString("MovementDisplay.hitDeckFacing.toast"), entity);
+            }
         } else if (actionCmd.equals(MoveCommand.MOVE_FORTIFY.getCmd())) {
-            addStepToMovePath(MoveStepType.FORTIFY);
+            if (MoveStep.isFortifiableTerrain(game.getHexOf(entity))) {
+                addStepToMovePath(MoveStepType.FORTIFY);
+            } else {
+                clientgui.addToast(ToastLevel.WARNING,
+                                   Messages.getString("MovementDisplay.fortifyIllegalTerrain.toast"), entity);
+            }
+        } else if (actionCmd.equals(MoveCommand.MOVE_CLEAR_RUBBLE.getCmd())) {
+            // Enter target-selection: the player clicks the rubble hex to drive into and clear (TacOps).
+            if (gear != MovementDisplay.GEAR_LAND) {
+                clear();
+            }
+            gear = MovementDisplay.GEAR_CLEAR_RUBBLE;
+            LOGGER.debug("[Bulldozer] {}: entering clear-rubble target mode - awaiting rubble hex selection",
+                         entity.getDisplayName());
+            setStatusBarText(Messages.getString("MovementDisplay.status.selectRubbleHex"));
+            computeMovementEnvelope(entity);
+        } else if (actionCmd.equals(MoveCommand.MOVE_BUILD_BRIDGE.getCmd())) {
+            if ((currentEntity() instanceof ConvInfantry bridgePlatoon) && bridgePlatoon.hasBridgeInProgress()) {
+                // A bridge is in progress (building, paused, or dismantling): offer the valid actions for this state.
+                showBridgeActionChooser(bridgePlatoon);
+            } else {
+                startBridgeBuildSelection();
+            }
         } else if (actionCmd.equals(MoveCommand.MOVE_TAKE_COVER.getCmd())) {
             addStepToMovePath(MoveStepType.TAKE_COVER);
         } else if (actionCmd.equals(MoveCommand.MOVE_SHAKE_OFF.getCmd())) {
@@ -5489,21 +7918,21 @@ public class MovementDisplay extends ActionPhaseDisplay {
             addStepToMovePath(MoveStepType.BOOTLEGGER);
         } else if (actionCmd.equals(MoveCommand.MOVE_SHUTDOWN.getCmd())) {
             if (clientgui.doYesNoDialog(Messages.getString("MovementDisplay.ShutdownDialog.title"),
-                  Messages.getString("MovementDisplay.ShutdownDialog.message"))) {
+                                        Messages.getString("MovementDisplay.ShutdownDialog.message"))) {
                 addStepToMovePath(MoveStepType.SHUTDOWN);
                 ready();
             }
         } else if (actionCmd.equals(MoveCommand.MOVE_STARTUP.getCmd())) {
             // Check if unit has pending abandonment - warn that startup will cancel it
-            boolean proceedWithStartup = true;
+            boolean proceedWithStartup;
             if (entity.isPendingAbandon()) {
                 proceedWithStartup = clientgui.doYesNoDialog(
-                      Messages.getString("MovementDisplay.StartupCancelAbandonDialog.title"),
-                      Messages.getString("MovementDisplay.StartupCancelAbandonDialog.message"));
+                        Messages.getString("MovementDisplay.StartupCancelAbandonDialog.title"),
+                        Messages.getString("MovementDisplay.StartupCancelAbandonDialog.message"));
             } else {
                 proceedWithStartup = clientgui.doYesNoDialog(
-                      Messages.getString("MovementDisplay.StartupDialog.title"),
-                      Messages.getString("MovementDisplay.StartupDialog.message"));
+                        Messages.getString("MovementDisplay.StartupDialog.title"),
+                        Messages.getString("MovementDisplay.StartupDialog.message"));
             }
             if (proceedWithStartup) {
                 clear();
@@ -5512,7 +7941,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             }
         } else if (actionCmd.equals(MoveCommand.MOVE_SELF_DESTRUCT.getCmd())) {
             if (clientgui.doYesNoDialog(Messages.getString("MovementDisplay.SelfDestructDialog.title"),
-                  Messages.getString("MovementDisplay.SelfDestructDialog.message"))) {
+                                        Messages.getString("MovementDisplay.SelfDestructDialog.message"))) {
                 addStepToMovePath(MoveStepType.SELF_DESTRUCT);
                 ready();
             }
@@ -5525,13 +7954,14 @@ public class MovementDisplay extends ActionPhaseDisplay {
         } else if (actionCmd.equals(MoveCommand.MOVE_HOVER.getCmd())) {
             addStepToMovePath(MoveStepType.HOVER);
             if (entity instanceof LandAirMek
-                  && entity.getMovementMode() == EntityMovementMode.WIGE
-                  && entity.isAirborne()) {
+                && entity.getMovementMode() == EntityMovementMode.WIGE
+                && entity.isAirborne()) {
                 gear = GEAR_LAND;
             }
         } else if (actionCmd.equals(MoveCommand.MOVE_MANEUVER.getCmd())) {
             ManeuverChoiceDialog choiceDialog = new ManeuverChoiceDialog(clientgui.getFrame(),
-                  Messages.getString("MovementDisplay.ManeuverDialog.title"));
+                                                                         Messages.getString(
+                                                                                 "MovementDisplay.ManeuverDialog.title"));
 
             IAero a = (IAero) entity;
             MoveStep last = cmd.getLastStep();
@@ -5539,7 +7969,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             int altitude = entity.getAltitude();
             Coords pos = entity.getPosition();
             int distance = 0;
-            if (null != last) {
+            if (last != null) {
                 vel = last.getVelocityLeft();
                 altitude = last.getAltitude();
                 distance = last.getDistance();
@@ -5552,7 +7982,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 ceil = 0;
             }
             choiceDialog.checkPerformability(vel, altitude, ceil, a.isVSTOL(), distance, board,
-                  cmd);
+                                             cmd);
             choiceDialog.setVisible(true);
             int manType = choiceDialog.getChoice();
             updateMove((manType > ManeuverType.MAN_NONE) && addManeuver(manType));
@@ -5566,7 +7996,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
                 addStepToMovePath(MoveStepType.LAUNCH, launched);
             }
         } else if (actionCmd.equals(MoveCommand.MOVE_RECOVER.getCmd()) ||
-              actionCmd.equals(MoveCommand.MOVE_DOCK.getCmd())) {
+                   actionCmd.equals(MoveCommand.MOVE_DOCK.getCmd())) {
             // if more than one unit is available as a carrier, then bring up an option dialog
             int recoverer = getRecoveryUnit();
             if (recoverer != NO_UNIT_SELECTED) {
@@ -5599,13 +8029,14 @@ public class MovementDisplay extends ActionPhaseDisplay {
         } else if (actionCmd.equals(MoveCommand.MOVE_DUMP.getCmd())) {
             dumpBombs();
         } else if (actionCmd.equals(MoveCommand.MOVE_TAKE_OFF.getCmd())) {
-            if (currentEntity().isAero() && (null != ((IAero) currentEntity()).hasRoomForHorizontalTakeOff())) {
+            if (currentEntity().isAero() && (((IAero) currentEntity()).hasRoomForHorizontalTakeOff()) != null) {
                 clientgui.addToast(ToastLevel.ERROR,
-                      Messages.getString("MovementDisplay.NoTakeOffDialog.message",
-                            ((IAero) currentEntity()).hasRoomForHorizontalTakeOff()), currentEntity());
+                                   Messages.getString("MovementDisplay.NoTakeOffDialog.message",
+                                                      ((IAero) currentEntity()).hasRoomForHorizontalTakeOff()),
+                                   currentEntity());
             } else {
                 if (clientgui.doYesNoDialog(Messages.getString("MovementDisplay.TakeOffDialog.title"),
-                      Messages.getString("MovementDisplay.TakeOffDialog.message"))) {
+                      takeOffConfirmationMessage())) {
                     clear();
                     addStepToMovePath(MoveStepType.TAKEOFF);
                     ready();
@@ -5613,7 +8044,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             }
         } else if (actionCmd.equals(MoveCommand.MOVE_VERT_TAKE_OFF.getCmd())) {
             if (clientgui.doYesNoDialog(Messages.getString("MovementDisplay.TakeOffDialog.title"),
-                  Messages.getString("MovementDisplay.TakeOffDialog.message"))) {
+                  takeOffConfirmationMessage())) {
                 clear();
                 addStepToMovePath(MoveStepType.VERTICAL_TAKE_OFF);
                 ready();
@@ -5653,18 +8084,18 @@ public class MovementDisplay extends ActionPhaseDisplay {
             // No players available?
             if (idx == 0) {
                 clientgui.addToast(ToastLevel.WARNING,
-                      Messages.getString("MovementDisplay.NoTraitorPlayers"));
+                                   Messages.getString("MovementDisplay.NoTraitorPlayers"));
                 return;
             }
 
             // Dialog for choosing which player to transfer to
             String option = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
-                  "Choose the player to gain ownership of this unit (" + e.getDisplayName() + ") when it turns traitor",
-                  "Traitor",
-                  JOptionPane.QUESTION_MESSAGE,
-                  null,
-                  options,
-                  options[0]);
+                                                                 "Choose the player to gain ownership of this unit (" + e.getDisplayName() + ") when it turns traitor",
+                                                                 "Traitor",
+                                                                 JOptionPane.QUESTION_MESSAGE,
+                                                                 null,
+                                                                 options,
+                                                                 options[0]);
 
             // Verify that we have a valid option...
             if (option != null) {
@@ -5674,49 +8105,39 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
                 // And now we perform the actual transfer
                 int confirm = JOptionPane.showConfirmDialog(clientgui.getFrame(),
-                      e.getDisplayName() + " will switch to " + name + "'s side at the end of this turn. Are you sure?",
-                      "Confirm",
-                      JOptionPane.YES_NO_OPTION);
+                                                            e.getDisplayName() + " will switch to " + name + "'s side at the end of this turn. Are you sure?",
+                                                            "Confirm",
+                                                            JOptionPane.YES_NO_OPTION);
                 if (confirm == JOptionPane.YES_OPTION) {
-                    e.setTraitorId(id);
-                    clientgui.getClient().sendUpdateEntity(e);
+                    // the /traitor command sets the pending switch on the server's own copy of the unit, where the
+                    // END phase resolves it; sending the whole unit back for one field would carry stale state along
+                    LOGGER.info("[Traitor] Requesting switch of {} (unit id {}) to player {} ({})",
+                                e.getDisplayName(), e.getId(), id, name);
+                    clientgui.getClient().sendChat(String.format("/traitor %d %d", e.getId(), id));
                 }
             }
         } else if (actionCmd.equals(MoveCommand.MOVE_CHAFF.getCmd())) {
             if (clientgui.doYesNoDialog(Messages.getString("MovementDisplay.ConfirmChaff.title"),
-                  Messages.getString("MovementDisplay.ConfirmChaff.message"))) {
+                                        Messages.getString("MovementDisplay.ConfirmChaff.message"))) {
                 isUsingChaff = true;
             }
+        } else if (actionCmd.equals(MoveCommand.MOVE_CLEAR_DEPLOY.getCmd())) {
+            Entity currentlySelectedEntity = currentEntity();
+            if (currentlySelectedEntity != null) {
+                DeploymentHelper deploymentHelper = new DeploymentHelper(clientgui);
+                deploymentHelper.setStartingFacing(currentlySelectedEntity,
+                                                   game.getPlayersList(),
+                                                   currentlySelectedEntity.getPosition());
+            }
+            clear(false);
+            if (currentlySelectedEntity != null) {
+                lastDeploymentOption = null;
+                lastHexDeploymentOptions.clear();
+                originalFacing = -1;
+            }
         }
-        updateProneButtons();
-        updateRACButton();
-        updateSearchlightButton();
-        updateElevationButtons();
-        updateTakeOffButtons();
-        updateLandButtons();
-        updateFlyOffButton();
-        updateLaunchButton();
-        updateLoadButtons();
-        updateDropButton();
-        updateConvertModeButton();
-        updateRecklessButton();
-        updateHoverButton();
-        updateManeuverButton();
-        updateEvadeButton();
-        updateBootleggerButton();
-        updateShutdownButton();
-        updateStartupButton();
-        updateSelfDestructButton();
-        updateTraitorButton();
-        updateSpeedButtons();
-        updateThrustButton();
-        updateRollButton();
-        updateTakeCoverButton();
-        updateLayMineButton();
-        updateBraceButton();
-        checkFuel();
-        checkOOC();
-        checkAtmosphere();
+
+        refreshButtons();
 
         // If small craft / DropShip that has unloaded units, then only allowed to
         // unload more
@@ -5729,7 +8150,6 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
     /**
      * @param ce The entity to test
-     *
      * @return True when the given unit is a Mek with both jump jets and mechanical jump boosters.
      */
     private boolean mustChooseJumpType(Entity ce) {
@@ -5743,17 +8163,17 @@ public class MovementDisplay extends ActionPhaseDisplay {
         var options = game.getGroundObjects(finalPosition());
         options.addAll(game.getEntitiesVector(finalPosition()).stream().filter(Entity::isCarryableObject).toList());
         var displayedOptions =
-              options.stream().filter(o -> currentEntity().canPickupCarryableObject(o)).toList();
+                options.stream().filter(o -> currentEntity().canPickupCarryableObject(o)).toList();
 
         // if there's only one thing to pick up, pick it up. regardless of how many objects we are picking up, we may
         // have to choose the location with which to pick it up
         if (displayedOptions.size() == 1) {
-            Integer pickupLocation = getPickupLocation(displayedOptions.get(0));
+            Integer pickupLocation = getPickupLocation(displayedOptions.getFirst());
 
             if (pickupLocation != null) {
                 Map<Integer, Integer> data = new HashMap<>();
                 // we pick the only eligible object out of all the objects on the ground
-                data.put(MoveStep.CARGO_PICKUP_KEY, options.indexOf(displayedOptions.get(0)));
+                data.put(MoveStep.CARGO_PICKUP_KEY, options.indexOf(displayedOptions.getFirst()));
                 data.put(MoveStep.CARGO_LOCATION_KEY, pickupLocation);
 
                 addStepToMovePath(MoveStepType.PICKUP_CARGO, data);
@@ -5764,12 +8184,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
             String title = "Choose Cargo to Pick Up";
             String body = "Choose the cargo to pick up:";
             ICarryable option = (ICarryable) JOptionPane.showInputDialog(clientgui.getFrame(),
-                  body,
-                  title,
-                  JOptionPane.QUESTION_MESSAGE,
-                  null,
-                  displayedOptions.toArray(),
-                  displayedOptions.get(0));
+                                                                         body,
+                                                                         title,
+                                                                         JOptionPane.QUESTION_MESSAGE,
+                                                                         null,
+                                                                         displayedOptions.toArray(),
+                                                                         displayedOptions.getFirst());
 
             if (option != null) {
                 Integer pickupLocation = getPickupLocation(option);
@@ -5802,12 +8222,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
             String title = "Choose Pickup Location";
             String body = "Choose the location with which to pick up cargo:";
             String locationChoice = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
-                  body,
-                  title,
-                  JOptionPane.QUESTION_MESSAGE,
-                  null,
-                  locationMap.keySet().toArray(),
-                  locationMap.keySet().toArray()[0]);
+                                                                         body,
+                                                                         title,
+                                                                         JOptionPane.QUESTION_MESSAGE,
+                                                                         null,
+                                                                         locationMap.keySet().toArray(),
+                                                                         locationMap.keySet().toArray()[0]);
 
             if (locationChoice != null) {
                 pickupLocation = locationMap.get(locationChoice);
@@ -5831,7 +8251,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // Since conversion is not allowed in water, we shouldn't have to deal with the possibility of `swim` modes.
         // Account for grounded LAMs in fighter mode with movement type wheeled
         if (currentEntity().getMovementMode() == endMode || (currentEntity().isAero()
-              && endMode == EntityMovementMode.AERODYNE)) {
+                                                             && endMode == EntityMovementMode.AERODYNE)) {
             cmd.clear();
             return;
         }
@@ -5884,24 +8304,24 @@ public class MovementDisplay extends ActionPhaseDisplay {
             entity = stranded.elementAt(index);
             transport = clientgui.getClient().getEntity(entity.getTransportId());
             String buffer;
-            if (null == transport) {
+            if (transport == null) {
                 buffer = entity.getDisplayName();
             } else {
                 buffer = Messages.getString("MovementDisplay.EntityAt",
-                      entity.getDisplayName(),
-                      transport.getPosition().getBoardNum());
+                                            entity.getDisplayName(),
+                                            transport.getPosition().getBoardNum());
             }
             names[index] = buffer;
         }
 
         // Show the choices to the player
         int[] indexes = clientgui.doChoiceDialog(Messages.getString("MovementDisplay.UnloadStrandedUnitsDialog.title"),
-              Messages.getString("MovementDisplay.UnloadStrandedUnitsDialog.message"),
-              names);
+                                                 Messages.getString("MovementDisplay.UnloadStrandedUnitsDialog.message"),
+                                                 names);
 
         // Convert the indexes into selected entity IDs and tell the server.
         int[] ids = null;
-        if (null != indexes) {
+        if (indexes != null) {
             ids = new int[indexes.length];
             for (int index = 0; index < indexes.length; index++) {
                 entity = stranded.elementAt(index);
@@ -5935,7 +8355,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         Entity entity = game.getEntity(boardViewEvent.getEntityId());
 
-        if (null == entity) {
+        if (entity == null) {
             return;
         }
 
@@ -6005,6 +8425,17 @@ public class MovementDisplay extends ActionPhaseDisplay {
         clientgui.getMenuBar().setEnabled(MoveCommand.MOVE_UNLOAD.getCmd(), enabled);
     }
 
+    /**
+     * Labels the Unload button, which reads Stop Unloading when a carrier has only crane unloading left to stop.
+     *
+     * @param command the message key of the label, without the "MovementDisplay." prefix
+     */
+    private void setUnloadButtonLabel(String command) {
+        getBtn(MoveCommand.MOVE_UNLOAD).setText(Messages.getString("MovementDisplay." + command));
+        getBtn(MoveCommand.MOVE_UNLOAD).setToolTipText(
+              createToolTip(command, "MovementDisplay.", MoveCommand.MOVE_UNLOAD.getHotKeyDesc()));
+    }
+
     private void setDisconnectEnabled(boolean enabled) {
         getBtn(MoveCommand.MOVE_DISCONNECT).setEnabled(enabled);
         clientgui.getMenuBar().setEnabled(MoveCommand.MOVE_DISCONNECT.getCmd(), enabled);
@@ -6054,10 +8485,11 @@ public class MovementDisplay extends ActionPhaseDisplay {
         setFlyOffEnabled(enabled, false);
     }
 
-    private void setFlyOffEnabled(boolean enabled, boolean isClimbOut) {
+    private void setFlyOffEnabled(boolean enabled,
+                                  boolean isClimbOut) {
         String label = isClimbOut
-              ? Messages.getString("MovementDisplay.butClimbOut")
-              : Messages.getString("MovementDisplay.MoveOff");
+                       ? Messages.getString("MovementDisplay.butClimbOut")
+                       : Messages.getString("MovementDisplay.MoveOff");
         getBtn(MoveCommand.MOVE_FLY_OFF).setText(label);
         getBtn(MoveCommand.MOVE_FLY_OFF).setEnabled(enabled);
         clientgui.getMenuBar().setEnabled(MoveCommand.MOVE_FLY_OFF.getCmd(), enabled);
@@ -6093,8 +8525,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         // Check if can climb out (altitude 10 on ground map, requires both return flyover and climb out options)
         boolean canClimbOut = (altitude == 10) && isGroundBoard
-              && game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_RETURN_FLYOVER)
-              && game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_CLIMB_OUT);
+                              && game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_RETURN_FLYOVER)
+                              && game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_CLIMB_OUT);
 
         // Check if can fly off edge (same logic as updateFlyOffButton)
         boolean canFlyOffEdge = false;
@@ -6103,25 +8535,25 @@ public class MovementDisplay extends ActionPhaseDisplay {
             if (aero.isSpheroid() && !board.isSpace()) {
                 // Spheroids in atmosphere just need to be on edge
                 canFlyOffEdge = (entity.getWalkMP() > 0) &&
-                      ((position.getX() == 0) ||
-                            (position.getX() == (board.getWidth() - 1)) ||
-                            (position.getY() == 0) ||
-                            (position.getY() == (board.getHeight() - 1)));
+                                ((position.getX() == 0) ||
+                                 (position.getX() == (board.getWidth() - 1)) ||
+                                 (position.getY() == 0) ||
+                                 (position.getY() == (board.getHeight() - 1)));
             } else {
                 // Aerodynes and space - need correct facing and velocity
                 boolean evenX = (position.getX() % 2) == 0;
                 canFlyOffEdge = (velocityLeft > 0) &&
-                      (((position.getX() == 0) && ((facing == 5) || (facing == 4))) ||
-                            ((position.getX() == (board.getWidth() - 1)) &&
+                                (((position.getX() == 0) && ((facing == 5) || (facing == 4))) ||
+                                 ((position.getX() == (board.getWidth() - 1)) &&
                                   ((facing == 1) || (facing == 2))) ||
-                            ((position.getY() == 0) &&
+                                 ((position.getY() == 0) &&
                                   ((facing == 1) || (facing == 5) || (facing == 0)) &&
                                   evenX) ||
-                            ((position.getY() == 0) && (facing == 0)) ||
-                            ((position.getY() == (board.getHeight() - 1)) &&
+                                 ((position.getY() == 0) && (facing == 0)) ||
+                                 ((position.getY() == (board.getHeight() - 1)) &&
                                   ((facing == 2) || (facing == 3) || (facing == 4)) &&
                                   !evenX) ||
-                            ((position.getY() == (board.getHeight() - 1)) && (facing == 3)));
+                                 ((position.getY() == (board.getHeight() - 1)) && (facing == 3)));
             }
         }
 
@@ -6131,8 +8563,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
             // Both options available - ask player to choose
             // Yes = climb out, No = fly off edge
             doClimbOut = clientgui.doYesNoDialog(
-                  Messages.getString("MovementDisplay.ClimbOrFlyOff.title"),
-                  Messages.getString("MovementDisplay.ClimbOrFlyOff.message"));
+                    Messages.getString("MovementDisplay.ClimbOrFlyOff.title"),
+                    Messages.getString("MovementDisplay.ClimbOrFlyOff.message"));
         } else if (canClimbOut) {
             doClimbOut = true;
         }
@@ -6140,8 +8572,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
         if (doClimbOut) {
             // Climb out path
             if (clientgui.doYesNoDialog(
-                  Messages.getString("MovementDisplay.ClimbOutDialog.title"),
-                  Messages.getString("MovementDisplay.ClimbOutDialog.message"))) {
+                    Messages.getString("MovementDisplay.ClimbOutDialog.title"),
+                    Messages.getString("MovementDisplay.ClimbOutDialog.message"))) {
 
                 IGameOptions opts = game.getOptions();
                 if (opts.booleanOption(OptionsConstants.ADVANCED_AERO_RULES_RETURN_FLYOVER)) {
@@ -6159,12 +8591,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
         } else {
             // Normal fly off edge path (existing behavior)
             if (clientgui.doYesNoDialog(
-                  Messages.getString("MovementDisplay.FlyOffDialog.title"),
-                  Messages.getString("MovementDisplay.FlyOffDialog.message"))) {
+                    Messages.getString("MovementDisplay.FlyOffDialog.title"),
+                    Messages.getString("MovementDisplay.FlyOffDialog.message"))) {
 
                 IGameOptions opts = game.getOptions();
                 if (opts.booleanOption(OptionsConstants.ADVANCED_AERO_RULES_RETURN_FLYOVER) &&
-                      clientgui.doYesNoDialog(
+                    clientgui.doYesNoDialog(
                             Messages.getString("MovementDisplay.ReturnFly.title"),
                             Messages.getString("MovementDisplay.ReturnFly.message"))) {
                     addStepToMovePath(MoveStepType.RETURN);
@@ -6181,23 +8613,24 @@ public class MovementDisplay extends ActionPhaseDisplay {
      *
      * @return The selected edge direction, or NONE if cancelled
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     private OffBoardDirection showEdgeSelectionDialog() {
         String[] options = {
-              Messages.getString("MovementDisplay.Edge.North"),
-              Messages.getString("MovementDisplay.Edge.South"),
-              Messages.getString("MovementDisplay.Edge.East"),
-              Messages.getString("MovementDisplay.Edge.West")
+                Messages.getString("MovementDisplay.Edge.North"),
+                Messages.getString("MovementDisplay.Edge.South"),
+                Messages.getString("MovementDisplay.Edge.East"),
+                Messages.getString("MovementDisplay.Edge.West")
         };
 
         int result = JOptionPane.showOptionDialog(
-              clientgui.getFrame(),
-              Messages.getString("MovementDisplay.ClimbOutEdge.message"),
-              Messages.getString("MovementDisplay.ClimbOutEdge.title"),
-              JOptionPane.DEFAULT_OPTION,
-              JOptionPane.QUESTION_MESSAGE,
-              null,
-              options,
-              options[0]);
+                clientgui.getFrame(),
+                Messages.getString("MovementDisplay.ClimbOutEdge.message"),
+                Messages.getString("MovementDisplay.ClimbOutEdge.title"),
+                JOptionPane.DEFAULT_OPTION,
+                JOptionPane.QUESTION_MESSAGE,
+                null,
+                options,
+                options[0]);
 
         return switch (result) {
             case 0 -> OffBoardDirection.NORTH;
@@ -6233,7 +8666,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
         clientgui.getMenuBar().setEnabled(MoveCommand.MOVE_CHAFF.getCmd(), enabled);
     }
 
-    private void setSearchlightEnabled(boolean enabled, boolean state) {
+    private void setSearchlightEnabled(boolean enabled,
+                                       boolean state) {
         if (state) {
             getBtn(MoveCommand.MOVE_SEARCHLIGHT).setText(Messages.getString("MovementDisplay.butSearchlightOff"));
         } else {
@@ -6271,6 +8705,16 @@ public class MovementDisplay extends ActionPhaseDisplay {
     private void setLowerEnabled(boolean enabled) {
         getBtn(MoveCommand.MOVE_LOWER_ELEVATION).setEnabled(enabled);
         clientgui.getMenuBar().setEnabled(MoveCommand.MOVE_LOWER_ELEVATION.getCmd(), enabled);
+    }
+
+    private void setElevatorUpEnabled(boolean enabled) {
+        getBtn(MoveCommand.MOVE_ELEVATOR_UP).setEnabled(enabled);
+        clientgui.getMenuBar().setEnabled(MoveCommand.MOVE_ELEVATOR_UP.getCmd(), enabled);
+    }
+
+    private void setElevatorDownEnabled(boolean enabled) {
+        getBtn(MoveCommand.MOVE_ELEVATOR_DOWN).setEnabled(enabled);
+        clientgui.getMenuBar().setEnabled(MoveCommand.MOVE_ELEVATOR_DOWN.getCmd(), enabled);
     }
 
     private void setRecklessEnabled(boolean enabled) {
@@ -6444,14 +8888,14 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
     private void updateTurnButton() {
         final Entity currentEntity = currentEntity();
-        if (null == currentEntity) {
+        if (currentEntity == null) {
             return;
         }
 
         setTurnEnabled(!currentEntity.isImmobile() &&
-              !currentEntity.isStuck() &&
-              ((currentEntity.getWalkMP() > 0) || (currentEntity.getJumpMP() > 0)) &&
-              !(cmd.isJumping() && (currentEntity instanceof Mek) && (jumpSubGear == GEAR_SUB_MEK_BOOSTERS)));
+                       !currentEntity.isStuck() &&
+                       ((currentEntity.getWalkMP() > 0) || (currentEntity.getJumpMP() > 0)) &&
+                       !(cmd.isJumping() && (currentEntity instanceof Mek) && (jumpSubGear == GEAR_SUB_MEK_BOOSTERS)));
     }
 
     @Nullable
@@ -6472,7 +8916,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
     }
 
-    private void finalizeAeroLandFromGroundMap(IAero aero, LandingDirection landingDirection) {
+    private void finalizeAeroLandFromGroundMap(IAero aero,
+                                               LandingDirection landingDirection) {
         if (!game.isOnGroundMap((Entity) aero)) {
             LOGGER.warn("Selected aero landing from ground map for unit that isn't on a ground map!");
             return;
@@ -6480,7 +8925,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
         String failMessage = aero.hasRoomForLanding(landingDirection);
         if (failMessage != null) {
             clientgui.addToast(ToastLevel.ERROR,
-                  Messages.getString("MovementDisplay.NoLandingDialog.message", failMessage), currentEntity());
+                               Messages.getString("MovementDisplay.NoLandingDialog.message", failMessage),
+                               currentEntity());
         } else {
             landingConfirmation.ask();
             if (landingConfirmation.isOkSelected()) {
@@ -6491,11 +8937,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
     }
 
-    private void startAeroLandNoGroundMove(Entity entity, LandingDirection landingDirection) {
+    private void startAeroLandNoGroundMove(Entity entity,
+                                           LandingDirection landingDirection) {
         if (!game.hasBoardLocationOf(entity)
-              || !entity.isAirborne()
-              || !game.isOnAtmosphericMap(entity)
-              || !game.getBoard(entity).getEmbeddedBoardHexes().contains(finalPosition())) {
+            || !entity.isAirborne()
+            || !game.isOnAtmosphericMap(entity)
+            || !game.getBoard(entity).getEmbeddedBoardHexes().contains(finalPosition())) {
             LOGGER.warn("No ground map to land on in the present hex!");
             return;
         }
@@ -6509,7 +8956,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
         new LandingHexNotice(clientgui).show();
     }
 
-    private void finalizeAeroLandFromAtmosphereMap(IAero aero, BoardViewEvent event) {
+    private void finalizeAeroLandFromAtmosphereMap(IAero aero,
+                                                   BoardViewEvent event) {
         if (!hasLandingMoveStep()) {
             LOGGER.error("No landing move path; can't determine if vertical or horizontal landing!");
             return;
@@ -6518,7 +8966,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
         String failMessage = aero.hasRoomForLanding(event.getBoardId(), event.getCoords(), landingDirection);
         if (failMessage != null) {
             clientgui.addToast(ToastLevel.ERROR,
-                  Messages.getString("MovementDisplay.NoLandingDialog.message", failMessage), currentEntity());
+                               Messages.getString("MovementDisplay.NoLandingDialog.message", failMessage),
+                               currentEntity());
         } else {
             landingConfirmation.ask();
             if (landingConfirmation.isOkSelected()) {
@@ -6555,7 +9004,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             List<Coords> hexesAtRange = tankPos.allAtDistance(range);
             for (Coords coords : hexesAtRange) {
                 if (board.contains(coords) &&
-                      ComputeArc.isInArc(tankPos, facing, coords, Compute.ARC_REAR)) {
+                    ComputeArc.isInArc(tankPos, facing, coords, Compute.ARC_REAR)) {
                     validEscapePodHexes.add(coords);
                 }
             }
@@ -6610,5 +9059,649 @@ public class MovementDisplay extends ActionPhaseDisplay {
             }
             return;
         }
+
+        // Handle bridge build hex selection: trace start bank -> bridge hex -> end bank
+        if ((bridgeSelectionStage != BridgeSelectionStage.NONE) && (event.getCoords() != null)) {
+            handleBridgeSelectionClick(event.getCoords());
+        }
+    }
+
+    /**
+     * Handles a board click during bridge build hex selection. A click outside the highlighted valid hexes cancels the
+     * declaration; otherwise it advances to the next stage of the start -> middle -> end trace.
+     *
+     * @param clicked the clicked hex
+     */
+    private void handleBridgeSelectionClick(Coords clicked) {
+        if (!validBridgeSelectionHexes.contains(clicked)) {
+            // Ignore a click outside the highlighted hexes rather than throwing away the whole declaration - a
+            // stray or exploratory click should not undo earlier picks. The player presses Esc to cancel. Tell the
+            // player WHY the hex is not valid for this step rather than just that it isn't.
+            String reason = bridgeInvalidClickReason(clicked);
+            LOGGER.debug("[BuildBridge] ignoring {} at stage {} - {} (valid: {})", clicked, bridgeSelectionStage,
+                         reason, validBridgeSelectionHexes);
+            clientgui.addToast(ToastLevel.WARNING, reason, currentEntity());
+            return;
+        }
+        LOGGER.debug("[BuildBridge] accepted {} click at {}", bridgeSelectionStage, clicked);
+        switch (bridgeSelectionStage) {
+            case SECTION -> advanceToBridgeDirectionStage(clicked);
+            case DIRECTION -> resolveBridgeDirection(clicked);
+            case NONE -> {
+            }
+        }
+    }
+
+    /**
+     * Builds a player-facing explanation of why the clicked hex is not valid for the current bridge selection stage.
+     *
+     * @param clicked the rejected hex
+     * @return a localized reason, ending with how to proceed
+     */
+    private String bridgeInvalidClickReason(Coords clicked) {
+        if (!(currentEntity() instanceof ConvInfantry convInfantry)) {
+            return Messages.getString("MovementDisplay.BuildBridge.invalidHex");
+        }
+        Board board = game.getBoard(convInfantry.getBoardId());
+        return switch (bridgeSelectionStage) {
+            case SECTION -> bridgeSectionClickReason(convInfantry, board, clicked);
+            case DIRECTION -> bridgeDirectionClickReason(convInfantry, board, clicked);
+            case NONE -> Messages.getString("MovementDisplay.BuildBridge.invalidHex");
+        };
+    }
+
+    /**
+     * @return why the clicked hex cannot be the bridge hex (stage 1)
+     */
+    private String bridgeSectionClickReason(ConvInfantry convInfantry,
+                                            Board board,
+                                            Coords clicked) {
+        if ((convInfantry.getPosition() == null) || (convInfantry.getPosition().distance(clicked) != 1)) {
+            return Messages.getString("MovementDisplay.BuildBridge.reason.middleNotAdjacent");
+        }
+        Hex hex = board.getHex(clicked);
+        if ((hex != null) && hex.containsAnyTerrainOf(Terrains.BRIDGE, Terrains.BUILDING, Terrains.FUEL_TANK)) {
+            return Messages.getString("MovementDisplay.BuildBridge.reason.occupied");
+        }
+        if (ConvInfantry.isBridgeTargetClaimed(game, convInfantry.getBoardId(), clicked, convInfantry)) {
+            return Messages.getString("MovementDisplay.BuildBridge.reason.claimed");
+        }
+        // When repairs are enabled and the clicked hex is a gap next to a surviving span, explain the repair-specific
+        // rejection (e.g. an open-water far side) rather than the generic "no bridge can be built here".
+        if (game.getOptions().booleanOption(OptionsConstants.UNOFFICIAL_BRIDGE_REPAIR_ENGINEERS)) {
+            String repairReason = bridgeRepairClickReason(board, clicked);
+            if (repairReason != null) {
+                return repairReason;
+            }
+        }
+        return Messages.getString("MovementDisplay.BuildBridge.reason.middleNoSpan");
+    }
+
+    /**
+     * Explains why a clicked gap hex was not offered for repair (the unofficial bridge-repair option). If a surviving
+     * span points into the hex, the straight repair across it is evaluated and the reason reported; if no span points
+     * in, the hex is not a broken section of any bridge.
+     *
+     * @param board   the board the gap is on
+     * @param clicked the rejected hex
+     * @return a localized repair reason, or null if the hex is not next to a bridge at all (the caller falls back to
+     * the generic reason)
+     */
+    private @Nullable String bridgeRepairClickReason(Board board,
+                                                     Coords clicked) {
+        for (int spanDirection = 0; spanDirection < 6; spanDirection++) {
+            Hex neighbor = board.getHex(clicked.translated(spanDirection));
+            if ((neighbor == null) || !neighbor.containsTerrain(Terrains.BRIDGE)) {
+                continue;
+            }
+            int backDirection = (spanDirection + 3) % 6;
+            boolean spanPointsIntoGap = (neighbor.getTerrain(Terrains.BRIDGE).getExits() & (1 << backDirection)) != 0;
+            if (!spanPointsIntoGap) {
+                continue;
+            }
+            // The hex is the broken section of this bridge; report why the straight repair across the span fails.
+            int straightExits = BridgeConstruction.exitsFor(spanDirection, backDirection);
+            BridgeConstruction.BridgeRepairIssue issue = BridgeConstruction.bridgeRepairIssue(board, clicked,
+                                                                                              straightExits);
+            LOGGER.debug("[BridgeRepair] {} rejected as a repair site: straight orientation across the span toward {} "
+                         + "gives {}", clicked, clicked.translated(spanDirection), issue);
+            return switch (issue) {
+                case VALID -> null;
+                case FAR_SIDE_UNANCHORED -> Messages.getString("MovementDisplay.BuildBridge.reason.repairFarSide");
+                case NOT_A_GAP -> Messages.getString("MovementDisplay.BuildBridge.reason.occupied");
+                default -> Messages.getString("MovementDisplay.BuildBridge.reason.repairNoSpan");
+            };
+        }
+        return null;
+    }
+
+    /**
+     * @return why the clicked far end is not a valid bridge end for the chosen bridge hex (stage 2), using the site
+     * validator's reason for the span from the engineer's hex to the clicked far end
+     */
+    private String bridgeDirectionClickReason(ConvInfantry convInfantry,
+                                              Board board,
+                                              Coords clicked) {
+        Coords middle = selectedBridgeMiddle;
+        if (middle.distance(clicked) != 1) {
+            return Messages.getString("MovementDisplay.BuildBridge.reason.endNotAdjacent");
+        }
+        Coords engineerPosition = convInfantry.getPosition();
+        if ((engineerPosition == null) || clicked.equals(engineerPosition)) {
+            return Messages.getString("MovementDisplay.BuildBridge.invalidHex");
+        }
+        int exits = BridgeConstruction.exitsFor(middle.direction(engineerPosition), middle.direction(clicked));
+        return bridgeSiteIssueReason(board, middle, exits);
+    }
+
+    /**
+     * @return the localized reason a bridge span at the given hex and exits is not a valid site
+     */
+    private String bridgeSiteIssueReason(Board board,
+                                         Coords middle,
+                                         int exits) {
+        BridgeConstruction.BridgeSiteIssue issue = BridgeConstruction.bridgeSiteIssue(board, middle, exits);
+        return switch (issue) {
+            case OFF_BOARD -> Messages.getString("MovementDisplay.BuildBridge.reason.offBoard");
+            case OCCUPIED -> Messages.getString("MovementDisplay.BuildBridge.reason.occupied");
+            case RIMS_TOO_STEEP -> Messages.getString("MovementDisplay.BuildBridge.reason.tooSteep");
+            case NO_ANCHOR -> BridgeConstruction.isOverWater(board.getHex(middle))
+                              ? Messages.getString("MovementDisplay.BuildBridge.reason.noAnchorWater")
+                              : Messages.getString("MovementDisplay.BuildBridge.reason.noAnchorDry");
+            case BAD_EXITS, VALID -> Messages.getString("MovementDisplay.BuildBridge.invalidHex");
+        };
+    }
+
+    /**
+     * Sets the bridge button's label, tooltip and enabled state for the selected unit. The button has three modes:
+     * "Build Bridge" starts a new build when the platoon is idle; "Cancel Bridge" begins dismantling while the platoon
+     * is raising a bridge; and "Resume Building" reverses a dismantling back into building. TO:AUE p.152.
+     *
+     * @param selectedUnit the currently selected unit, or null if none
+     * @param gameOptions  the active game options
+     */
+    private void updateBridgeBuildButton(@Nullable Entity selectedUnit,
+                                         GameOptions gameOptions) {
+        MegaMekButton button = getBtn(MoveCommand.MOVE_BUILD_BRIDGE);
+        if ((selectedUnit instanceof ConvInfantry building) && building.isBuildingBridge()) {
+            // Actively building: the button opens a chooser (Pause / Dismantle / Abandon)
+            button.setText(Messages.getString("MovementDisplay.moveCancelBridge"));
+            button.setToolTipText(Messages.getString("MovementDisplay.moveCancelBridge.tooltip"));
+            button.setEnabled(true);
+        } else if ((selectedUnit instanceof ConvInfantry resuming)
+                   && (resuming.isDismantlingBridge() || resuming.isBridgePaused())) {
+            // Paused or dismantling: the button opens a chooser (Resume / Abandon)
+            button.setText(Messages.getString("MovementDisplay.moveResumeBridge"));
+            button.setToolTipText(Messages.getString("MovementDisplay.moveResumeBridge.tooltip"));
+            button.setEnabled(true);
+        } else {
+            // The same button raises new bridges and (with the unofficial option) repairs destroyed sections; the
+            // label reflects both so players know the engineer can do either.
+            boolean repairAllowed = gameOptions.booleanOption(OptionsConstants.UNOFFICIAL_BRIDGE_REPAIR_ENGINEERS);
+            button.setText(Messages.getString(repairAllowed ? "MovementDisplay.moveBuildRepairBridge"
+                                                            : "MovementDisplay.moveBuildBridge"));
+            button.setToolTipText(Messages.getString(repairAllowed ? "MovementDisplay.moveBuildRepairBridge.tooltip"
+                                                                   : "MovementDisplay.moveBuildBridge.tooltip"));
+            button.setEnabled(canSelectBridgeBuild(selectedUnit, gameOptions));
+        }
+    }
+
+    /**
+     * Returns whether the given unit may declare a bridge build this turn: it is a Bridge-Building Engineer platoon
+     * with its kit and remaining budget, the game option is active, the unit is at ground level on a ground map, and at
+     * least one adjacent hex is a valid bridge site for some orientation. TO:AUE.
+     *
+     * @param unit        the currently selected unit, or null if none
+     * @param gameOptions the active game options
+     * @return {@code true} if the Build Bridge button should be enabled.
+     */
+    private boolean canSelectBridgeBuild(@Nullable Entity unit,
+                                         GameOptions gameOptions) {
+        if (!(unit instanceof ConvInfantry convInfantry)) {
+            return false;
+        }
+        // Each failing condition is logged at DEBUG so playtests can diagnose why the button is disabled
+        String unitName = unit.getShortName();
+        if (!gameOptions.booleanOption(OptionsConstants.ADVANCED_BRIDGE_BUILDING_ENGINEERS)) {
+            LOGGER.debug("[BuildBridge] {}: button disabled - game option {} is off", unitName,
+                         OptionsConstants.ADVANCED_BRIDGE_BUILDING_ENGINEERS);
+            return false;
+        }
+        if (!convInfantry.hasSpecialization(ConvInfantry.BRIDGE_ENGINEERS)) {
+            LOGGER.debug("[BuildBridge] {}: button disabled - no Bridge-Building Engineers specialization "
+                         + "(specialization bitmask is {})", unitName, convInfantry.getSpecializations());
+            return false;
+        }
+        if (!convInfantry.hasBridgeKit()) {
+            LOGGER.debug("[BuildBridge] {}: button disabled - platoon carries no Infantry Bridge Kit", unitName);
+            return false;
+        }
+        if (!convInfantry.canAffordBridge(ConvInfantry.BRIDGE_TYPE_LIGHT)) {
+            LOGGER.debug("[BuildBridge] {}: button disabled - bridge building budget spent ({} points left)",
+                         unitName, convInfantry.getBridgeBuildPoints());
+            return false;
+        }
+        if (convInfantry.isBuildingBridge()) {
+            LOGGER.debug("[BuildBridge] {}: button disabled - already raising a bridge (turn {} of {})", unitName,
+                         convInfantry.getBridgeBuildTurns(), convInfantry.getBridgeBuildRequiredTurns());
+            return false;
+        }
+        // The platoon must be at ground level, or standing on a bridge deck - the latter lets engineers build the
+        // next span of a multi-hex crossing while standing on the span they just finished (TO:AUE).
+        Hex unitHex = game.getHex(unit.getPosition(), unit.getBoardId());
+        boolean onBridgeDeck = (unitHex != null) && unitHex.containsTerrain(Terrains.BRIDGE)
+                               && (unit.getElevation() == unitHex.terrainLevel(Terrains.BRIDGE_ELEV));
+        if (!game.isOnGroundMap(unit) || (unit.getAltitude() != 0)
+            || ((unit.getElevation() != 0) && !onBridgeDeck)) {
+            LOGGER.debug("[BuildBridge] {}: button disabled - not at ground level or on a bridge deck "
+                         + "(altitude {}, elevation {}, onBridgeDeck {})", unitName, unit.getAltitude(),
+                         unit.getElevation(), onBridgeDeck);
+            return false;
+        }
+        List<BridgeBuildPlan> plans = computeValidBridgePlans(convInfantry);
+        if (plans.isEmpty()) {
+            LOGGER.debug("[BuildBridge] {}: button disabled - no valid bridge can be raised adjacent to {}",
+                         unitName, unit.getPosition());
+            return false;
+        }
+        LOGGER.debug("[BuildBridge] {}: button enabled - {} valid bridge plan(s)", unitName, plans.size());
+        return true;
+    }
+
+    /**
+     * Computes every legal bridge the platoon could raise this turn. The bridge always originates from the engineer's
+     * own hex: for each hex adjacent to the engineer (the bridge would occupy it), the near bank is fixed to the side
+     * facing the engineer, and a plan is added for every far side that forms a valid bridge site. The far side facing
+     * straight across gives a straight bridge, the others give curves; the tileset image is chosen from the exits
+     * later. TO:AUE.
+     *
+     * @param convInfantry the engineer platoon
+     * @return the valid bridge plans, possibly empty
+     */
+    private List<BridgeBuildPlan> computeValidBridgePlans(ConvInfantry convInfantry) {
+        List<BridgeBuildPlan> plans = new ArrayList<>();
+        Coords engineerPosition = convInfantry.getPosition();
+        if (engineerPosition == null) {
+            return plans;
+        }
+        Board board = game.getBoard(convInfantry.getBoardId());
+        boolean repairAllowed = game.getOptions().booleanOption(OptionsConstants.UNOFFICIAL_BRIDGE_REPAIR_ENGINEERS);
+        for (int middleDirection = 0; middleDirection < 6; middleDirection++) {
+            Coords middle = engineerPosition.translated(middleDirection);
+            if (!board.contains(middle)) {
+                continue;
+            }
+            // Don't offer a hex another platoon is already raising/pausing/dismantling a bridge in (no terrain is
+            // placed until it completes, so the site validator alone can't see the in-progress claim)
+            if (ConvInfantry.isBridgeTargetClaimed(game, convInfantry.getBoardId(), middle, convInfantry)) {
+                continue;
+            }
+            // A gap in an existing bridge (a destroyed section) is repaired, not freshly built: its orientation is
+            // fixed by the surviving span, so offer the repair plans instead of engineer-origin fresh orientations.
+            if (repairAllowed && addRepairPlansForGap(plans, board, engineerPosition, middle)) {
+                continue;
+            }
+            // The bridge originates from the engineer: the near bank is always the deck side facing the platoon
+            int originSide = middle.direction(engineerPosition);
+            for (int farSide = 0; farSide < 6; farSide++) {
+                if (farSide == originSide) {
+                    continue;
+                }
+                int exits = BridgeConstruction.exitsFor(originSide, farSide);
+                if (BridgeConstruction.isValidBridgeSite(board, middle, exits)) {
+                    plans.add(new BridgeBuildPlan(engineerPosition, middle, middle.translated(farSide), exits));
+                }
+            }
+        }
+        return plans;
+    }
+
+    /**
+     * Adds repair plans for a candidate gap hex the engineer is adjacent to (the unofficial bridge-repair option): for
+     * each pair of hexsides that reconnects the broken run, a plan whose orientation is fixed by the surviving span(s),
+     * not by the engineer's facing. The highlighted far end is the exit side away from the engineer so the player
+     * clicks where the repaired section reaches to. TO:AUE.
+     *
+     * @param plans            the plan list to add to
+     * @param board            the board the gap is on
+     * @param engineerPosition the engineer platoon's hex
+     * @param middle           the candidate gap hex (adjacent to the engineer)
+     * @return {@code true} if the hex is a repairable gap (at least one repair plan was added)
+     */
+    private boolean addRepairPlansForGap(List<BridgeBuildPlan> plans,
+                                         Board board,
+                                         Coords engineerPosition,
+                                         Coords middle) {
+        int originSide = middle.direction(engineerPosition);
+        boolean isRepairableGap = false;
+        for (int firstSide = 0; firstSide < 6; firstSide++) {
+            for (int secondSide = firstSide + 1; secondSide < 6; secondSide++) {
+                int exits = BridgeConstruction.exitsFor(firstSide, secondSide);
+                if (!BridgeConstruction.isBridgeRepairSite(board, middle, exits)) {
+                    continue;
+                }
+                isRepairableGap = true;
+                int endSide = (firstSide == originSide) ? secondSide : firstSide;
+                plans.add(new BridgeBuildPlan(engineerPosition, middle, middle.translated(endSide), exits));
+            }
+        }
+        return isRepairableGap;
+    }
+
+    /**
+     * Presents the bridge actions available for the platoon's current state and, on a choice, declares the matching
+     * move step and ends the turn. Active building offers Pause / Dismantle / Abandon; a paused build offers Resume
+     * (when adjacent) / Abandon; a dismantling offers Resume / Abandon. TO:AUE p.152.
+     *
+     * @param bridgePlatoon the platoon with bridge work in progress
+     */
+    private void showBridgeActionChooser(ConvInfantry bridgePlatoon) {
+        List<String> labels = new ArrayList<>();
+        List<MoveStepType> steps = new ArrayList<>();
+        if (bridgePlatoon.isBuildingBridge()) {
+            labels.add(Messages.getString("MovementDisplay.BridgeAction.pause"));
+            steps.add(MoveStepType.PAUSE_BRIDGE);
+            int dismantleTurns = Math.max(1, bridgePlatoon.getBridgeBuildTurns());
+            labels.add(Messages.getString("MovementDisplay.BridgeAction.dismantle", dismantleTurns));
+            steps.add(MoveStepType.CANCEL_BRIDGE);
+            labels.add(Messages.getString("MovementDisplay.BridgeAction.abandon"));
+            steps.add(MoveStepType.ABANDON_BRIDGE);
+        } else if (bridgePlatoon.isBridgePaused()) {
+            if (bridgePlatoon.isAdjacentToBridgeSite()) {
+                labels.add(Messages.getString("MovementDisplay.BridgeAction.resume"));
+                steps.add(MoveStepType.RESUME_BRIDGE);
+            }
+            labels.add(Messages.getString("MovementDisplay.BridgeAction.abandon"));
+            steps.add(MoveStepType.ABANDON_BRIDGE);
+        } else if (bridgePlatoon.isDismantlingBridge()) {
+            labels.add(Messages.getString("MovementDisplay.BridgeAction.resume"));
+            steps.add(MoveStepType.RESUME_BRIDGE);
+            labels.add(Messages.getString("MovementDisplay.BridgeAction.abandon"));
+            steps.add(MoveStepType.ABANDON_BRIDGE);
+        } else {
+            return;
+        }
+        // A trailing "keep current state" option; selecting it (or closing) changes nothing
+        labels.add(Messages.getString("MovementDisplay.BridgeAction.keep"));
+
+        String message = (bridgePlatoon.isBridgePaused() && !bridgePlatoon.isAdjacentToBridgeSite())
+                         ? Messages.getString("MovementDisplay.BridgeAction.messagePausedAway")
+                         : Messages.getString("MovementDisplay.BridgeAction.message");
+        Object[] options = labels.toArray();
+        int choice = JOptionPane.showOptionDialog(clientgui.getFrame(),
+                                                  message,
+                                                  Messages.getString("MovementDisplay.BridgeAction.title"),
+                                                  JOptionPane.DEFAULT_OPTION,
+                                                  JOptionPane.QUESTION_MESSAGE,
+                                                  null,
+                                                  options,
+                                                  options[options.length - 1]);
+        if ((choice < 0) || (choice >= steps.size())) {
+            LOGGER.debug("[BuildBridge] {}: bridge action chooser dismissed with no change",
+                         bridgePlatoon.getShortName());
+            return;
+        }
+        MoveStepType step = steps.get(choice);
+        LOGGER.info("[BuildBridge] {}: chose bridge action {}", bridgePlatoon.getShortName(), step);
+        clear();
+        addStepToMovePath(step);
+        ready();
+    }
+
+    /**
+     * Starts declaring a bridge build (TO:AUE Bridge-Building Engineers): asks for the bridge type (Light/Medium,
+     * limited by the remaining budget), then highlights the valid bridge hexes for the player to begin the bridge hex
+     * -> direction selection.
+     */
+    private void startBridgeBuildSelection() {
+        clear();
+        if (!(currentEntity() instanceof ConvInfantry convInfantry)) {
+            return;
+        }
+
+        // Choose the bridge type; Medium is only offered while the budget covers its cost of 2
+        List<String> choices = new ArrayList<>();
+        choices.add(Messages.getString("MovementDisplay.BuildBridgeDialog.light"));
+        if (convInfantry.canAffordBridge(ConvInfantry.BRIDGE_TYPE_MEDIUM)) {
+            choices.add(Messages.getString("MovementDisplay.BuildBridgeDialog.medium"));
+        }
+        String input = (String) JOptionPane.showInputDialog(clientgui.getFrame(),
+                                                            Messages.getString(
+                                                                    "MovementDisplay.BuildBridgeDialog.message"),
+                                                            Messages.getString("MovementDisplay.BuildBridgeDialog.title"),
+                                                            JOptionPane.QUESTION_MESSAGE,
+                                                            null,
+                                                            choices.toArray(new String[0]),
+                                                            choices.getFirst());
+        if (input == null) {
+            return;
+        }
+        selectedBridgeType = input.equals(Messages.getString("MovementDisplay.BuildBridgeDialog.medium"))
+                             ? ConvInfantry.BRIDGE_TYPE_MEDIUM : ConvInfantry.BRIDGE_TYPE_LIGHT;
+        LOGGER.debug("[BuildBridge] {}: chose bridge type {} (1=light, 2=medium)", convInfantry.getShortName(),
+                     selectedBridgeType);
+
+        bridgeBuildPlans.clear();
+        bridgeBuildPlans.addAll(computeValidBridgePlans(convInfantry));
+        if (bridgeBuildPlans.isEmpty()) {
+            LOGGER.debug("[BuildBridge] {}: selection aborted - no valid bridge plan adjacent to {}",
+                         convInfantry.getShortName(), convInfantry.getPosition());
+            return;
+        }
+
+        // Stage 1: highlight only the hexes the bridge could occupy - the at-most-6 hexes adjacent to the engineer
+        // where the bridge graphic actually appears. This is far fewer (and clearer) than highlighting every bank.
+        Set<Coords> sectionHexes = new HashSet<>();
+        for (BridgeBuildPlan plan : bridgeBuildPlans) {
+            sectionHexes.add(plan.middle());
+        }
+        selectedBridgeMiddle = null;
+        bridgeSelectionStage = BridgeSelectionStage.SECTION;
+        showBridgeSelectionHexes(convInfantry, sectionHexes, "MovementDisplay.BuildBridge.selectSection");
+        LOGGER.debug("[BuildBridge] {}: selecting bridge hex from {}", convInfantry.getShortName(), sectionHexes);
+    }
+
+    /**
+     * Second selection stage: the bridge hex (section) is chosen; highlights the far ends the bridge could reach. The
+     * bridge always originates from the engineer's hex, so every far end uniquely determines the span (straight or
+     * curved) - the player just clicks where the bridge should reach to.
+     *
+     * @param middle the chosen hex the bridge will occupy
+     */
+    private void advanceToBridgeDirectionStage(Coords middle) {
+        if (!(currentEntity() instanceof ConvInfantry convInfantry)) {
+            cancelBridgeBuildSelection();
+            return;
+        }
+        selectedBridgeMiddle = middle;
+        Set<Coords> farEnds = new HashSet<>();
+        for (BridgeBuildPlan plan : bridgeBuildPlans) {
+            if (plan.middle().equals(middle)) {
+                farEnds.add(plan.end());
+            }
+        }
+        bridgeSelectionStage = BridgeSelectionStage.DIRECTION;
+        showBridgeSelectionHexes(convInfantry, farEnds, "MovementDisplay.BuildBridge.selectDirection");
+        clientgui.addToast(ToastLevel.INFO, Messages.getString("MovementDisplay.BuildBridge.toast.sectionSet",
+                                                               middle.getBoardNum()), convInfantry);
+        LOGGER.debug("[BuildBridge] {}: bridge hex {} set, selecting far end from {}",
+                     convInfantry.getShortName(), middle, farEnds);
+    }
+
+    /**
+     * Resolves the bridge span from the chosen bridge hex and the clicked far end, then declares the build. The near
+     * bank is fixed at the engineer's hex, so the clicked far end uniquely identifies the plan and its exits.
+     *
+     * @param farEnd the clicked far end the bridge reaches to
+     */
+    private void resolveBridgeDirection(Coords farEnd) {
+        Coords middle = selectedBridgeMiddle;
+        for (BridgeBuildPlan plan : bridgeBuildPlans) {
+            if (plan.middle().equals(middle) && plan.end().equals(farEnd)) {
+                declareBridgeBuild(middle, plan.exits());
+                return;
+            }
+        }
+        LOGGER.debug("[BuildBridge] no bridge plan for hex {} reaching {}; ignoring", middle, farEnd);
+    }
+
+    /**
+     * Declares the bridge build with the resolved bridge hex and exits and commits the move. The exits bitmask both
+     * validates the site and selects the tileset image.
+     *
+     * @param middle the hex the bridge will occupy
+     * @param exits  the exits bitmask of the two hexsides the bridge connects
+     */
+    private void declareBridgeBuild(Coords middle,
+                                    int exits) {
+        int bridgeType = selectedBridgeType;
+        Entity engineer = currentEntity();
+
+        // Rebuilding a destroyed section (unofficial repair option) reads differently from raising a new bridge; the
+        // server makes the same determination from the site, this only chooses the player-facing wording.
+        boolean isRepair = game.getOptions().booleanOption(OptionsConstants.UNOFFICIAL_BRIDGE_REPAIR_ENGINEERS)
+                           && BridgeConstruction.isBridgeRepairSite(game.getBoard(engineer == null ? 0 : engineer.getBoardId()),
+                                                                    middle, exits);
+
+        cancelBridgeBuildSelection();
+        clear();
+
+        LOGGER.info("[BuildBridge] declaring bridge {}: bridge hex {}, exits bitmask {}, type {} (1=light, 2=medium)",
+                    isRepair ? "repair" : "build", middle, exits, bridgeType);
+        Map<Integer, Integer> bridgeData = new HashMap<>();
+        bridgeData.put(MoveStep.BRIDGE_TARGET_X_KEY, middle.getX());
+        bridgeData.put(MoveStep.BRIDGE_TARGET_Y_KEY, middle.getY());
+        bridgeData.put(MoveStep.BRIDGE_EXITS_KEY, exits);
+        bridgeData.put(MoveStep.BRIDGE_TYPE_KEY, bridgeType);
+        addStepToMovePath(MoveStepType.BUILD_BRIDGE, bridgeData);
+        if (engineer != null) {
+            String startToastKey = isRepair ? "MovementDisplay.repairBridge.toast.start"
+                                            : "MovementDisplay.buildBridge.toast.start";
+            clientgui.addToast(ToastLevel.INFO, Messages.getString(startToastKey,
+                                                                   engineer.getShortName(),
+                                                                   middle.getBoardNum(),
+                                                                   ConvInfantry.BRIDGE_BUILD_TURNS), engineer);
+        }
+        ready();
+    }
+
+    /**
+     * Cancels any bridge build hex selection in progress and clears the highlighting.
+     */
+    private void cancelBridgeBuildSelection() {
+        bridgeSelectionStage = BridgeSelectionStage.NONE;
+        selectedBridgeMiddle = null;
+        bridgeBuildPlans.clear();
+        validBridgeSelectionHexes.clear();
+        clientgui.clearMovementEnvelope();
+    }
+
+    /**
+     * Highlights the given hexes for the current bridge build selection stage and sets the status bar prompt. If there
+     * are no valid hexes for the stage, the declaration is cancelled.
+     *
+     * @param convInfantry the engineer platoon declaring the build
+     * @param hexes        the valid hexes to highlight for this stage
+     * @param statusBarKey the message key for the stage's status bar prompt
+     */
+    private void showBridgeSelectionHexes(ConvInfantry convInfantry,
+                                          Set<Coords> hexes,
+                                          String statusBarKey) {
+        if (hexes.isEmpty()) {
+            LOGGER.debug("[BuildBridge] {}: selection aborted - no valid hexes for stage {}",
+                         convInfantry.getShortName(), bridgeSelectionStage);
+            cancelBridgeBuildSelection();
+            return;
+        }
+        validBridgeSelectionHexes.clear();
+        validBridgeSelectionHexes.addAll(hexes);
+        Map<Coords, Integer> highlightData = new HashMap<>();
+        for (Coords coords : validBridgeSelectionHexes) {
+            highlightData.put(coords, 0); // 0 = walkable range color
+        }
+        clientgui.showMovementEnvelope(convInfantry, highlightData, GEAR_LAND);
+        setStatusBarText(Messages.getString(statusBarKey));
+    }
+
+    private void processDeploymentTurn(Entity entity,
+                                       Coords coords) {
+        int originalFacing = entity.getFacing();
+        // Update the facing first so we can check the train
+        entity.setFacing(entity.getPosition().direction(coords));
+        DeploymentHelper deploymentHelper = new DeploymentHelper(clientgui);
+        if (!deploymentHelper.checkDeployment(game.getBoard(entity.getBoardId()),
+                                              entity,
+                                              entity.getPosition(),
+                                              false, false)) {
+            // Reset original facing
+            entity.setFacing(originalFacing);
+            return;
+        }
+        entity.setFacing(entity.getPosition().direction(coords));
+        entity.setSecondaryFacing(entity.getFacing());
+        // Clear the train and refresh the UI
+        clearTrain(entity);
+        // redeploy the train and refresh the UI
+        deployTrain(entity);
+        cmd = new MovePath(game, entity);
+        addDeploymentToMovePath();
+        computeMovementEnvelope(entity);
+        clientgui.boardViews().forEach(bv -> ((BoardView) bv).redrawEntity(entity));
+        clientgui.updateFiringArc(entity);
+        clientgui.showSensorRanges(entity);
+    }
+
+    private boolean pathZeroOrDeploy() {
+        return (cmd.length() == 0) || isDeploymentOnly(cmd);
+    }
+
+    /**
+     * Adds the walk-on placement to the current path. In jump gear the jump is declared first, the way
+     * {@code START_JUMP} leads every other jump path, so the deploy hex compiles as the first hex of the jump
+     * (1 MP) rather than as a walked hex paying its terrain cost. The unit must already be marked deployed, or
+     * {@link #initializeJumpMovePath()} adds nothing.
+     */
+    private void addDeploymentToMovePath() {
+        if ((gear == GEAR_JUMP) || (gear == GEAR_DFA)) {
+            initializeJumpMovePath();
+        }
+        addStepToMovePath(MoveStepType.DEPLOY);
+    }
+
+    /**
+     * Declares a jump on the current path if it is not one already. A walk-on unit that is only placed so far has
+     * its path rebuilt so the declaration leads the deploy step; anything else just gets the declaration appended.
+     */
+    private void declareJumpForCurrentPath() {
+        if (cmd.isJumping()) {
+            return;
+        }
+        Entity movingEntity = currentEntity();
+        if ((movingEntity != null) && isDeploymentOnly(cmd)) {
+            cmd = new MovePath(game, movingEntity);
+            addDeploymentToMovePath();
+        } else {
+            initializeJumpMovePath();
+        }
+    }
+
+    /**
+     * @param path the current path, may be empty
+     * @return {@code true} when the path holds a walk-on placement and nothing but the jump declaration around it
+     */
+    private static boolean isDeploymentOnly(MovePath path) {
+        boolean hasDeployment = false;
+        for (MoveStep step : path.getStepVector()) {
+            if (step.getType() == MoveStepType.DEPLOY) {
+                hasDeployment = true;
+            } else if (!isJumpDeclaration(step.getType())) {
+                return false;
+            }
+        }
+        return hasDeployment;
+    }
+
+    private static boolean isJumpDeclaration(MoveStepType type) {
+        return (type == MoveStepType.START_JUMP) || (type == MoveStepType.JUMP_MEK_MECHANICAL_BOOSTER);
     }
 }

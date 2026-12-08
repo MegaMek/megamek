@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2024-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -40,6 +40,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationContext;
@@ -48,21 +49,33 @@ import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
 import megamek.common.CriticalSlot;
 import megamek.common.OffBoardDirection;
 import megamek.common.board.Coords;
+import megamek.common.compute.Compute;
+import megamek.common.compute.damage.PreExistingDamageApplier;
+import megamek.common.compute.damage.PreExistingDamageCommitter;
+import megamek.common.compute.damage.PreExistingDamageLevel;
+import megamek.common.equipment.AmmoMounted;
 import megamek.common.equipment.AmmoType;
+import megamek.common.equipment.AmmoType.AmmoTypeEnum;
 import megamek.common.equipment.BombLoadout;
+import megamek.common.equipment.EquipmentType;
 import megamek.common.equipment.Mounted;
+import megamek.common.equipment.WeaponType;
 import megamek.common.equipment.enums.BombType;
 import megamek.common.icons.Camouflage;
 import megamek.common.loaders.MekSummary;
 import megamek.common.scenario.Scenario;
 import megamek.common.scenario.ScenarioLoaderException;
+import megamek.common.units.Aero;
 import megamek.common.units.Entity;
 import megamek.common.units.IAero;
 import megamek.common.units.IBomber;
 import megamek.common.units.Mek;
 import megamek.common.units.Tank;
+import megamek.logging.MMLogger;
 
 public class EntityDeserializer extends StdDeserializer<Entity> {
+
+    private static final MMLogger LOGGER = MMLogger.create(EntityDeserializer.class);
 
     private static final String ID = "id";
     private static final String AT = "at";
@@ -90,10 +103,16 @@ public class EntityDeserializer extends StdDeserializer<Entity> {
     private static final String AMMO = "ammo";
     private static final String SLOT = "slot";
     private static final String SHOTS = "shots";
+    private static final String AMMO_TYPE = "type";
     public static final String FLEE_AREA = "fleefrom";
     private static final String AREA = "area";
     private static final String BOMBS = "bombs";
     private static final String ENGINE = "engine";
+    private static final String DAMAGE = "damage";
+    private static final String COMMANDER = "commander";
+    private static final String AUTO_EJECT = "autoeject";
+    /** Rolls the Pre-Existing Damage Table (FSW p.144) instead of naming a level */
+    private static final String DAMAGE_RANDOM = "random";
 
     public EntityDeserializer() {
         this(null);
@@ -120,10 +139,13 @@ public class EntityDeserializer extends StdDeserializer<Entity> {
         assignVelocity(entity, node);
         assignID(entity, node);
         assignForce(entity, node);
+        assignCommander(entity, node);
+        assignAutoEject(entity, node);
         CrewDeserializer.parseCrew(node, entity);
         assignRemaining(entity, node);
         assignCrits(entity, node);
         assignAmmunition(entity, node);
+        assignPreExistingDamage(entity, node);
         assignBombs(entity, node);
         assignFleeArea(entity, node);
         return entity;
@@ -236,6 +258,86 @@ public class EntityDeserializer extends StdDeserializer<Entity> {
         }
     }
 
+    /** Marks the unit as its force's commander from {@code commander: true}. */
+    private void assignCommander(Entity entity, JsonNode node) {
+        if (node.has(COMMANDER)) {
+            entity.setCommander(readBoolean(node, COMMANDER));
+        }
+    }
+
+    /**
+     * Sets automatic ejection from {@code autoeject: true / false} for Meks and fighters, the unit types the unit
+     * editor offers it for. Units without an ejection seat never eject, whatever the setting.
+     */
+    private void assignAutoEject(Entity entity, JsonNode node) {
+        if (!node.has(AUTO_EJECT)) {
+            return;
+        }
+        boolean autoEject = readBoolean(node, AUTO_EJECT);
+        if (entity instanceof Mek mek) {
+            mek.setAutoEject(autoEject);
+        } else if (entity.isFighter() && (entity instanceof Aero aero)) {
+            aero.setAutoEject(autoEject);
+        } else {
+            LOGGER.warn("[ScenarioCrew] {}: autoeject only applies to Meks and fighters; ignoring",
+                  entity.getShortName());
+        }
+    }
+
+    private boolean readBoolean(JsonNode node, String key) {
+        JsonNode valueNode = node.get(key);
+        if (!valueNode.isBoolean()) {
+            throw new IllegalArgumentException(key + " takes true or false, not " + valueNode.asText());
+        }
+        return valueNode.booleanValue();
+    }
+
+    /**
+     * Applies pre-existing damage (FSW p.144) when the unit has a {@code damage:} key. The value is a level
+     * ({@code none}, {@code light}, {@code moderate}, {@code heavy}) or {@code random} to roll the table. The damage is
+     * rolled anew each time the scenario loads, is added on top of any {@code remaining:} and {@code crits:} values, and
+     * never destroys or immobilizes the unit. Unit types the table does not cover keep their damage unchanged.
+     *
+     * @throws IllegalArgumentException when the value is not one of the levels or {@code random}
+     */
+    private void assignPreExistingDamage(Entity entity, JsonNode node) {
+        if (!node.has(DAMAGE)) {
+            return;
+        }
+        String damageValue = node.get(DAMAGE).asText().trim().toLowerCase(Locale.ROOT);
+        PreExistingDamageLevel level = damageValue.equals(DAMAGE_RANDOM)
+              ? rollPreExistingDamageLevel()
+              : parsePreExistingDamageLevel(damageValue);
+        if (!PreExistingDamageApplier.isSupported(entity)) {
+            LOGGER.warn("[ScenarioDamage] {}: pre-existing damage only covers Meks, vehicles and fighters; ignoring",
+                  entity.getShortName());
+            return;
+        }
+        boolean applied = PreExistingDamageCommitter.rollAndApply(entity, level);
+        LOGGER.debug("[ScenarioDamage] {}: damage level {} (from '{}'), applied: {}",
+              entity.getShortName(), level, damageValue, applied);
+    }
+
+    private PreExistingDamageLevel parsePreExistingDamageLevel(String damageValue) {
+        for (PreExistingDamageLevel level : PreExistingDamageLevel.values()) {
+            if (level.name().equalsIgnoreCase(damageValue)) {
+                return level;
+            }
+        }
+        throw new IllegalArgumentException("Unknown damage level " + damageValue
+              + "; use none, light, moderate, heavy or random");
+    }
+
+    /** Rolls 1D6 on the Pre-Existing Damage Table (FSW p.144): 1 none, 2-3 light, 4-5 moderate, 6 heavy. */
+    private PreExistingDamageLevel rollPreExistingDamageLevel() {
+        return switch (Compute.d6()) {
+            case 1 -> PreExistingDamageLevel.NONE;
+            case 2, 3 -> PreExistingDamageLevel.LIGHT;
+            case 4, 5 -> PreExistingDamageLevel.MODERATE;
+            default -> PreExistingDamageLevel.HEAVY;
+        };
+    }
+
     private void parseStatus(Entity entity, String statusString) {
         switch (statusString) {
             case PRONE:
@@ -329,8 +431,11 @@ public class EntityDeserializer extends StdDeserializer<Entity> {
                             if ((cs.getType() == CriticalSlot.TYPE_SYSTEM) && (cs.getIndex() == Mek.SYSTEM_ENGINE)) {
                                 entity.engineHitsThisPhase++;
                             } else {
+                                // system slots other than the engine (gyro, sensors, actuators) have no equipment
                                 Mounted<?> mounted = cs.getMount();
-                                mounted.setDestroyed(true);
+                                if (mounted != null) {
+                                    mounted.setDestroyed(true);
+                                }
                             }
                         }
                     }
@@ -352,15 +457,53 @@ public class EntityDeserializer extends StdDeserializer<Entity> {
         }
     }
 
+    /**
+     * Swaps the ammo in a slot for another type from {@code type:}, given by its internal name (for example
+     * {@code IS LRM 20 Artemis-capable Ammo}). The new type must fit the bin and its weapon: same ammo family as the
+     * weapon it feeds, same rack size and same weight per ton. The swap refills the bin; a {@code shots:} value on the
+     * same entry is applied afterwards. Year and tech level are not checked, since a scenario sets its own.
+     *
+     * @throws IllegalArgumentException when the name is not an ammo type or does not fit the bin
+     */
+    private void changeAmmunitionType(Entity entity, Mounted<?> ammo, String typeName) {
+        if (!(ammo instanceof AmmoMounted ammoMounted)) {
+            throw new IllegalArgumentException("Cannot change the ammo type of " + ammo.getName() + " on " + entity);
+        }
+        if (!(EquipmentType.get(typeName) instanceof AmmoType newAmmoType)) {
+            throw new IllegalArgumentException("Unknown ammo type " + typeName + " for " + entity);
+        }
+        AmmoType currentAmmoType = ammoMounted.getType();
+        Mounted<?> weapon = ammoMounted.getLinkedBy();
+        // a bin that feeds no weapon has nothing to fit
+        AmmoTypeEnum weaponAmmoFamily = ((weapon != null) && (weapon.getType() instanceof WeaponType weaponType))
+              ? weaponType.getAmmoType()
+              : null;
+        boolean fitsWeapon = (weaponAmmoFamily == null) || (weaponAmmoFamily == newAmmoType.getAmmoType());
+        boolean isSameFamily = newAmmoType.getAmmoType() == currentAmmoType.getAmmoType();
+        boolean isSameRackSize = newAmmoType.getRackSize() == currentAmmoType.getRackSize();
+        boolean isSameWeight = newAmmoType.getTonnage(entity) == currentAmmoType.getTonnage(entity);
+        if (!fitsWeapon || !isSameFamily || !isSameRackSize || !isSameWeight) {
+            throw new IllegalArgumentException("Ammo type " + typeName + " does not fit the "
+                  + currentAmmoType.getName() + " bin on " + entity);
+        }
+        ammoMounted.changeAmmoType(newAmmoType);
+        LOGGER.debug("[ScenarioAmmo] {}: {} changed to {}", entity.getShortName(), currentAmmoType.getName(),
+              newAmmoType.getName());
+    }
+
     private void assignAmmunition(Entity entity, JsonNode node, int location) {
         int slot = node.get(SLOT).asInt() - 1;
-        int shots = node.get(SHOTS).asInt();
         CriticalSlot cs = entity.getCritical(location, slot);
         if (cs != null) {
             Mounted<?> ammo = cs.getMount();
             if (ammo.getType() instanceof AmmoType) {
-                // Also make sure we don't exceed the max allowed
-                ammo.setShotsLeft(Math.min(shots, ammo.getBaseShotsLeft()));
+                if (node.has(AMMO_TYPE)) {
+                    changeAmmunitionType(entity, ammo, node.get(AMMO_TYPE).asText());
+                }
+                if (node.has(SHOTS)) {
+                    // Also make sure we don't exceed the max allowed
+                    ammo.setShotsLeft(Math.min(node.get(SHOTS).asInt(), ammo.getBaseShotsLeft()));
+                }
             } else {
                 throw new IllegalArgumentException("Invalid ammo slot "
                       + location

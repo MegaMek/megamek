@@ -42,26 +42,31 @@ import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+import jakarta.annotation.Nullable;
 import megamek.client.bot.BotLogger;
 import megamek.client.bot.princess.UnitBehavior.BehaviorType;
 import megamek.client.ui.Messages;
 import megamek.client.ui.SharedUtility;
-import megamek.common.annotations.Nullable;
+import megamek.common.MPCalculationSetting;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
 import megamek.common.compute.Compute;
+import megamek.common.enums.MoveStepType;
 import megamek.common.equipment.enums.BombType;
 import megamek.common.game.Game;
 import megamek.common.moves.MovePath;
 import megamek.common.moves.MoveStep;
-import megamek.common.options.OptionsConstants;
 import megamek.common.rolls.TargetRoll;
+import megamek.common.units.EjectedCrew;
 import megamek.common.units.Entity;
 import megamek.common.units.IBuilding;
 import megamek.common.units.Targetable;
@@ -71,6 +76,23 @@ import org.apache.logging.log4j.Level;
 public abstract class PathRanker implements IPathRanker {
     private final static MMLogger logger = MMLogger.create(PathRanker.class);
     private static final BotLogger botLogger = new BotLogger();
+
+    // Fraction of a failed water-entry piloting roll treated as an acceptable (non-damaging) outcome: falling
+    // when wading only drops the unit prone in the water (minor damage, stand next turn) rather than a real
+    // fall. The forgiveness is scaled by water depth - a fall in a shallow ford is nearly harmless, but is
+    // progressively worse in deeper water (where the separately-scored submerged-location breach hazard also
+    // applies). This keeps Princess willing to wade a shallow river to engage instead of pacing at the bank
+    // (issue #7627) without making her reckless in deep water.
+    private static final double WATER_FALL_FORGIVENESS_DEPTH_1 = 0.95;
+    private static final double WATER_FALL_FORGIVENESS_PER_DEPTH = 0.20;
+    private static final double WATER_FALL_FORGIVENESS_FLOOR = 0.30;
+    // Matches the "entering Depth N Water" piloting-roll description built in Entity.checkWaterMove.
+    private static final Pattern WATER_ENTRY_DEPTH_PATTERN = Pattern.compile("entering depth (\\d+)");
+    // Piloting-roll descriptions emitted for gravity overspeed (see Entity.checkMovedTooFast and
+    // SharedUtility.getPSRList). Matched lower-cased to add the self-inflicted leg damage into a path's
+    // expected damage taken. Kept as literals because the engine emits them as raw strings, not i18n keys.
+    private static final String PSR_DESC_GRAVITY_TOO_FAST = "used more mps than at 1g possible";
+    private static final String PSR_DESC_GRAVITY_HIGH_JUMP = "jumped in high gravity";
     // TODO: Introduce PathRankerCacheHelper class that contains "global" path
     // ranker state
     // TODO: Introduce FireControlCacheHelper class that contains "global" Fire
@@ -86,7 +108,53 @@ public abstract class PathRanker implements IPathRanker {
         Basic,
         Infantry,
         NewtonianAerospace,
-        Utility
+        Utility,
+        /**
+         * Airborne aerospace units flying in an atmosphere, on either a ground mapsheet or a low-altitude
+         * map. Distinct from {@link #NewtonianAerospace}, which covers vector movement instead.
+         *
+         * <p>Princess registers its ordinary {@link BasicPathRanker} here, so this slot changes nothing for
+         * it; the slot exists so that CASPAR can replace atmospheric aerospace movement on its own.</p>
+         */
+        Aerospace
+    }
+
+    /**
+     * The posture already resolved for this board this round, or {@code null} when none has been.
+     *
+     * <p>Read-only by contract: implementations must not resolve a posture that has not been asked for, since
+     * resolving announces it. Overridden by {@link BasicPathRanker}; there is nothing to report here.</p>
+     *
+     * @param game    the current game
+     * @param boardId the board to report on
+     *
+     * @return the resolved posture, or {@code null}
+     */
+    protected @Nullable CombatPosture resolvedPostureFor(Game game, int boardId) {
+        return null;
+    }
+
+    /**
+     * Whether each of this bot's units is fighting offensively or defensively, for the log.
+     *
+     * <p>Both values are read as already decided, never computed here. A unit that has not been evaluated yet
+     * this turn reports nothing rather than an answer invented for the logger's benefit.</p>
+     *
+     * @param game the current game
+     *
+     * @return entity id to its logged context, for this bot's units only
+     */
+    private Map<Integer, BotLogger.UnitContext> ownUnitContexts(Game game) {
+        Map<Integer, BotLogger.UnitContext> contexts = new HashMap<>();
+        UnitBehavior behaviorTracker = getOwner().getUnitBehaviorTracker();
+        for (Entity ownedUnit : getOwner().getEntitiesOwned()) {
+            UnitBehavior.BehaviorType behavior = behaviorTracker.getCachedBehaviorType(ownedUnit);
+            CombatPosture posture = resolvedPostureFor(game, ownedUnit.getBoardId());
+            contexts.put(ownedUnit.getId(),
+                  new BotLogger.UnitContext(behavior == null ? "" : behavior.name(),
+                        posture == null ? "" : posture.name()));
+        }
+        return contexts;
     }
 
     private final Princess owner;
@@ -119,9 +187,9 @@ public abstract class PathRanker implements IPathRanker {
         // If the heat map of friendly activity has sufficient data, use the nearest hot
         // spot as
         // the anchor point
-        Coords allyCenter = owner.getFriendlyHotSpot(movePaths.get(0).getEntity().getPosition());
+        Coords allyCenter = owner.getFriendlyHotSpot(movePaths.getFirst().getEntity().getPosition());
         if (allyCenter == null) {
-            allyCenter = this.calculateAlliesCenter(movePaths.get(0).getEntity().getId(), friends, game);
+            allyCenter = this.calculateAlliesCenter(movePaths.getFirst().getEntity().getId(), friends, game);
         }
 
         TreeSet<RankedPath> returnPaths = new TreeSet<>(Collections.reverseOrder());
@@ -146,16 +214,14 @@ public abstract class PathRanker implements IPathRanker {
                     BigDecimal percent = count.divide(numberPaths, 2, RoundingMode.DOWN).multiply(new BigDecimal(100))
                           .round(new MathContext(0, RoundingMode.DOWN));
                     if (percent.compareTo(interval) >= 0) {
-                        if (logger.isLevelLessSpecificThan(Level.INFO)) {
-                            getOwner().sendChat("... " + percent.intValue() + "% complete.");
-                        }
+                        logger.debug("{}: {}% of paths ranked", getOwner().getName(), percent.intValue());
                         interval = percent.add(new BigDecimal(5));
                     }
                 } catch (Exception e) {
                     logger.error(e, "{} while processing {}", e.getMessage(), path);
                 }
             }
-            Entity mover = movePaths.get(0).getEntity();
+            Entity mover = movePaths.getFirst().getEntity();
             UnitBehavior behaviorTracker = getOwner().getUnitBehaviorTracker();
             boolean noDamageButCanDoDamage = !pathsHaveExpectedDamage
                   && (FireControl.getMaxDamageAtRange(mover, 1, false, false) > 0);
@@ -173,7 +239,7 @@ public abstract class PathRanker implements IPathRanker {
             logger.error(exception, exception.getMessage());
             return returnPaths;
         }
-        botLogger.append(game, true);
+        botLogger.append(game, true, ownUnitContexts(game));
         // log at most 500 paths
         int i = 0;
         int maxRankedPaths = Math.max(500, returnPaths.size());
@@ -185,10 +251,65 @@ public abstract class PathRanker implements IPathRanker {
             i++;
         }
 
+        logSprintDecisionSummary(returnPaths);
+
         return returnPaths;
     }
 
-    private List<MovePath> validatePaths(List<MovePath> startingPathList, Game game, int maxRange,
+    /**
+     * Logs a one-line, debug-level summary of the sprint decision for a unit's move: whether the best-ranked path
+     * sprints, how many candidate paths end in a sprint, how many of those were penalized for ending inside enemy
+     * weapon range, and the best sprint vs. non-sprint ranks. This makes the bot's sprint reasoning visible without
+     * wading through per-path trace output; the full per-path detail is in the BotLogger TSV columns
+     * ({@code isSprinting}, {@code sprintExposurePenalty}, {@code sprintThreatEnemyId}, {@code sprintThreatDistance},
+     * {@code sprintThreatRange}) and each ranked path's reason string.
+     *
+     * @param rankedPaths the ranked paths for this unit's move, best first
+     */
+    private void logSprintDecisionSummary(TreeSet<RankedPath> rankedPaths) {
+        if (rankedPaths.isEmpty() || !logger.isLevelLessSpecificThan(Level.INFO)) {
+            return;
+        }
+
+        int sprintPathCount = 0;
+        int penalizedPathCount = 0;
+        RankedPath bestSprintPath = null;
+        RankedPath bestNonSprintPath = null;
+
+        for (RankedPath rankedPath : rankedPaths) {
+            if (BasicPathRanker.isSprintingPath(rankedPath.getPath())) {
+                sprintPathCount++;
+                Double sprintExposurePenalty = rankedPath.getScores().get("sprintExposurePenalty");
+                if ((sprintExposurePenalty != null) && (sprintExposurePenalty > 0)) {
+                    penalizedPathCount++;
+                }
+                if (bestSprintPath == null) {
+                    bestSprintPath = rankedPath;
+                }
+            } else if (bestNonSprintPath == null) {
+                bestNonSprintPath = rankedPath;
+            }
+        }
+
+        RankedPath bestPath = rankedPaths.first();
+        // The score breakdown (getReason) answers "why did this unit move here?" - include it at debug so a playtest
+        // can see the winning path's factors without enabling the per-path trace flood.
+        logger.debug("[Move] {}: best path ends {} ({}, rank {}); {} of {} candidate paths sprint, "
+                    + "{} sprint paths penalized for ending in enemy weapon range; "
+                    + "best sprint rank {}, best non-sprint rank {}. Breakdown: {}",
+              bestPath.getPath().getEntity().getDisplayName(),
+              bestPath.getPath().getFinalCoords(),
+              BasicPathRanker.isSprintingPath(bestPath.getPath()) ? "SPRINTS" : "does not sprint",
+              bestPath.getRank(),
+              sprintPathCount,
+              rankedPaths.size(),
+              penalizedPathCount,
+              (bestSprintPath == null) ? "n/a" : bestSprintPath.getRank(),
+              (bestNonSprintPath == null) ? "n/a" : bestNonSprintPath.getRank(),
+              bestPath.getReason());
+    }
+
+    List<MovePath> validatePaths(List<MovePath> startingPathList, Game game, int maxRange,
           double fallTolerance) {
         if (startingPathList.isEmpty()) {
             // Nothing to validate here, might as well return the empty list
@@ -196,16 +317,17 @@ public abstract class PathRanker implements IPathRanker {
             return startingPathList;
         }
 
-        Entity mover = startingPathList.get(0).getEntity();
+        Entity mover = startingPathList.getFirst().getEntity();
 
         Targetable closestTarget = findClosestEnemy(mover, mover.getPosition(), game);
         int startingTargetDistance = (closestTarget == null) ? Integer.MAX_VALUE
               : closestTarget.getPosition().distance(mover.getPosition());
         boolean hasNoEnemyAvailable = (closestTarget == null);
         List<MovePath> returnPaths = new ArrayList<>(startingPathList.size());
-        boolean inRange = maxRange >= startingTargetDistance;
+        // Artillery can fire indirectly from well beyond its direct-fire reach, so a gun out there is still in range
+        int engagementRange = ArtilleryReach.engagementRange(game, mover, maxRange);
+        boolean inRange = engagementRange >= startingTargetDistance;
 
-        boolean isAirborneAeroOnGroundMap = mover.isAirborneAeroOnGroundMap();
         boolean needToUnjamRAC = mover.canUnjamRAC();
         int walkMP = mover.getWalkMP();
 
@@ -214,6 +336,9 @@ public abstract class PathRanker implements IPathRanker {
             if ((path == null) || !path.isMoveLegal()) {
                 continue;
             }
+
+            // If there is deployment steps, we validate this differently
+            boolean isAirborneAeroOnGroundMap = mover.isAirborneAeroOnGroundMap(path.contains(MoveStepType.DEPLOY));
 
             logger.trace("Validating path {}", path);
             // if we are an aero unit on the ground map, we want to discard paths that keep
@@ -236,7 +361,7 @@ public abstract class PathRanker implements IPathRanker {
             // point here
             if (!isAirborneAeroOnGroundMap && !getOwner().wantsToFallBack(mover) && !hasNoEnemyAvailable) {
                 Targetable closestToEnd = findClosestEnemy(mover, finalCoords, game);
-                var validation = validRange(finalCoords, closestToEnd, startingTargetDistance, maxRange,
+                var validation = validRange(finalCoords, closestToEnd, startingTargetDistance, engagementRange,
                       inRange);
                 if (!validation) {
                     logger.trace("Invalid range to target.");
@@ -311,9 +436,11 @@ public abstract class PathRanker implements IPathRanker {
           boolean includeStrategicTargets, int minDistance) {
         int range = Integer.MAX_VALUE;
         Targetable closest = null;
+        int crewRange = Integer.MAX_VALUE;
+        Entity closestCrew = null;
         List<Entity> enemies = getOwner().getEnemyEntities();
         var ignoredTargets = owner.getBehaviorSettings().getIgnoredUnitTargets();
-        var priorityTargets = getOwner().getBehaviorSettings().getPriorityUnitTargets();
+        var priorityTargets = getOwner().getPriorityUnitTargets();
         for (Entity enemy : enemies) {
             // For now, skip anything not on the same map
             if (!game.onTheSameBoard(me, enemy)) {
@@ -336,10 +463,31 @@ public abstract class PathRanker implements IPathRanker {
                 unmovedDistanceModifier = enemy.getWalkMP();
             }
 
+            // "Closest" is measured by the adjusted distance (an unmoved enemy is treated as farther, since it can
+            // still move away), so store the same adjusted value we compare against - not the raw distance. The
+            // minDistance filter is a "not within N raw hexes" gate (e.g. the not-zero-distance facing target), so
+            // it is tested against the raw hex distance, otherwise a same-hex enemy could pass it via its movement
+            // allowance.
             int distance = position.distance(enemy.getPosition());
-            if (((distance + unmovedDistanceModifier) < range) && ((distance + unmovedDistanceModifier)
-                  >= minDistance)) {
-                range = distance;
+            int adjustedDistance = distance + unmovedDistanceModifier;
+            if (distance < minDistance) {
+                continue;
+            }
+
+            // Ejected crews are a fallback only, unless ordered to hunt them. They are no threat and fire control
+            // already scores them as poor targets, so letting one count as the closest enemy pulls whole lances away
+            // from the fight to surround it (#9194). But a force reduced to ejected crews has not lost, so with no
+            // other enemy left the nearest crew is still returned, and the bot keeps advancing.
+            if ((enemy instanceof EjectedCrew) && !priorityTargets.contains(enemy.getId())) {
+                if (adjustedDistance < crewRange) {
+                    crewRange = adjustedDistance;
+                    closestCrew = enemy;
+                }
+                continue;
+            }
+
+            if (adjustedDistance < range) {
+                range = adjustedDistance;
                 closest = enemy;
             }
         }
@@ -355,6 +503,11 @@ public abstract class PathRanker implements IPathRanker {
             }
         }
 
+        if ((closest == null) && (closestCrew != null)) {
+            logger.trace("findClosestEnemy: only ejected crews left, using {} for {}", closestCrew.getDisplayName(),
+                  me.getDisplayName());
+            return closestCrew;
+        }
         return closest;
     }
 
@@ -393,18 +546,27 @@ public abstract class PathRanker implements IPathRanker {
         logger.trace("Calculating Move Path Success for {}", pathCopy);
 
         for (TargetRoll roll : pilotingRolls) {
+            String rollDescription = roll.getDesc().toLowerCase();
             // Skip the getting up check. That's handled when checking for being immobile.
-            if (roll.getDesc().toLowerCase().contains("getting up")) {
+            if (rollDescription.contains("getting up")) {
                 continue;
-            } else if (roll.getDesc().toLowerCase().contains("careful stand")) {
+            } else if (rollDescription.contains("careful stand")) {
                 continue;
             }
-            boolean naturalAptPilot = movePath.getEntity().hasAbility(OptionsConstants.PILOT_APTITUDE_PILOTING);
+            boolean naturalAptPilot = movePath.getEntity().isUseNaturalAptitudePiloting();
             if (naturalAptPilot) {
                 logger.trace("Pilot has Natural Aptitude Piloting");
             }
 
             double odds = Compute.oddsAbove(roll.getValue(), naturalAptPilot) / 100d;
+            // A failed water-entry roll only drops the unit prone in the water rather than causing a damaging
+            // fall, so treat most of that chance as an acceptable outcome - more so the shallower the water.
+            // Otherwise an 8% wet-fall reads as a catastrophe (fall chance x fallShame) and Princess refuses to
+            // wade even a shallow river (issue #7627).
+            if (rollDescription.contains("entering depth")) {
+                double forgiveness = waterFallForgiveness(waterEntryDepth(rollDescription));
+                odds += (1.0 - odds) * forgiveness;
+            }
             logger.trace("Odds above {} = {}", roll.getValue(), odds);
             successProbability *= odds;
         }
@@ -432,10 +594,50 @@ public abstract class PathRanker implements IPathRanker {
     }
 
     /**
+     * The fraction of a failed water-entry piloting roll treated as an acceptable (non-damaging) outcome,
+     * scaled by water depth. A fall while wading only drops the unit prone in the water, which is nearly
+     * harmless in a shallow ford but progressively worse in deeper water; the forgiveness therefore shrinks
+     * as depth grows and never drops below {@link #WATER_FALL_FORGIVENESS_FLOOR}.
+     *
+     * @param waterDepth the depth (in levels) of the water being entered
+     *
+     * @return the forgiveness fraction, between {@link #WATER_FALL_FORGIVENESS_FLOOR} and
+     *       {@link #WATER_FALL_FORGIVENESS_DEPTH_1}
+     */
+    private static double waterFallForgiveness(int waterDepth) {
+        int depthBeyondFirst = Math.max(0, waterDepth - 1);
+        double forgiveness = WATER_FALL_FORGIVENESS_DEPTH_1 - (depthBeyondFirst * WATER_FALL_FORGIVENESS_PER_DEPTH);
+        return Math.max(WATER_FALL_FORGIVENESS_FLOOR, forgiveness);
+    }
+
+    /**
+     * Extracts the water depth from a water-entry piloting-roll description of the form
+     * {@code "entering Depth N Water"} (see {@code Entity.checkWaterMove}).
+     *
+     * @param rollDescription the lower-cased roll description
+     *
+     * @return the parsed depth, or {@code 1} (shallowest) if the description cannot be parsed
+     */
+    private static int waterEntryDepth(String rollDescription) {
+        Matcher matcher = WATER_ENTRY_DEPTH_PATTERN.matcher(rollDescription);
+        if (matcher.find()) {
+            try {
+                return Integer.parseInt(matcher.group(1));
+            } catch (NumberFormatException numberFormatException) {
+                // The capture is all digits, so this only happens on an implausibly large value that overflows
+                // an int; treat it as the shallowest depth rather than failing.
+                return 1;
+            }
+        }
+        return 1;
+    }
+
+    /**
      * Estimates the most expected damage that a path could cause, given the pilot skill of the path ranker and various
      * conditions.
      * <p>
-     * XXX Sleet01: add fall pilot damage, skid damage, and low-gravity overspeed damage calcs
+     * XXX Sleet01: add fall pilot damage and skid damage calcs (low-/high-gravity overspeed leg damage is
+     * handled below via {@link #predictGravityOverspeedDamage}).
      */
     protected double calculateMovePathPSRDamage(Entity movingEntity, MovePath path) {
         double damage = 0.0;
@@ -452,10 +654,65 @@ public abstract class PathRanker implements IPathRanker {
                   description.contains(Messages.getString("TacOps.leaping.fall_damage"))
             ) {
                 damage += predictLeapFallDamage(movingEntity, roll);
+            } else if (
+                  description.contains(PSR_DESC_GRAVITY_TOO_FAST)
+                        || description.contains(PSR_DESC_GRAVITY_HIGH_JUMP)
+            ) {
+                damage += predictGravityOverspeedDamage(movingEntity, path, roll);
             }
         }
 
         return damage;
+    }
+
+    /**
+     * Predicts the self-inflicted leg internal-structure damage Princess would take if she failed the gravity
+     * "overspeed" piloting roll on this path. On low-gravity worlds a unit can run or jump farther than its 1G
+     * rating allows, and on high-gravity worlds a jump that costs it walk MP triggers a roll; failing either
+     * deals extreme-gravity damage to the legs (1 point per MP over the 1G limit for ground or low-gravity
+     * jumps, or {@code (1G walk MP - gravity walk MP) / 2} for a high-gravity jump).
+     *
+     * <p>Unlike the leaping rolls, the gravity roll does not encode the damage magnitude in its value (see
+     * {@link Entity#checkMovedTooFast}), so it is recomputed from the path's final step. The result is
+     * weighted by the chance of failing the roll, matching {@code predictLeapDamage}.</p>
+     *
+     * @param movingEntity the unit whose path is being ranked
+     * @param path         the candidate path
+     * @param roll         the gravity overspeed piloting roll from {@link #getPSRList(MovePath)}
+     *
+     * @return the odds-weighted expected leg damage, or {@code 0} if the path does not actually overspeed
+     */
+    private double predictGravityOverspeedDamage(Entity movingEntity, MovePath path, TargetRoll roll) {
+        MoveStep lastStep = path.getLastStep();
+        if (lastStep == null) {
+            return 0.0;
+        }
+
+        String description = roll.getLastPlainDesc().toLowerCase();
+        int overspeedMP;
+        if (description.contains(PSR_DESC_GRAVITY_HIGH_JUMP)) {
+            // High-gravity jump: half the walk MP lost to gravity (TO:AR gravity rules).
+            overspeedMP = (movingEntity.getWalkMP(MPCalculationSetting.NO_GRAVITY) - movingEntity.getWalkMP()) / 2;
+        } else if (path.isJumping()) {
+            // Low-gravity jump overspeed: MP used beyond the 1G jump rating. A mechanical jump booster uses
+            // its own no-gravity rating, matching the server extreme-gravity damage calculation.
+            int noGravityJumpMP = lastStep.isUsingMekJumpBooster()
+                  ? movingEntity.getMechanicalJumpBoosterMP(MPCalculationSetting.NO_GRAVITY)
+                  : movingEntity.getJumpMP(MPCalculationSetting.NO_GRAVITY);
+            overspeedMP = lastStep.getMpUsed() - noGravityJumpMP;
+        } else {
+            // Low-gravity ground overspeed: MP used beyond the 1G running limit. The server's extreme-gravity
+            // damage uses getRunningGravityLimit() directly (no pavement/road adjustment), so mirror it.
+            overspeedMP = lastStep.getMpUsed() - movingEntity.getRunningGravityLimit();
+        }
+
+        if (overspeedMP <= 0) {
+            return 0.0;
+        }
+
+        // Each excess MP costs 1 point of leg internal structure on a failed roll; weight by failure chance.
+        double failureProbability = 1.0 - (Compute.oddsAbove(roll.getValue(), false) / 100.0);
+        return overspeedMP * failureProbability;
     }
 
     protected List<TargetRoll> getPSRList(MovePath path) {
@@ -492,6 +749,85 @@ public abstract class PathRanker implements IPathRanker {
         }
 
         return distance;
+    }
+
+    /**
+     * How far a position is from where a unit on a movement mission is going: its current waypoint when it follows
+     * waypoints, otherwise its home edge. Before issue #9038 a unit following a waypoint was scored by its distance to
+     * the home edge, which is NORTH when no edge is set, so a waypoint anywhere else was pulled toward the north edge.
+     *
+     * <p>Anywhere within {@link Princess#DISTANCE_TO_WAYPOINT} of the waypoint counts as arrived, matching the point at
+     * which the bot moves on to the next waypoint. Princess's original waypoints are measured in a straight line, and
+     * the home edge in rows. For a bot that follows unit orders ({@link Princess#followsUnitOrders()}), the distance
+     * is the movement points to the waypoint by the cheapest route the unit can take ({@link WaypointDistanceField}),
+     * so a unit behind a lake or in a dead-end street prefers the way round over the shore facing the waypoint (issue
+     * #7615). A unit on the ground heading for its home edge is measured the same way, to the nearest hex of the edge.
+     * Where no route is known, the straight-line distance stands in.</p>
+     *
+     * @param movingUnit the unit on the mission
+     * @param position   the position to measure from
+     * @param boardId    the board of that position
+     * @param game       the game
+     *
+     * @return the distance; {@code 0} means the unit has arrived
+     */
+    protected int distanceToDestination(Entity movingUnit, Coords position, int boardId, Game game) {
+        Optional<Coords> waypoint = getOwner().getUnitBehaviorTracker().getActiveWaypoint(movingUnit, getOwner());
+        boolean followsUnitOrders = getOwner().followsUnitOrders();
+        if (waypoint.isPresent() && (boardId == movingUnit.getBoardId()) && !followsUnitOrders) {
+            return Math.max(0, position.distance(waypoint.get()) - Princess.DISTANCE_TO_WAYPOINT);
+        }
+        if (!followsUnitOrders) {
+            return distanceToHomeEdge(position, boardId, getOwner().getHomeEdge(movingUnit), game);
+        }
+        if (waypoint.isPresent() && (boardId == movingUnit.getBoardId())) {
+            // Score the way still to go along the whole route, not just to the next waypoint. Otherwise every hex
+            // near a waypoint scores as "arrived", and a unit with movement to spare runs a loop past it to bank
+            // defence rather than heading on to the next one (HammerGS's playtest, 2026-09-26).
+            List<Coords> route = movingUnit.getUnitOrders().getRoute();
+            Coords target = waypoint.get();
+            boolean isRouteHead = !route.isEmpty() && route.get(0).equals(target);
+            // a waypoint set to hold is the whole goal until the unit stands on it: scoring the leg beyond it would
+            // pull the unit past the hex it has to stop on
+            boolean isHeadingForHold = getOwner().getUnitOrdersFollower().isHeadingForHold(movingUnit);
+            Coords nextWaypoint = (isRouteHead && (route.size() > 1) && !isHeadingForHold) ? route.get(1) : null;
+            // a formation slot, a waypoint set to hold and a formation leader's last waypoint count as reached only on
+            // the hex; any other waypoint within DISTANCE_TO_WAYPOINT
+            int arrivalRadius = getOwner().getUnitOrdersFollower().arrivalRadius(movingUnit);
+            boolean hasArrived = position.distance(target) <= arrivalRadius;
+            if (nextWaypoint != null) {
+                if (hasArrived) {
+                    return costToward(movingUnit, nextWaypoint, position, 0);
+                }
+                return costToward(movingUnit, target, position, arrivalRadius)
+                      + costToward(movingUnit, nextWaypoint, target, 0);
+            }
+            return hasArrived ? 0 : costToward(movingUnit, target, position, arrivalRadius);
+        }
+        CardinalEdge homeEdge = getOwner().getHomeEdge(movingUnit);
+        // A unit on the ground heading for an edge is scored by the way it can really go. By rows to the edge alone,
+        // every first step round a lake scores worse than standing still, and the unit freezes on the shore
+        // (HammerGS's playtest, 2026-09-26). Airborne units keep the straight line.
+        boolean isOnGround = !movingUnit.isAirborne() && !movingUnit.isAirborneVTOLorWIGE();
+        if (isOnGround && (boardId == movingUnit.getBoardId())) {
+            int edgeCost = getOwner().getUnitOrdersFollower().edgeCostFrom(movingUnit, homeEdge, position);
+            if (edgeCost != WaypointDistanceField.UNREACHABLE) {
+                return edgeCost;
+            }
+        }
+        return distanceToHomeEdge(position, boardId, homeEdge, game);
+    }
+
+    /**
+     * @return the movement points from the position to the target by the cheapest route, or the straight-line
+     *       distance less the arrival radius where no route is known
+     */
+    private int costToward(Entity movingUnit, Coords target, Coords position, int arrivalRadius) {
+        int routeCost = getOwner().getUnitOrdersFollower().routeCostFrom(movingUnit, target, position);
+        if (routeCost == WaypointDistanceField.UNREACHABLE) {
+            return Math.max(0, position.distance(target) - arrivalRadius);
+        }
+        return routeCost;
     }
 
     private boolean validRange(Coords finalCoords, Targetable target, int startingTargetDistance,
@@ -549,8 +885,8 @@ public abstract class PathRanker implements IPathRanker {
             // building.
             double mass = path.getEntity().getWeight() + 10;
 
-            // Add the mass of anyone else standing in/on this building.
-            mass += owner.getMassOfAllInBuilding(game, finalCoords, path.getFinalBoardId());
+            // Add the mass of anyone else standing in/on this building; the mover is already in mass.
+            mass += owner.getMassOfAllInBuilding(game, finalCoords, path.getFinalBoardId(), path.getEntity());
 
             return (mass > building.get().getCurrentCF(finalCoords));
         }
@@ -576,8 +912,8 @@ public abstract class PathRanker implements IPathRanker {
             } else {
                 final Coords stepCenter = step.getPosition();
                 occupiedHexes = secondaryPositions.values().stream()
-                        .map(sec -> stepCenter.add(sec.subtract(entityCenter)))
-                        .toList();
+                      .map(sec -> stepCenter.add(sec.subtract(entityCenter)))
+                      .toList();
             }
 
             for (Coords pos : occupiedHexes) {
@@ -586,8 +922,9 @@ public abstract class PathRanker implements IPathRanker {
                     continue;
                 }
 
-                // Add the mass of anyone else standing in/on this building.
-                double fullMass = mass + owner.getMassOfAllInBuilding(game, pos, step.getBoardId());
+                // Add the mass of anyone else standing in/on this building. The mover is already in mass, and a
+                // unit starting on a bridge must not count its own weight twice (issue #9574).
+                double fullMass = mass + owner.getMassOfAllInBuilding(game, pos, step.getBoardId(), entity);
 
                 if (fullMass > building.getCurrentCF(pos)) {
                     return true;

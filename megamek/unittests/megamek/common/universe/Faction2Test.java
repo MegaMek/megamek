@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2025-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -32,9 +32,18 @@
  */
 package megamek.common.universe;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertIterableEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.util.List;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import megamek.client.ratgenerator.FactionRecord;
 import org.junit.jupiter.api.Test;
 
@@ -77,5 +86,100 @@ class Faction2Test {
         var laFaction = testFactions.getFaction("LA");
         assertTrue(laFaction.isPresent());
         assertFalse(laFaction.get().performsBatchalls());
+    }
+
+    @Test
+    void getSucsCodesReturnsEmptySetByDefault() {
+        Faction2 faction = new Faction2();
+        assertTrue(faction.getSucsCodes().isEmpty());
+    }
+
+    @Test
+    void isMilitiaReflectsTheMilitiaTag() {
+        Faction2 faction = new Faction2();
+        assertFalse(faction.isMilitia());
+
+        faction.getTags().add(FactionTag.MILITIA);
+        assertTrue(faction.isMilitia());
+    }
+
+    @Test
+    void sucsCodesParsedFromYamlPreservingOrder() {
+        Factions2 testFactions = getTestFactions2();
+        Faction2 laFaction = testFactions.getFaction("LA").orElseThrow();
+        assertIterableEquals(List.of("LA", "LC"), laFaction.getSucsCodes());
+
+        Faction2 cbsFaction = testFactions.getFaction("CBS").orElseThrow();
+        assertTrue(cbsFaction.getSucsCodes().isEmpty());
+    }
+
+    @Test
+    void sucsCodesEmptyListInYamlParsesCleanly() {
+        Factions2 testFactions = getTestFactions2();
+        Faction2 mercFaction = testFactions.getFaction("MERC").orElseThrow();
+        assertTrue(mercFaction.getSucsCodes().isEmpty());
+    }
+
+    @Test
+    void aliasesParsedFromYaml() {
+        Factions2 testFactions = getTestFactions2();
+        Faction2 mergedFaction = testFactions.getFaction("MRG").orElseThrow();
+        assertEquals("OLDCODE", mergedFaction.getAliases().get(3080));
+        assertEquals("LA", mergedFaction.getAliases().get(3141));
+    }
+
+    @Test
+    void aliasResolvesToCanonicalFaction() {
+        Factions2 testFactions = getTestFactions2();
+        Faction2 mergedFaction = testFactions.getFaction("MRG").orElseThrow();
+        // A retired code with no faction file of its own resolves to the surviving faction via the alias.
+        assertSame(mergedFaction, testFactions.getFaction("OLDCODE").orElseThrow());
+    }
+
+    @Test
+    void realFactionWinsOverCollidingAlias() {
+        Factions2 testFactions = getTestFactions2();
+        // MRG declares LA as an alias, but LA is a real faction and must win the lookup.
+        Faction2 laFaction = testFactions.getFaction("LA").orElseThrow();
+        assertEquals("Lyran Commonwealth", laFaction.getName());
+    }
+
+    @Test
+    void iconAndBackgroundResolveByYear() {
+        Factions2 testFactions = getTestFactions2();
+        Faction2 mergedFaction = testFactions.getFaction("MRG").orElseThrow();
+        // No-arg getters return the base value.
+        assertEquals("base_icon.png", mergedFaction.getIcon());
+        assertEquals("base_background.png", mergedFaction.getBackground());
+        // Before the change year, the year-aware getters fall back to the base value.
+        assertEquals("base_icon.png", mergedFaction.getIcon(3050));
+        assertEquals("base_background.png", mergedFaction.getBackground(3050));
+        // From the change year onward, the era value applies.
+        assertEquals("era_icon.png", mergedFaction.getIcon(3080));
+        assertEquals("era_icon.png", mergedFaction.getIcon(3200));
+        assertEquals("era_background.png", mergedFaction.getBackground(3200));
+    }
+
+    @Test
+    void legacyLogoFieldsAreReadSeparatelyFromIcons() throws IOException {
+        Faction2 faction = new ObjectMapper(new YAMLFactory()).readValue("""
+              key: OLD
+              name: Old Faction
+              logo: Periphery/Aurigan Coalition.png
+              logoChanges:
+                3080: Periphery/Aurigan Directorate.png
+              icon: logo_aurigan_coalition.png
+              """, Faction2.class);
+
+        assertEquals("logo_aurigan_coalition.png", faction.getIcon(3080));
+        assertEquals("Periphery/Aurigan Coalition.png", faction.getLegacyLogo(3079));
+        assertEquals("Periphery/Aurigan Directorate.png", faction.getLegacyLogo(3080));
+    }
+
+    @Test
+    void factionWithoutLegacyLogoHasNone() {
+        Faction2 mergedFaction = getTestFactions2().getFaction("MRG").orElseThrow();
+
+        assertNull(mergedFaction.getLegacyLogo(3080));
     }
 }

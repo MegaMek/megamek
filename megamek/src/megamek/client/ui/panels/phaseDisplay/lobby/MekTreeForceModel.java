@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2021-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2021-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -39,22 +39,26 @@ import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeModel;
 
 import megamek.client.ui.panels.phaseDisplay.lobby.sorters.MekTreeTopLevelSorter;
-import megamek.common.units.Entity;
-import megamek.common.interfaces.ForceAssignable;
-import megamek.common.game.Game;
 import megamek.common.Player;
 import megamek.common.force.Force;
 import megamek.common.force.Forces;
+import megamek.common.game.Game;
+import megamek.common.interfaces.ForceAssignable;
 import megamek.common.options.OptionsConstants;
+import megamek.common.units.Entity;
+import megamek.logging.MMLogger;
 
 public class MekTreeForceModel extends DefaultTreeModel {
 
     @Serial
     private static final long serialVersionUID = -6458173460367645667L;
+    private static final MMLogger LOGGER = MMLogger.create(MekTreeForceModel.class);
 
     private final ChatLounge lobby;
     /** A sorted list of all top-level objects: top-level forces and force-less entities. */
     private ArrayList<Object> allToplevel;
+    /** The top-level force names last written to the log, so that only a changed order is logged. */
+    private transient List<String> lastLoggedForceOrder = new ArrayList<>();
 
     public MekTreeForceModel(ChatLounge cl) {
         super(new DefaultMutableTreeNode("Root"));
@@ -66,6 +70,7 @@ public class MekTreeForceModel extends DefaultTreeModel {
         nodeStructureChanged(root);
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public void refreshDisplay() {
         nodeChanged(root);
     }
@@ -130,6 +135,21 @@ public class MekTreeForceModel extends DefaultTreeModel {
         allToplevel = new ArrayList<>(toplevel);
         allToplevel.addAll(forceless);
         allToplevel.sort(new MekTreeTopLevelSorter(lobby.getClientGUI().getClient()));
+        logForceOrderIfChanged();
+    }
+
+    /** Logs the top-level forces in the order the tree shows them, when that order differs from the last one logged. */
+    private void logForceOrderIfChanged() {
+        List<String> forceOrder = new ArrayList<>();
+        for (Object topLevelEntry : allToplevel) {
+            if (topLevelEntry instanceof Force force) {
+                forceOrder.add(force.getName());
+            }
+        }
+        if (!forceOrder.equals(lastLoggedForceOrder)) {
+            LOGGER.info("[ForceOrder] Lobby tree shows top-level forces {}", forceOrder);
+            lastLoggedForceOrder = forceOrder;
+        }
     }
 
     @Override
@@ -137,8 +157,19 @@ public class MekTreeForceModel extends DefaultTreeModel {
         return node instanceof Entity;
     }
 
+    /**
+     * Returns the row index of the child under its parent, the same index {@link #getChild(Object, int)} takes. Swing
+     * uses it to place a drop between two rows; without the top-level case every gap between top-level rows came back
+     * as "unknown".
+     */
     @Override
     public int getIndexOfChild(Object parent, Object child) {
+        if (parent == root) {
+            if (allToplevel == null) {
+                createTopLevel();
+            }
+            return allToplevel.indexOf(child);
+        }
         if (child == root || !(parent instanceof Force pnt)
               || !((child instanceof Force) || (child instanceof Entity))) {
             return -1;
@@ -146,7 +177,9 @@ public class MekTreeForceModel extends DefaultTreeModel {
         if (child instanceof Entity) {
             return pnt.entityIndex((Entity) child);
         } else {
-            return pnt.subForceIndex((Force) child);
+            // A force lists its own units first, then its sub forces
+            int subForceIndex = pnt.subForceIndex((Force) child);
+            return (subForceIndex < 0) ? -1 : (pnt.entityCount() + subForceIndex);
         }
     }
 

@@ -34,8 +34,8 @@ package megamek.client.ui.tileset;
 
 import java.io.File;
 
+import jakarta.annotation.Nullable;
 import megamek.common.Configuration;
-import megamek.common.annotations.Nullable;
 import megamek.common.preference.PreferenceManager;
 import megamek.common.util.fileUtils.AbstractDirectory;
 import megamek.common.util.fileUtils.DirectoryItems;
@@ -252,6 +252,7 @@ public class MMStaticDirectoryManager {
      *
      * @see #getMekTileset()
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public static MekTileset refreshMekTileset() {
         parseMekTileset = true;
         return getMekTileset();

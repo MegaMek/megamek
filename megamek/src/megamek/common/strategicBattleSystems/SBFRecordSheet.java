@@ -44,12 +44,12 @@ import java.awt.print.Printable;
 import java.awt.print.PrinterException;
 import javax.swing.ImageIcon;
 
+import jakarta.annotation.Nullable;
 import megamek.MMConstants;
 import megamek.client.ui.util.StringDrawer;
 import megamek.client.ui.util.UIUtil;
 import megamek.common.Configuration;
 import megamek.common.alphaStrike.AlphaStrikeElement;
-import megamek.common.annotations.Nullable;
 import megamek.common.util.ImageUtil;
 import megamek.common.util.fileUtils.MegaMekFile;
 
@@ -137,6 +137,7 @@ public class SBFRecordSheet implements Printable {
     }
 
     /** Sets the color of the underlining undervalues to the given lineColor. */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public void setLineColor(Color lineColor) {
         underlineColor = new Color(lineColor.getRGB());
     }

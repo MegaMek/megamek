@@ -37,6 +37,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 import com.fasterxml.jackson.core.JsonParser;
@@ -72,6 +73,9 @@ public class BoardDeserializer extends StdDeserializer<Board> {
     private static final String FLIP_V = "flipv"; // scrambles the map
     private static final String MODIFY = "modify";
     private static final String SURPRISE = "surprise";
+    private static final String RANDOM = "random";
+    private static final String BRIDGE_CF = "bridgecf";
+    private static final String BOARD_FILE_SUFFIX = ".board";
     private static final String RADAR = "radar";
     private static final String CAP_RADAR = "capitalradar";
     private static final String ID = "id";
@@ -130,6 +134,69 @@ public class BoardDeserializer extends StdDeserializer<Board> {
     }
 
     public static Board parseSingleBoard(JsonNode mapNode, File basePath) {
+        Board board = parseSingleBoardNode(mapNode, basePath);
+        applyBridgeConstructionFactor(board, mapNode);
+        return board;
+    }
+
+    /**
+     * Sets the construction factor of every bridge on the board from {@code bridgecf:}, as the V1 scenario key
+     * {@code BridgeCF} did. Values of 0 or less leave the bridges as the board file has them.
+     */
+    private static void applyBridgeConstructionFactor(Board board, JsonNode mapNode) {
+        if (!mapNode.has(BRIDGE_CF)) {
+            return;
+        }
+        int constructionFactor = mapNode.get(BRIDGE_CF).asInt(0);
+        if (constructionFactor > 0) {
+            board.setBridgeCF(constructionFactor);
+            logger.debug("[ScenarioBoard] Bridge CF set to {}", constructionFactor);
+        } else {
+            logger.warn("[ScenarioBoard] bridgecf must be above 0, was {}; ignoring",
+                  mapNode.get(BRIDGE_CF).asText());
+        }
+    }
+
+    /**
+     * Picks one board at random from the board files directly inside the directories listed under {@code random:},
+     * as the V1 scenario map name {@code RANDOM} did with {@code RandomDirs}. The directories are relative to the
+     * boards directory; an empty text means the boards directory itself.
+     *
+     * @throws IllegalArgumentException when none of the directories holds a board file
+     */
+    private static Board loadRandomBoard(JsonNode randomNode) {
+        List<String> directories = new ArrayList<>();
+        if (randomNode.isArray()) {
+            for (JsonNode directoryNode : randomNode) {
+                directories.add(directoryNode.asText());
+            }
+        } else {
+            directories.add(randomNode.asText());
+        }
+        List<File> candidates = new ArrayList<>();
+        for (String directory : directories) {
+            File[] directoryFiles = new File(Configuration.boardsDir(), directory).listFiles();
+            if (directoryFiles == null) {
+                continue;
+            }
+            for (File directoryFile : directoryFiles) {
+                if (directoryFile.getName().toLowerCase(Locale.ROOT).endsWith(BOARD_FILE_SUFFIX)) {
+                    candidates.add(directoryFile);
+                }
+            }
+        }
+        if (candidates.isEmpty()) {
+            throw new IllegalArgumentException("No board files found for a random board in " + directories);
+        }
+        File chosen = Compute.randomListElement(candidates);
+        logger.debug("[ScenarioBoard] Random board: {} of {} candidates in {}", chosen, candidates.size(),
+              directories);
+        Board board = new Board();
+        board.load(chosen);
+        return board;
+    }
+
+    private static Board parseSingleBoardNode(JsonNode mapNode, File basePath) {
         testBoardNodeFields(mapNode);
 
         if (mapNode.has(FILE)) {
@@ -138,6 +205,15 @@ public class BoardDeserializer extends StdDeserializer<Board> {
             Board board = parseBoardFileNode(mapNode, basePath, fileName);
             board.setBoardType(BoardType.GROUND);
             board.setMapName(processName(mapNode).orElse(fileName));
+            board.setBoardId(parseId(mapNode));
+            return board;
+
+        } else if (mapNode.has(RANDOM)) {
+            Board board = loadRandomBoard(mapNode.get(RANDOM));
+            parseBoardModifiers(board, mapNode);
+            parseBoardProcessors(board, mapNode);
+            board.setBoardType(BoardType.GROUND);
+            board.setMapName(processName(mapNode).orElse("Random Map"));
             board.setBoardId(parseId(mapNode));
             return board;
 
@@ -205,8 +281,8 @@ public class BoardDeserializer extends StdDeserializer<Board> {
             }
 
             List<Board> boardsList = parseMultipleBoards(boardsNode, basePath);
-            mapWidth = boardsList.get(0).getWidth();
-            mapHeight = boardsList.get(0).getHeight();
+            mapWidth = boardsList.getFirst().getWidth();
+            mapHeight = boardsList.getFirst().getHeight();
             int rows = boardsList.size() / columns;
             if (boardsList.size() != columns * rows) {
                 throw new IllegalArgumentException("The number of given boards must give full rows!");
@@ -301,7 +377,7 @@ public class BoardDeserializer extends StdDeserializer<Board> {
 
     @Override
     public Board deserialize(JsonParser p, DeserializationContext context) throws IOException {
-        return parse(p.getCodec().readTree(p), new File("")).get(0);
+        return parse(p.getCodec().readTree(p), new File("")).getFirst();
     }
 
     private static void testBoardNodeFields(JsonNode mapNode) {
@@ -316,5 +392,11 @@ public class BoardDeserializer extends StdDeserializer<Board> {
         MMUReader.disallowCombinedFields("Board", mapNode, TYPE, SURPRISE);
         MMUReader.disallowCombinedFields("Board", mapNode, TYPE, MODIFY);
         MMUReader.disallowCombinedFields("Board", mapNode, TYPE, BOARDS);
+
+        MMUReader.disallowCombinedFields("Board", mapNode, RANDOM, FILE);
+        MMUReader.disallowCombinedFields("Board", mapNode, RANDOM, SURPRISE);
+        MMUReader.disallowCombinedFields("Board", mapNode, RANDOM, TYPE);
+        MMUReader.disallowCombinedFields("Board", mapNode, RANDOM, BOARDS);
+        MMUReader.disallowCombinedFields("Board", mapNode, RANDOM, COLS);
     }
 }

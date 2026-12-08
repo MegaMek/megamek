@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2005 - Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2007-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2007-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -64,23 +64,30 @@ import megamek.server.totalWarfare.TWGameManager;
 public class PPCHandler extends EnergyWeaponHandler {
     @Serial
     private static final long serialVersionUID = 5545991061428671743L;
-    private int chargedCapacitor = 0;
+    /** The capacitor was charged in an earlier turn: firing releases it, and a to-hit roll of 2 burns it out */
+    private boolean chargedCapacitor = false;
+    /** The shot adds the capacitor's 5 damage: a charged capacitor, or any in a weapon bay (TO:AUE p.149) */
+    private boolean firesCapacitorCharge = false;
 
     public PPCHandler(ToHitData t, WeaponAttackAction w, Game g, TWGameManager m) throws EntityLoadingException {
         super(t, w, g, m);
-        // remember capacitor state and turn it off here,
-        // so a crit in the firing phase does not cause an explosion, per the
-        // rules in TO
-        if (weapon.hasChargedCapacitor() != 0) {
-            if (weapon.hasChargedCapacitor() == 2) {
-                chargedCapacitor = 2;
-                weapon.getCrossLinkedBy().setMode("Off");
-            }
-            if (weapon.hasChargedCapacitor() == 1) {
-                chargedCapacitor = 1;
-                weapon.getLinkedBy().setMode("Off");
-            }
+        chargedCapacitor = weapon.hasChargedCapacitor() == 1;
+        firesCapacitorCharge = weapon.firesCapacitorCharge();
+        // Firing releases the charge, so the capacitor holds none from the next turn on
+        if (chargedCapacitor) {
+            weapon.getLinkedBy().setMode("Off");
         }
+    }
+
+    /**
+     * A charged PPC Capacitor adds {@code 5} to the PPC's damage, and so to its Attack Value when the Attack Value is
+     * used.
+     *
+     * @return {@code 5} with a charged capacitor, otherwise {@code 0}
+     */
+    @Override
+    protected int getAttackValueBonus() {
+        return firesCapacitorCharge ? Mounted.CAPACITOR_DAMAGE_BONUS : 0;
     }
 
     /*
@@ -97,8 +104,8 @@ public class PPCHandler extends EnergyWeaponHandler {
             toReturn = Compute.dialDownDamage(weapon, weaponType, nRange);
         }
 
-        if (chargedCapacitor != 0) {
-            toReturn += 5;
+        if (firesCapacitorCharge) {
+            toReturn += Mounted.CAPACITOR_DAMAGE_BONUS;
         }
         // during a swarm, all damage gets applied as one block to one location
         if ((attackingEntity instanceof BattleArmor)
@@ -134,8 +141,8 @@ public class PPCHandler extends EnergyWeaponHandler {
 
         if (target.isConventionalInfantry()) {
             toReturn = Compute.directBlowInfantryDamage(toReturn,
-                  bDirect ? toHit.getMoS() / 3 : 0,
-                  weaponType.getInfantryDamageClass(),
+                  getInfantryDamageClassShift(),
+                  resolveInfantryDamageClass(weaponType.getInfantryDamageClass()),
                   ((Infantry) target).isMechanized(),
                   toHit.getThruBldg() != null, attackingEntity.getId(), calcDmgPerHitReport);
         } else if (bDirect) {
@@ -211,9 +218,8 @@ public class PPCHandler extends EnergyWeaponHandler {
                     rep.indent(2);
                 }
                 vPhaseReport.addAll(newReports);
-                // Deal 2 damage to the pilot
-                vPhaseReport.addAll(gameManager.damageCrew(attackingEntity,
-                      2,
+                // Feedback "will always" deal two pilot hits (TO:AR p.101); it is not an internal explosion
+                vPhaseReport.addAll(gameManager.damageCrew(attackingEntity, 2,
                       attackingEntity.getCrew().getCurrentPilotIndex()));
                 r = new Report(3185);
                 r.subject = subjectId;
@@ -223,29 +229,19 @@ public class PPCHandler extends EnergyWeaponHandler {
                 vPhaseReport.addElement(r);
             }
         }
-        // resolve roll for charged capacitor
-        if (chargedCapacitor != 0) {
-            if (roll.getIntValue() == 2) {
-                Report r = new Report(3178);
-                r.subject = attackingEntity.getId();
-                r.indent();
+        return false;
+    }
+
+    @Override
+    protected boolean specialResolution(Vector<Report> vPhaseReport, Entity entityTarget) {
+        // The bay checks its own roll for capacitor burnout before resolving its individual weapons.
+        if (chargedCapacitor && (parentBayHandler == null)) {
+            Report r = Game.rulesManager.getRulesWeapons().checkPPCCapacitor(roll.getIntValue(), attackingEntity,
+                  weapon);
+            if (r != null) {
                 vPhaseReport.add(r);
-                // Oops, we ruined our day...
-                int wLocation = weapon.getLocation();
-                weapon.setHit(true);
-                for (int i = 0; i < attackingEntity.getNumberOfCriticalSlots(wLocation); i++) {
-                    CriticalSlot slot = attackingEntity.getCritical(wLocation, i);
-                    if ((slot == null)
-                          || (slot.getType() == CriticalSlot.TYPE_SYSTEM)) {
-                        continue;
-                    }
-                    // Only one Crit needs to be damaged.
-                    Mounted<?> mounted = slot.getMount();
-                    if (mounted.equals(weapon)) {
-                        slot.setDestroyed(true);
-                        break;
-                    }
-                }
+                // Burnout ends the attack before it can damage the target or its building (TO:AUE p.149).
+                return true;
             }
         }
         return false;

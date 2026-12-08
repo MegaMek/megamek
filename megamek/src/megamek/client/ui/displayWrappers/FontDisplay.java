@@ -36,8 +36,9 @@ import java.awt.Font;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 import megamek.client.ui.util.FontHandler;
-import megamek.common.annotations.Nullable;
 
 /**
  * FontDisplay is a display wrapper around a Font, primarily to be used in ComboBoxes. This is largely for performance
@@ -61,6 +62,7 @@ public record FontDisplay(Font font, String displayName) {
     }
 
     @Override
+    @Nonnull
     public String toString() {
         return displayName;
     }

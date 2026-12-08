@@ -43,7 +43,7 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
-import megamek.common.annotations.Nullable;
+import jakarta.annotation.Nullable;
 import megamek.common.board.Coords;
 import megamek.common.equipment.Briefcase;
 import megamek.common.equipment.GroundObject;
@@ -59,6 +59,7 @@ public class CarryableDeserializer extends StdDeserializer<GroundObjectInfo> {
     private static final String STATUS = "status";
     private static final String INVULNERABLE = "invulnerable";
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public CarryableDeserializer() {
         this(null);
     }
@@ -86,7 +87,7 @@ public class CarryableDeserializer extends StdDeserializer<GroundObjectInfo> {
             if (node.has(AT)) {
                 List<Integer> xyList = new ArrayList<>();
                 node.get(AT).elements().forEachRemaining(n -> xyList.add(n.asInt()));
-                return new Coords(xyList.get(0), xyList.get(1));
+                return new Coords(xyList.getFirst(), xyList.get(1));
 
             } else if (node.has(X) || node.has(Y)) {
                 requireFields("Carryable", node, X, Y);

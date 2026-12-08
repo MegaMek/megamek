@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2004 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2005-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2005-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -45,6 +45,7 @@ import megamek.common.CriticalSlot;
 import megamek.common.Hex;
 import megamek.common.HitData;
 import megamek.common.MPCalculationSetting;
+import megamek.common.Messages;
 import megamek.common.SimpleTechLevel;
 import megamek.common.TechAdvancement;
 import megamek.common.ToHitData;
@@ -56,9 +57,11 @@ import megamek.common.enums.MPBoosters;
 import megamek.common.enums.TechBase;
 import megamek.common.enums.TechRating;
 import megamek.common.equipment.BombLoadout;
+import megamek.common.equipment.Engine;
 import megamek.common.equipment.IArmorState;
 import megamek.common.equipment.MiscType;
 import megamek.common.equipment.Mounted;
+import megamek.common.game.Game;
 import megamek.common.moves.MoveStep;
 import megamek.common.options.OptionsConstants;
 import megamek.common.planetaryConditions.PlanetaryConditions;
@@ -219,8 +222,7 @@ public class VTOL extends Tank implements IBomber {
         HitData rv = new HitData(nArmorLoc);
         boolean bHitAimed = false;
         if ((aimedLocation != LOC_NONE) && !aimingMode.isNone()) {
-            int roll = Compute.d6(2);
-            if ((5 < roll) && (roll < 9)) {
+            if (Game.rulesManager.getRulesTarget().checkAimedLocation()) {
                 rv = new HitData(aimedLocation, side == ToHitData.SIDE_REAR, true);
                 bHitAimed = true;
             }
@@ -228,7 +230,7 @@ public class VTOL extends Tank implements IBomber {
         if (!bHitAimed) {
             switch (Compute.d6(2)) {
                 case 2:
-                    rv.setEffect(HitData.EFFECT_CRITICAL);
+                    rv.setEffect(HitData.EFFECT_TAC);
                     break;
                 case 3, 10, 11:
                     rv = new HitData(LOC_ROTOR, false, HitData.EFFECT_VEHICLE_MOVE_DAMAGED);
@@ -490,14 +492,9 @@ public class VTOL extends Tank implements IBomber {
                             return (hasEngine() ? CRIT_ENGINE : CRIT_NONE);
                         }
                     case 12:
-                        if (hasEngine()) {
-                            if (getEngine().isFusion() && !engineHit) {
-                                return CRIT_ENGINE;
-                            } else if (!getEngine().isFusion()) {
-                                return CRIT_FUEL_TANK;
-                            }
-                        } else {
-                            return CRIT_NONE;
+                        int fuelTank = getFuelTankCriticalEffect();
+                        if (fuelTank != CRIT_NONE || getEngineType() == Engine.NONE) {
+                            return fuelTank;
                         }
                 }
             } else if (loc == LOC_ROTOR) {
@@ -593,14 +590,9 @@ public class VTOL extends Tank implements IBomber {
                             }
                         }
                     case 12:
-                        if (hasEngine()) {
-                            if (getEngine().isFusion() && !engineHit) {
-                                return CRIT_ENGINE;
-                            } else if (!getEngine().isFusion()) {
-                                return CRIT_FUEL_TANK;
-                            }
-                        } else {
-                            return CRIT_NONE;
+                        int fuelTank = getFuelTankCriticalEffect();
+                        if (fuelTank != CRIT_NONE || getEngineType() == Engine.NONE) {
+                            return fuelTank;
                         }
                 }
             }
@@ -655,7 +647,7 @@ public class VTOL extends Tank implements IBomber {
             mp = Math.max(0, mp - getCargoMpReduction(this));
         }
 
-        if (!mpCalculationSetting.ignoreWeather() && (null != game)) {
+        if (!mpCalculationSetting.ignoreWeather() && (game != null)) {
             PlanetaryConditions conditions = game.getPlanetaryConditions();
             int weatherMod = conditions.getMovementMods(this);
             mp = Math.max(mp + weatherMod, 0);
@@ -688,6 +680,9 @@ public class VTOL extends Tank implements IBomber {
         if (!mpCalculationSetting.ignoreGravity()) {
             mp = applyGravityEffectsOnMP(mp);
         }
+
+        // Improved Magnetic Pulse (iATM IMP) missile movement reduction (IO IMP rules)
+        mp = Math.max(0, mp - getImpMpReduction());
 
         return mp;
     }
@@ -746,10 +741,10 @@ public class VTOL extends Tank implements IBomber {
     }
 
     @Override
-    protected void addSystemTechAdvancement(CompositeTechLevel ctl) {
-        super.addSystemTechAdvancement(ctl);
+    protected void addSystemTechAdvancement(CompositeTechLevel techLevel) {
+        super.addSystemTechAdvancement(techLevel);
         if (!hasNoTurret()) {
-            ctl.addComponent(getChinTurretTA());
+            techLevel.addComponent(getChinTurretTA(), Messages.getString("CompositeTechLevel.component.chinTurret"));
         }
     }
 

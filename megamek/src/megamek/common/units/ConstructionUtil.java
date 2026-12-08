@@ -32,8 +32,14 @@
  */
 package megamek.common.units;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import jakarta.annotation.Nullable;
 import megamek.common.CriticalSlot;
-import megamek.common.annotations.Nullable;
 import megamek.common.battleArmor.BattleArmor;
 import megamek.common.equipment.AmmoMounted;
 import megamek.common.equipment.EquipmentType;
@@ -43,12 +49,6 @@ import megamek.common.equipment.Mounted;
 import megamek.common.equipment.WeaponMounted;
 import megamek.common.equipment.WeaponType;
 import megamek.common.loaders.MekFileParser;
-
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
 
 /**
  * Helper methods for constructing/changing units, including adding, moving and removing equipment. This happens mostly
@@ -100,13 +100,15 @@ public class ConstructionUtil {
 
         unit.getEquipment().remove(mount);
 
-        if (mount instanceof MiscMounted) {
-            unit.getMisc().remove(mount);
-        } else if (mount instanceof AmmoMounted) {
-            unit.getAmmo().remove(mount);
-        } else if (mount instanceof WeaponMounted) {
-            unit.getWeaponList().remove(mount);
-            unit.getTotalWeaponList().remove(mount);
+        switch (mount) {
+            case MiscMounted ignored -> unit.getMisc().remove(mount);
+            case AmmoMounted ignored -> unit.getAmmo().remove(mount);
+            case WeaponMounted ignored -> {
+                unit.getWeaponList().remove(mount);
+                unit.getTotalWeaponList().remove(mount);
+            }
+            default -> {
+            }
         }
 
         if (mount instanceof WeaponMounted && bayWeapons.containsKey(mount)) {
@@ -118,7 +120,7 @@ public class ConstructionUtil {
                 removeCriticalSlots(unit, a);
                 Mounted<?> moveTo = findUnallocatedAmmo(unit, a.getType());
 
-                if (null != moveTo) {
+                if (moveTo != null) {
                     moveTo.setShotsLeft(moveTo.getBaseShotsLeft() + a.getBaseShotsLeft());
                     removeMounted(unit, a);
                 }
@@ -163,10 +165,14 @@ public class ConstructionUtil {
 
         // It's possible that the equipment we are removing was linked to something else, and so the linkedBy state may
         // be set. We should remove it. Using getLinked could be unreliable, so we'll brute force it. An example of this
-        // would be removing a linked Artemis IV FCS
+        // would be removing a linked Artemis IV FCS. Nothing stays linked to it either, such as a weapon's enhancements
+        // or the weapons that use an ammo bin.
         for (Mounted<?> m : unit.getEquipment()) {
+            if (m.getLinked() == mount) {
+                m.setLinked(null);
+            }
             if (mount.equals(m.getLinkedBy())) {
-                m.setLinkedBy(null);
+                m.getLinkedBy().setLinked(null);
             }
         }
 
@@ -248,13 +254,9 @@ public class ConstructionUtil {
           boolean rear) {
         if ((location != eq.getLocation() && !eq.isOneShot())) {
             if (eq.getLinked() != null) {
-                eq.getLinked().setLinkedBy(null);
                 eq.setLinked(null);
             }
-            if (eq.getLinkedBy() != null) {
-                eq.getLinkedBy().setLinked(null);
-                eq.setLinkedBy(null);
-            }
+            eq.getLinkedEquipment().forEach(linked -> linked.setLinked(null));
         }
         eq.setLocation(location, rear);
         eq.setSecondLocation(secondaryLocation, rear);

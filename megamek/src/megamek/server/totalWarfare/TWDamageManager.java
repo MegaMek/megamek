@@ -37,6 +37,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Vector;
 
+import jakarta.annotation.Nullable;
 import megamek.client.ui.Messages;
 import megamek.common.CriticalSlot;
 import megamek.common.DamageInfo;
@@ -49,14 +50,19 @@ import megamek.common.actions.SuicideImplantsAttackAction;
 import megamek.common.battleArmor.BattleArmor;
 import megamek.common.board.Coords;
 import megamek.common.compute.Compute;
+import megamek.common.enums.HitDamageType;
 import megamek.common.equipment.*;
 import megamek.common.equipment.enums.BombType;
 import megamek.common.game.Game;
+import megamek.common.options.IOption;
 import megamek.common.options.OptionsConstants;
 import megamek.common.planetaryConditions.Atmosphere;
+import megamek.common.planetaryConditions.AtmosphericTaint;
+import megamek.common.planetaryConditions.TaintedAtmosphereRules;
 import megamek.common.rolls.PilotingRollData;
 import megamek.common.rolls.Roll;
 import megamek.common.rolls.TargetRoll;
+import megamek.common.rules.core.CoreRulesManager;
 import megamek.common.units.*;
 import megamek.common.weapons.DamageType;
 import megamek.common.weapons.TeleMissile;
@@ -66,6 +72,9 @@ import megamek.server.ServerHelper;
 
 public class TWDamageManager implements IDamageManager {
     private static final MMLogger logger = MMLogger.create(TWDamageManager.class);
+
+    /** Dedicated Bridge-Layer (AVLB) diagnostics logger; see {@link BridgeLayerState#DIAGNOSTIC_LOGGER_NAME}. */
+    private static final MMLogger AVLB_LOGGER = MMLogger.create(BridgeLayerState.DIAGNOSTIC_LOGGER_NAME);
     protected TWGameManager manager = null;
     protected Game game = null;
     protected boolean initialized = false;
@@ -82,8 +91,22 @@ public class TWDamageManager implements IDamageManager {
     }
 
     public void setGame(Game game) {
+        IOption rules_system = null;
+        if (this.game != null) {
+            rules_system = game.getOptions().getOption(OptionsConstants.RULES_SYSTEM);
+        }
         this.game = game;
         initialized = (manager != null);
+        if (rules_system == null) {
+            rules_system = game.getOptions().getOption(OptionsConstants.RULES_SYSTEM);
+        }
+        String loadedOption = (game.rulesManager instanceof CoreRulesManager) ?
+              OptionsConstants.RULES_CORE : OptionsConstants.RULES_TW;
+        if (rules_system == null) {
+            game.initializeRulesManager(OptionsConstants.RULES_CORE);
+        } else if (!rules_system.stringValue().equals(loadedOption)) {
+            game.initializeRulesManager(rules_system.stringValue());
+        }
     }
 
     public void setManager(TWGameManager manager) {
@@ -145,6 +168,12 @@ public class TWDamageManager implements IDamageManager {
 
         Report report;
         int entityId = entity.getId();
+
+        // A bulldozer is destroyed on a 2D6 roll of 2 each time damage is dealt to the location mounting it (TacOps).
+        if ((damage > 0) && (entity instanceof Tank bulldozerTank)) {
+            BulldozerRules.rollDestructionFromLocationDamage(bulldozerTank, hit.getLocation())
+                  .ifPresent(reportVec::add);
+        }
 
         // If this unit is hit in the arm, and it's carrying something that should be damaged on arm hits, let's roll
         // and determine if the unit being carried is hit instead
@@ -240,13 +269,25 @@ public class TWDamageManager implements IDamageManager {
             reportVec.addElement(report);
         }
 
-        // TACs from the hit location table
+        // Critical checks from the hit location table
         int crits;
         if ((hit.getEffect() & HitData.EFFECT_CRITICAL) == HitData.EFFECT_CRITICAL) {
-            crits = 1;
+            // Special armor only works while the location or facing struck has armor left (Core p.201)
+            if (hit.isThroughArmorCritical() && (entity.getArmor(hit) > 0)
+                  && Game.rulesManager.getRulesArmor().blockTAC(entity.getArmorType(hit.getLocation()))
+                  && Game.rulesManager.getRulesArmor().criticalProtectionsApplyAgainst(hit.getGeneralDamageType())) {
+                crits = 0;
+                Report tacBlockedReport = new Report(6266);
+                tacBlockedReport.subject = entityId;
+                tacBlockedReport.indent(2);
+                reportVec.addElement(tacBlockedReport);
+            } else {
+                crits = 1;
+            }
             // Damage Interrupt Circuit (IO p.39) is disabled by any hit that rolls "2" on
             // the hit location table (TAC), regardless of whether a critical actually occurs
-            if ((entity instanceof Mek mek) && (mek.hasDamageInterruptCircuit()) && (!mek.isDICDisabled())) {
+            if (hit.isThroughArmorCritical() && (entity instanceof Mek mek) && mek.hasDamageInterruptCircuit()
+                  && !mek.isDICDisabled()) {
                 mek.setDICDisabled(true);
                 Report damageInterruptCircuitReport = new Report(6268);
                 damageInterruptCircuitReport.subject = entity.getId();
@@ -260,6 +301,11 @@ public class TWDamageManager implements IDamageManager {
         // Store information to pass around
         ModsInfo mods = createDamageModifiers(entity, hit, damageIS, damage, crits);
         mods.critBonus = calcCritBonus(game.getEntity(hit.getAttackerId()), entity, damage, areaSatArty);
+        // Hardened armor protects the struck facing at impact (Core p.91, errata v0.2; TO:AUE p.93).
+        if (mods.hardenedArmor && (entity.getArmor(hit) > 0)
+              && Game.rulesManager.getRulesArmor().criticalProtectionsApplyAgainst(hit.getGeneralDamageType())) {
+            mods.locationCritModifier = Game.rulesManager.getRulesArmor().hardenedLocationCriticalModifier(hit);
+        }
 
         // Battle Armor takes full damage to each trooper from area-effect.
         if (areaSatArty && (entity instanceof BattleArmor)) {
@@ -295,8 +341,8 @@ public class TWDamageManager implements IDamageManager {
         // Allocate the damage
         // Use different damageX methods to deal damage here
         // Don't pass reportVec back and forth, that's wasteful.
-        if (entity instanceof ProtoMek teCast) {
-            damageProtoMek(reportVec,
+        switch (entity) {
+            case ProtoMek teCast -> damageProtoMek(reportVec,
                   teCast,
                   hit,
                   damage,
@@ -307,8 +353,7 @@ public class TWDamageManager implements IDamageManager {
                   underWater,
                   nukeS2S,
                   mods);
-        } else if (entity instanceof Mek teCast) {
-            damageMek(reportVec,
+            case Mek teCast -> damageMek(reportVec,
                   teCast,
                   hit,
                   damage,
@@ -319,8 +364,7 @@ public class TWDamageManager implements IDamageManager {
                   underWater,
                   nukeS2S,
                   mods);
-        } else if (entity instanceof Aero teCast) {
-            damageAeroSpace(reportVec,
+            case Aero teCast -> damageAeroSpace(reportVec,
                   teCast,
                   hit,
                   damage,
@@ -331,8 +375,7 @@ public class TWDamageManager implements IDamageManager {
                   underWater,
                   nukeS2S,
                   mods);
-        } else if (entity instanceof Tank teCast) {
-            damageTank(reportVec,
+            case Tank teCast -> damageTank(reportVec,
                   teCast,
                   hit,
                   damage,
@@ -343,8 +386,7 @@ public class TWDamageManager implements IDamageManager {
                   underWater,
                   nukeS2S,
                   mods);
-        } else if (entity instanceof BattleArmor teCast) {
-            damageBA(reportVec,
+            case BattleArmor teCast -> damageBA(reportVec,
                   teCast,
                   hit,
                   damage,
@@ -355,11 +397,20 @@ public class TWDamageManager implements IDamageManager {
                   underWater,
                   nukeS2S,
                   mods);
-        } else if (entity instanceof CombatVehicleEscapePod cvep) {
-            // CVEP uses parent's specialized handler (2-damage threshold breach model per TO:AUE p.121)
-            return handleCombatVehicleEscapePodDamage(cvep, damage, reportVec);
-        } else if (entity instanceof Infantry teCast && teCast.isConventionalInfantry()) {
-            damageInfantry(reportVec,
+            case CombatVehicleEscapePod cvep -> {
+                // CVEP uses parent's specialized handler (2-damage threshold breach model per TO:AUE p.121)
+                return handleCombatVehicleEscapePodDamage(cvep, damage, reportVec);
+                // CVEP uses parent's specialized handler (2-damage threshold breach model per TO:AUE p.121)
+            }
+            case ConvInfantry teCast  -> damageInfantry(reportVec,
+                  teCast,
+                  hit,
+                  damage,
+                  ammoExplosion,
+                  damageType,
+                  areaSatArty,
+                  mods);
+            case HandheldWeapon teCast -> damageHandheldWeapon(reportVec,
                   teCast,
                   hit,
                   damage,
@@ -370,43 +421,11 @@ public class TWDamageManager implements IDamageManager {
                   underWater,
                   nukeS2S,
                   mods);
-        } else if (entity instanceof HandheldWeapon teCast) {
-            damageHandheldWeapon(reportVec,
-                  teCast,
-                  hit,
-                  damage,
-                  ammoExplosion,
-                  damageType,
-                  areaSatArty,
-                  throughFront,
-                  underWater,
-                  nukeS2S,
-                  mods);
-        } else {
-            logger.error(new UnknownEntityTypeException(entity.toString()));
+            case AbstractBuildingEntity buildingEntity -> damageBuildingEntity(reportVec, buildingEntity, hit, damage);
+            default -> logger.error(new UnknownEntityTypeException(entity.toString()));
         }
 
         boolean tookInternalDamage = mods.tookInternalDamage;
-
-        // Meks using EI implants take pilot damage each time a hit
-        // inflicts IS damage
-        if (tookInternalDamage &&
-              ((entity instanceof Mek) || (entity instanceof ProtoMek)) &&
-              entity.hasActiveEiCockpit()) {
-            Report.addNewline(reportVec);
-            Roll diceRoll = Compute.rollD6(2);
-            report = new Report(5075);
-            report.subject = entity.getId();
-            report.addDesc(entity);
-            report.add(7);
-            report.add(diceRoll);
-            report.choose(diceRoll.getIntValue() >= 7);
-            report.indent(2);
-            reportVec.add(report);
-            if (diceRoll.getIntValue() < 7) {
-                reportVec.addAll(manager.damageCrew(entity, 1));
-            }
-        }
 
         // if using VDNI (but not buffered), check for damage on an internal hit
         // When tracking neural interface hardware, require DNI cockpit mod for feedback
@@ -431,37 +450,8 @@ public class TWDamageManager implements IDamageManager {
             }
         }
 
-        // EI (Enhanced Imaging) feedback on internal damage per IO p.69
-        // When taking IS damage, roll 2d6 - if result < 7, take 1 pilot damage
-        // Pain Shunt blocks this feedback
-        if (tookInternalDamage &&
-              entity.hasActiveEiCockpit() &&
-              !entity.hasAbility(OptionsConstants.MD_PAIN_SHUNT)) {
-            Report.addNewline(reportVec);
-            Roll diceRoll = Compute.rollD6(2);
-            report = new Report(3593);
-            report.subject = entity.getId();
-            report.addDesc(entity);
-            report.add(7);
-            report.add(diceRoll);
-            // choose(true) shows "takes a hit!", choose(false) shows "no damage."
-            report.choose(diceRoll.getIntValue() < 7);
-            report.indent(2);
-            reportVec.add(report);
-
-            if (diceRoll.getIntValue() < 7) {
-                reportVec.addAll(manager.damageCrew(entity, 1));
-            }
-        } else if (tookInternalDamage &&
-              entity.hasActiveEiCockpit() &&
-              entity.hasAbility(OptionsConstants.MD_PAIN_SHUNT)) {
-            // Pain Shunt blocks EI feedback - show message for clarity
-            Report.addNewline(reportVec);
-            report = new Report(3594);
-            report.subject = entity.getId();
-            report.addDesc(entity);
-            report.indent(2);
-            reportVec.add(report);
+        if (tookInternalDamage) {
+            applyEnhancedImagingFeedback(reportVec, entity);
         }
 
         // TacOps p.78 Ammo booms can hurt other units in the same and adjacent hexes, But this does not apply to
@@ -506,7 +496,75 @@ public class TWDamageManager implements IDamageManager {
         if (mods.wasDamageIS) {
             Report.addNewline(reportVec);
         }
+
+        // A Directional Torso Mount is destroyed and its weapon locked in its current arc on a 2D6 roll of 9+ each
+        // time its location takes a hit (BMM p.83). Rolled after the location's damage is reported so the mount
+        // report reads in order, following the "takes damage / armor remaining" line for this hit.
+        if ((damage > 0) && (entity instanceof Mek directionalMountMek)) {
+            DirectionalTorsoMountRules.rollLockFromLocationDamage(directionalMountMek, hit.getLocation())
+                  .ifPresent(reportVec::add);
+        }
         return reportVec;
+    }
+
+    /**
+     * Resolves Enhanced Imaging feedback for a single instance of internal structure damage (IO p.69).
+     *
+     * <p>Per the rule, any time an EI-equipped Mek unit suffers damage to its internal structure its controlling
+     * player rolls 2D6 against a target number of 7. A failed roll inflicts one point of pilot damage and the
+     * consciousness check that follows from it. One hit produces at most one roll no matter how many points of
+     * internal structure it strips, but each separate hit that reaches internal structure rolls again. The rule is
+     * limited to Mek units, so battle armor carrying an EI Interface takes no feedback damage.</p>
+     *
+     * <p>An Artificial Pain Shunt blocks the feedback entirely. The rules text mentions only VDNI, but Xotl confirmed
+     * on 13 April 2021 that it applies to EI implants as well:
+     * <a href="https://battletech.com/forums/index.php?topic=73224.0">(Answered) IO - Enhanced Imaging Implants and
+     * Artificial Pain Shunts</a>.</p>
+     *
+     * @param reportVec the report vector to append the feedback reports to
+     * @param entity    the unit that just suffered internal structure damage
+     */
+    private void applyEnhancedImagingFeedback(Vector<Report> reportVec, Entity entity) {
+        boolean isMekUnit = (entity instanceof Mek) || (entity instanceof ProtoMek);
+        if (!isMekUnit) {
+            return;
+        }
+        if (!entity.hasActiveEiCockpit()) {
+            if (entity.hasEiCockpit()) {
+                logger.debug("[EnhancedImaging] {}: no feedback roll - EI interface is not active (shut down: {})",
+                      entity.getShortName(), entity.isEiShutdown());
+            }
+            return;
+        }
+
+        Report.addNewline(reportVec);
+
+        if (entity.hasAbility(OptionsConstants.MD_PAIN_SHUNT)) {
+            logger.debug("[EnhancedImaging] {}: no feedback roll - Artificial Pain Shunt blocks EI feedback",
+                  entity.getShortName());
+            Report painShuntReport = new Report(3594);
+            painShuntReport.subject = entity.getId();
+            painShuntReport.addDesc(entity);
+            painShuntReport.indent(2);
+            reportVec.add(painShuntReport);
+            return;
+        }
+
+        Roll diceRoll = Compute.rollD6(2);
+        boolean avoidedFeedback = diceRoll.getIntValue() >= 7;
+        Report feedbackReport = new Report(3593);
+        feedbackReport.subject = entity.getId();
+        feedbackReport.addDesc(entity);
+        feedbackReport.add(7);
+        feedbackReport.add(diceRoll);
+        // choose(true) shows "takes a hit!", choose(false) shows "no damage."
+        feedbackReport.choose(!avoidedFeedback);
+        feedbackReport.indent(2);
+        reportVec.add(feedbackReport);
+
+        if (!avoidedFeedback) {
+            reportVec.addAll(manager.damageCrew(entity, 1));
+        }
     }
 
     /**
@@ -532,6 +590,7 @@ public class TWDamageManager implements IDamageManager {
         boolean damageIS = mods.damageIS;
 
         while (damage > 0) {
+            boolean destroyedBeforeThisDamage = proto.getInternal(hit) <= 0;
             // Apply damage to armor
             damage = applyEntityArmorDamage(proto, hit, damage, ammoExplosion, damageIS, areaSatArty, reportVec, mods);
 
@@ -591,7 +650,7 @@ public class TWDamageManager implements IDamageManager {
 
                 if (proto.getInternal(hit) <= 0) {
                     // the internal structure is gone, what are the transfer potentials?
-                    nextHit = proto.getTransferLocation(hit);
+                    nextHit = keepArmorPiercingCheck(hit, proto.getTransferLocation(hit), destroyedBeforeThisDamage);
                     if (nextHit.getLocation() == Entity.LOC_DESTROYED) {
 
                         // No engine explosions for ProtoMeks
@@ -662,12 +721,8 @@ public class TWDamageManager implements IDamageManager {
             } else if (hit.getSpecCrit()) {
                 // ok, we dealt damage but didn't go on to internal
                 // we get a chance of a crit, using Armor Piercing.
-                // but only if we don't have hardened, Ferro-Lamellor, or reactive armor
-                if (game.getOptions().booleanOption(OptionsConstants.PLAYTEST_3)) {
-                    if (!(mods.hardenedArmor || mods.abaArmor)) {
-                        mods.specCrits = mods.specCrits + 1;
-                    }
-                } else if (!(mods.hardenedArmor || mods.ferroLamellorArmor || mods.reactiveArmor)) {
+                // unless the armor negates it
+                if (Game.rulesManager.getRulesArmor().allowArmorPiercing(mods, hit.getGeneralDamageType())) {
                     mods.specCrits = mods.specCrits + 1;
                 }
             }
@@ -720,7 +775,7 @@ public class TWDamageManager implements IDamageManager {
           ModsInfo mods) {
         // This is good for shields if a shield absorbs the hit it shouldn't affect the pilot. TC SRM's that hit the
         // head do external and internal damage, but it's one hit and shouldn't cause 2 hits to the pilot.
-        mods.isHeadHit = ((mek.getCockpitType() != Mek.COCKPIT_TORSO_MOUNTED) &&
+        mods.isHeadHit = (!mek.hasTorsoMountedCockpit() &&
               (hit.getLocation() == Mek.LOC_HEAD) &&
               ((hit.getEffect() & HitData.EFFECT_NO_CRITICAL_SLOTS) != HitData.EFFECT_NO_CRITICAL_SLOTS));
         int entityId = mek.getId();
@@ -743,9 +798,13 @@ public class TWDamageManager implements IDamageManager {
 
         damage = manageDamageTypeReports(mek, reportVec, damage, damageType, hit, false, mods);
 
+        // Set when the rules cap this internal explosion; its armor is vented where the last point lands
+        boolean cappedExplosion = false;
+        boolean sharedCompositePip = false;
 
         // Allocate the damage
         while (damage > 0) {
+            boolean destroyedBeforeThisDamage = mek.getInternal(hit) <= 0;
 
             // damage some cargo if we're taking damage
             // maybe move past "exterior passenger" check
@@ -761,17 +820,40 @@ public class TWDamageManager implements IDamageManager {
                 }
             }
 
-            // Report this either way
-            report = new Report(6065);
-            report.subject = entityId;
-            report.indent(2);
-            report.addDesc(mek);
-            report.add(damage);
-            if (damageIS) {
-                report.messageId = 6070;
+            if (ammoExplosion && Game.rulesManager.getRulesExplosions().explosionsAreReduced()) {
+                boolean cased = mek.locationHasCase(hit.getLocation());
+                boolean caseIId = mek.hasCASEII(hit.getLocation());
+                int reducedDamage = damage;
+                if (cased && damage > 10) {
+                    reducedDamage = 10;
+                } else if (caseIId) {
+                    reducedDamage = 1;
+                } else if (damage > 20) {
+                    reducedDamage = 20;
+                }
+
+                // Report this either way
+                report = new Report(6129);
+                report.subject = entityId;
+                report.indent(2);
+                report.addDesc(mek);
+                report.add(damage);
+                report.add(mek.getLocationAbbr(hit));
+                report.add(reducedDamage);
+                reportVec.addElement(report);
+            } else {
+                // Report this either way
+                report = new Report(6065);
+                report.subject = entityId;
+                report.indent(2);
+                report.addDesc(mek);
+                report.add(damage);
+                if (damageIS) {
+                    report.messageId = 6070;
+                }
+                report.add(mek.getLocationAbbr(hit));
+                reportVec.addElement(report);
             }
-            report.add(mek.getLocationAbbr(hit));
-            reportVec.addElement(report);
 
             if (ammoExplosion) {
                 if (mek instanceof LandAirMek lam) {
@@ -788,7 +870,7 @@ public class TWDamageManager implements IDamageManager {
             // was the section destroyed earlier this phase?
             if (mek.getInternal(hit) == IArmorState.ARMOR_DOOMED) {
                 // cannot transfer a through armor crit if so
-                mods.crits = 0;
+                mods.clearCriticalChecks();
             }
 
             // here goes the fun :)
@@ -813,12 +895,15 @@ public class TWDamageManager implements IDamageManager {
                     reportVec.addElement(report);
 
                     if (damage <= 0) {
-                        mods.crits = 0;
+                        mods.clearCriticalChecks();
                         mods.specCrits = 0;
                         mods.isHeadHit = false;
                     }
                 }
             }
+
+            // A carried Bridge-Layer (AVLB) folding bridge absorbs hits to its location before armor (TM p.242 / TW).
+            damage = applyBridgeLayerAbsorption(mek, hit, damage, ammoExplosion, mods, reportVec);
 
             // Armored Cowl may absorb some damage from a hit
             if (mek.hasCowl() &&
@@ -836,8 +921,9 @@ public class TWDamageManager implements IDamageManager {
 
             damage = applyModularArmor(mek, hit, damage, ammoExplosion, damageIS, reportVec);
 
-            // Destroy searchlights on 7+ (torso hits on meks)
-            if (mek.hasSearchlight()) {
+            // Destroy searchlights on 7+ (torso hits on meks). Only when damage actually reached the location: a hit
+            // fully absorbed by a carried bridge (or shield/modular armor) hit that protection, not the searchlight.
+            if (mek.hasSearchlight() && (damage > 0)) {
                 boolean spotlightHittable = true;
                 int loc = hit.getLocation();
                 if ((loc != Mek.LOC_CENTER_TORSO) && (loc != Mek.LOC_LEFT_TORSO) && (loc != Mek.LOC_RIGHT_TORSO)) {
@@ -888,14 +974,14 @@ public class TWDamageManager implements IDamageManager {
             // Apply damage to armor
             damage = applyEntityArmorDamage(mek, hit, damage, ammoExplosion, damageIS, areaSatArty, reportVec, mods);
 
-
-            if (game.getOptions().booleanOption(OptionsConstants.PLAYTEST_1)) {
-                // Apply playtest ammo explosion cap
-                damage = applyPlaytestExplosionReduction(mek, hit, damage, ammoExplosion, reportVec);
-            } else {
-                // Apply CASE II
-                damage = applyCASEIIDamageReduction(mek, hit, damage, ammoExplosion, reportVec);
-            }
+            // Apply damage reductions (max damage, CASE, CASEII)
+            int uncappedDamage = damage;
+            damage = Game.rulesManager.getRulesExplosions().explosionDamageReduction(mek, hit, damage, ammoExplosion, reportVec);
+            cappedExplosion |= (damage < uncappedDamage) && !mek.locationHasCase(hit.getLocation())
+                  && !mek.hasCASEII(hit.getLocation());
+            mods.critBonus +=
+                  Game.rulesManager.getRulesExplosions().explosionCASEIImod(mek.hasCASEII(hit.getLocation()),
+                              ammoExplosion);
 
             // if damage has not all been absorbed, continue dealing with damage internally
             if (damage > 0) {
@@ -904,33 +990,49 @@ public class TWDamageManager implements IDamageManager {
 
                     // Now we need to consider alternate structure types!
                     int tmpDamageHold = -1;
-                    if (mek.hasCompositeStructure()) {
+                    int reinforcedCapacity = 0;
+                    boolean hasCompositeStructure = mek.hasCompositeStructure(hit.getLocation());
+                    boolean hasReinforcedStructure = mek.hasReinforcedStructure(hit.getLocation());
+                    if (hasCompositeStructure) {
                         tmpDamageHold = damage;
                         damage *= 2;
+                        // A point shared with the previous location has only one pip left. If CASE capped the
+                        // incoming damage again, the excess already accounts for that spent pip.
+                        if (sharedCompositePip && tmpDamageHold == uncappedDamage) {
+                            damage--;
+                        }
+                        sharedCompositePip = false;
                         report = new Report(6091);
                         report.subject = entityId;
                         report.indent(3);
                         reportVec.add(report);
                     }
-                    if (mek.hasReinforcedStructure()) {
+                    if (hasReinforcedStructure) {
+                        // Count the damage in the pips it destroys; a single point is recorded on a pip
                         tmpDamageHold = damage;
-                        damage /= 2;
-                        damage += tmpDamageHold % 2;
+                        reinforcedCapacity = mek.getReinforcedStructureCapacity(hit.getLocation());
+                        damage = (tmpDamageHold < reinforcedCapacity)
+                              ? mek.getInternal(hit) - ((reinforcedCapacity - tmpDamageHold + 1) / 2)
+                              : mek.getInternal(hit);
                         report = new Report(6092);
                         report.subject = entityId;
                         report.indent(3);
                         reportVec.add(report);
                     }
-                    if ((mek.getInternal(hit) > damage) && (damage > 0)) {
+                    if (mek.getInternal(hit) > damage) {
                         // internal structure absorbs all damage
                         mek.setInternal(mek.getInternal(hit) - damage, hit);
+                        if (hasReinforcedStructure) {
+                            mek.setReinforcedStructureDamaged(hit.getLocation(),
+                                  ((reinforcedCapacity - tmpDamageHold) % 2) > 0);
+                        }
                         // Triggers a critical hit on Vehicles and Meks.
                         mods.crits++;
                         mods.tookInternalDamage = true;
-                        // Alternate structures don't affect our damage total
-                        // for later PSR purposes, so use the previously stored
-                        // value here as necessary.
-                        mek.damageThisPhase += (tmpDamageHold > -1) ? tmpDamageHold : damage;
+                        // Composite structure doesn't affect our damage total for later PSR purposes, so use the
+                        // previously stored value here. Reinforced structure counts only the full pips removed
+                        // (Core p.205; TO:AUE p.155).
+                        mek.damageThisPhase += hasCompositeStructure ? tmpDamageHold : damage;
                         damage = 0;
                         report = new Report(6100);
                         report.subject = entityId;
@@ -938,6 +1040,11 @@ public class TWDamageManager implements IDamageManager {
                         // Infantry platoons have men not "Internals".
                         report.add(mek.getInternal(hit));
                         reportVec.addElement(report);
+                        // A location with CASE or CASE II handles transferred explosion damage itself (Core p.97)
+                        if (cappedExplosion && !mek.locationHasCase(hit.getLocation())
+                              && !mek.hasCASEII(hit.getLocation())) {
+                            Game.rulesManager.getRulesExplosions().ventCappedExplosion(mek, hit, reportVec);
+                        }
                     } else if (damage > 0) {
                         // Triggers a critical hit on Vehicles and Meks.
                         mods.crits++;
@@ -967,7 +1074,7 @@ public class TWDamageManager implements IDamageManager {
                             report.add(mek.getLocationName(blownOffLocation));
                             reportVec.addElement(report);
                             Hex h = game.getBoard().getHex(mek.getPosition());
-                            if (null != h) {
+                            if (h != null) {
                                 if (mek instanceof BipedMek) {
                                     if (!h.containsTerrain(Terrains.ARMS)) {
                                         h.addTerrain(new Terrain(Terrains.ARMS, 1));
@@ -986,7 +1093,7 @@ public class TWDamageManager implements IDamageManager {
                         // Troopers riding on a location
                         // all die when the location is destroyed.
                         Entity passenger = mek.getExteriorUnitAt(hit.getLocation(), hit.isRear());
-                        if ((null != passenger) && !passenger.isDoomed()) {
+                        if ((passenger != null) && !passenger.isDoomed()) {
                             HitData passHit = passenger.getTrooperAtLocation(hit, mek);
                             // ensures a kill
                             passHit.setEffect(HitData.EFFECT_CRITICAL);
@@ -1011,13 +1118,12 @@ public class TWDamageManager implements IDamageManager {
 
                         // Now we need to consider alternate structure types!
                         if (tmpDamageHold > 0) {
-                            if (mek.hasCompositeStructure()) {
-                                // If there's a remainder, we can actually
-                                // ignore it.
-                                damage /= 2;
-                            } else if (mek.hasReinforcedStructure()) {
-                                damage *= 2;
-                                damage -= tmpDamageHold % 2;
+                            if (hasCompositeStructure) {
+                                sharedCompositePip = (damage % 2 != 0) && Game.rulesManager.getRulesUnits()
+                                      .transfersCompositePip(mek, hit, ammoExplosion);
+                                damage = damage / 2 + (sharedCompositePip ? 1 : 0);
+                            } else if (hasReinforcedStructure) {
+                                damage = tmpDamageHold - reinforcedCapacity;
                             }
                         }
                     }
@@ -1025,7 +1131,7 @@ public class TWDamageManager implements IDamageManager {
 
                 if (mek.getInternal(hit) <= 0) {
                     // the internal structure is gone, what are the transfer potentials?
-                    nextHit = mek.getTransferLocation(hit);
+                    nextHit = keepArmorPiercingCheck(hit, mek.getTransferLocation(hit), destroyedBeforeThisDamage);
                     if (nextHit.getLocation() == Entity.LOC_DESTROYED) {
                         // Start with the number of engine crits in this location, if any...
                         mek.engineHitsThisPhase += mek.getNumberOfCriticalSlots(CriticalSlot.TYPE_SYSTEM,
@@ -1095,7 +1201,8 @@ public class TWDamageManager implements IDamageManager {
                     } else if (nextHit.getLocation() == Entity.LOC_NONE) {
                         // The rest of the damage is wasted.
                         damage = 0;
-                    } else if (ammoExplosion && mek.locationHasCase(hit.getLocation())) {
+                    } else if (ammoExplosion && (mek.locationHasCase(hit.getLocation())
+                          || mek.hasCASEII(hit.getLocation()))) {
                         // Remaining damage prevented by CASE
                         report = new Report(6125);
                         report.subject = entityId;
@@ -1139,8 +1246,8 @@ public class TWDamageManager implements IDamageManager {
             } else if (hit.getSpecCrit()) {
                 // ok, we dealt damage but didn't go on to internal
                 // we get a chance of a crit, using Armor Piercing.
-                // but only if we don't have hardened, Ferro-Lamellor, or reactive armor
-                if (!(mods.hardenedArmor || mods.ferroLamellorArmor || mods.reactiveArmor)) {
+                // unless the armor negates it
+                if (Game.rulesManager.getRulesArmor().allowArmorPiercing(mods, hit.getGeneralDamageType())) {
                     mods.specCrits = mods.specCrits + 1;
                 }
             }
@@ -1160,6 +1267,9 @@ public class TWDamageManager implements IDamageManager {
                 } else {
                     Report.addNewline(reportVec);
                     reportVec.addAll(manager.damageCrew(mek, 1));
+                    // Caustic tainted air gets into the damaged cockpit and burns the MekWarrior a second time
+                    // (TO:AR p.54).
+                    reportVec.addAll(new TaintedAtmosphereHandler(manager).resolveExtraCockpitCrewHit(mek));
                 }
             }
 
@@ -1227,11 +1337,11 @@ public class TWDamageManager implements IDamageManager {
     }
 
     /**
-     * @param reportVec     Vector of Reports containing prior reports; usually modded and returned
-     * @param entity        Entity carrying the cargo
-     * @param cargo         ICarryable being damaged
-     * @param damage        Actual amount of incoming damage
-     * @param entityId      ID of entity (above)
+     * @param reportVec Vector of Reports containing prior reports; usually modded and returned
+     * @param entity    Entity carrying the cargo
+     * @param cargo     ICarryable being damaged
+     * @param damage    Actual amount of incoming damage
+     * @param entityId  ID of entity (above)
      */
     private void damageCargo(Vector<Report> reportVec, Entity entity, ICarryable cargo, int damage, int entityId) {
         Report report;
@@ -1320,7 +1430,7 @@ public class TWDamageManager implements IDamageManager {
         boolean isCapital = hit.isCapital();
 
         // check capital/standard damage
-        if (isCapital &&
+        if (isCapital && !hit.isDamageInStandardScale() &&
               (!aero.isCapitalScale() ||
                     game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AERO_SANITY))) {
             damage = 10 * damage;
@@ -1416,6 +1526,10 @@ public class TWDamageManager implements IDamageManager {
                 aero.setCritThresh(true);
             }
             // check for aero crits from natural 12 or threshold; LAMs take damage as meks
+            int armorDamage = damage + aero.damageThisPhase - damageThisAttack;
+            if (armorDamage > 0 && aero.getCapArmor() > 0) {
+                checkAeroArmorPiercing(reportVec, aero, hit, armorDamage, mods);
+            }
             manager.checkAeroCrits(reportVec, aero, hit, damage_orig, critThresh, critSI, ammoExplosion, nukeS2S);
 
             // Return early
@@ -1423,6 +1537,10 @@ public class TWDamageManager implements IDamageManager {
         }
 
         damage = applyEntityArmorDamage(aero, hit, damage, ammoExplosion, damageIS, areaSatArty, reportVec, mods);
+        int armorDamage = aero.damageThisPhase - damageThisAttack;
+        if (damage == 0 && armorDamage > 0) {
+            checkAeroArmorPiercing(reportVec, aero, hit, armorDamage, mods);
+        }
 
         if (damage > 0) {
             // If this is an Aero, then I need to apply internal damage
@@ -1565,6 +1683,16 @@ public class TWDamageManager implements IDamageManager {
         manager.checkAeroCrits(reportVec, aero, hit, damageThisAttack, critThresh, critSI, ammoExplosion, nukeS2S);
     }
 
+    /** Core p.191 adds an independent ammo check using the struck location's aerospace critical (TW pp.237-239). */
+    private void checkAeroArmorPiercing(Vector<Report> reports, Aero aero, HitData hit, int damage, ModsInfo mods) {
+        if (hit.getSpecCrit() && hit.getGeneralDamageType() == HitDamageType.DAMAGE_ARMOR_PIERCING
+              && Game.rulesManager.getRulesAmmo().armorPiercingAffectsAerospace()
+              && Game.rulesManager.getRulesArmor().allowArmorPiercing(mods, hit.getGeneralDamageType())) {
+            reports.addAll(manager.criticalAero(aero, hit.getLocation(), hit.getSpecCritMod(),
+                  "Armor-piercing ammunition", 8, damage, hit.isCapital()));
+        }
+    }
+
     /**
      * @param reportVec     Vector of Reports containing prior reports; usually modded and returned
      * @param tank          Tank entity we are damaging
@@ -1592,7 +1720,8 @@ public class TWDamageManager implements IDamageManager {
         // adjust VTOL rotor damage
         if ((tank instanceof VTOL) &&
               (hit.getLocation() == VTOL.LOC_ROTOR) &&
-              (hit.getGeneralDamageType() != HitData.DAMAGE_PHYSICAL) &&
+            (hit.getGeneralDamageType() != HitDamageType.DAMAGE_PHYSICAL
+             && hit.getGeneralDamageType() != HitDamageType.DAMAGE_PHYSICAL_NONATTACK) &&
               !game.getOptions().booleanOption(OptionsConstants.ADVANCED_COMBAT_FULL_ROTOR_HITS)) {
             damage = (damage + 9) / 10;
         }
@@ -1612,10 +1741,15 @@ public class TWDamageManager implements IDamageManager {
             report.add(tank.getLocationAbbr(hit));
             reportVec.addElement(report);
 
+            // A carried Bridge-Layer (AVLB) folding bridge absorbs hits to its location - or, on a Support Vehicle, to
+            // the turret - before armor (TM p.242 / TW).
+            damage = applyBridgeLayerAbsorption(tank, hit, damage, ammoExplosion, mods, reportVec);
+
             damage = applyModularArmor(tank, hit, damage, ammoExplosion, damageIS, reportVec);
 
-            // Destroy searchlights on 7+ (torso hits on meks)
-            if (tank.hasSearchlight()) {
+            // Destroy searchlights on 7+ (torso hits on meks). Only when damage actually reached the location: a hit
+            // fully absorbed by a carried bridge (or modular armor) hit that protection, not the location's equipment.
+            if (tank.hasSearchlight() && (damage > 0)) {
                 boolean spotlightHittable = isSpotlightHittable(tank, hit);
                 if (spotlightHittable) {
                     Roll diceRoll = Compute.rollD6(2);
@@ -1660,7 +1794,8 @@ public class TWDamageManager implements IDamageManager {
             damage = applyEntityArmorDamage(tank, hit, damage, ammoExplosion, damageIS, areaSatArty, reportVec, mods);
 
             // Apply CASE II first
-            damage = applyCASEIIDamageReduction(tank, hit, damage, ammoExplosion, reportVec);
+            damage = Game.rulesManager.getRulesExplosions().applyCASEIIDamageReduction(tank, hit, damage, ammoExplosion,
+                  reportVec);
 
             // Apply Tank CASE here
             damage = applyTankCASEDamageReduction(tank, hit, damage, ammoExplosion, reportVec);
@@ -1704,7 +1839,7 @@ public class TWDamageManager implements IDamageManager {
                         // Troopers riding on a location
                         // all die when the location is destroyed.
                         Entity passenger = tank.getExteriorUnitAt(hit.getLocation(), hit.isRear());
-                        if ((null != passenger) && !passenger.isDoomed()) {
+                        if ((passenger != null) && !passenger.isDoomed()) {
                             HitData passHit = passenger.getTrooperAtLocation(hit, tank);
                             // ensures a kill
                             passHit.setEffect(HitData.EFFECT_CRITICAL);
@@ -1805,8 +1940,8 @@ public class TWDamageManager implements IDamageManager {
             } else if (hit.getSpecCrit()) {
                 // ok, we dealt damage but didn't go on to internal
                 // we get a chance of a crit, using Armor Piercing.
-                // but only if we don't have hardened, Ferro-Lamellor, or reactive armor
-                if (!(mods.hardenedArmor || mods.ferroLamellorArmor || mods.reactiveArmor)) {
+                // unless the armor negates it
+                if (Game.rulesManager.getRulesArmor().allowArmorPiercing(mods, hit.getGeneralDamageType())) {
                     mods.specCrits = mods.specCrits + 1;
                 }
             }
@@ -1851,6 +1986,62 @@ public class TWDamageManager implements IDamageManager {
      * @param nukeS2S       Whether damage is from a nuclear weapon
      * @param mods          damage modifiers and state tracking
      */
+    /**
+     * Applies weapon damage to an Advanced Building entity (TO:AR p. 118). The building's armour and Construction
+     * Factor live per hex, so the hit is resolved through the same building damage method map buildings use, which
+     * also makes the damage threshold critical hit check for the hex.
+     *
+     * @param reportVec the phase report to add to
+     * @param building  the building entity that was hit
+     * @param hit       the hit data; its location selects the hex and level, and its attacker id is used to pick the
+     *                  nearest standing hex of a multi-hex building
+     * @param damage    the damage to apply
+     */
+    private void damageBuildingEntity(Vector<Report> reportVec, AbstractBuildingEntity building, HitData hit,
+          int damage) {
+        Coords hitCoords = resolveBuildingHitCoords(building, hit);
+        if (hitCoords == null) {
+            logger.warn("[BuildingDamage] {} has no standing hex for hit location {}; {} damage discarded",
+                  building.getShortName(), hit.getLocation(), damage);
+            return;
+        }
+        int level = building.getLocationLevel(hit.getLocation());
+        logger.debug("[BuildingDamage] {} takes {} damage in hex {} level {}", building.getShortName(), damage,
+              hitCoords, level);
+        reportVec.addAll(manager.damageBuilding(building, damage, " takes ", hitCoords, level));
+    }
+
+    /**
+     * Picks the hex of a building entity that a hit lands in. Single-hex buildings and hits with no known attacker use
+     * the hex the hit location belongs to. For a multi-hex building the attacker strikes the standing hex nearest to
+     * it, with ties broken at random.
+     *
+     * @return the hex to damage, or {@code null} if the building has no standing hex left
+     */
+    private @Nullable Coords resolveBuildingHitCoords(AbstractBuildingEntity building, HitData hit) {
+        List<Coords> standingHexes = building.getCoordsList().stream()
+              .filter(building::hasCFIn)
+              .toList();
+        Coords locationCoords = building.getLocationCoords(hit.getLocation());
+        Entity attacker = game.getEntity(hit.getAttackerId());
+        boolean attackerPositionKnown = (attacker != null) && (attacker.getPosition() != null);
+        if (!attackerPositionKnown || (standingHexes.size() <= 1)) {
+            if (locationCoords != null) {
+                return locationCoords;
+            }
+            return standingHexes.isEmpty() ? null : standingHexes.getFirst();
+        }
+        Coords attackerPosition = attacker.getPosition();
+        int nearestDistance = standingHexes.stream()
+              .mapToInt(hex -> hex.distance(attackerPosition))
+              .min()
+              .orElse(0);
+        List<Coords> nearestHexes = standingHexes.stream()
+              .filter(hex -> hex.distance(attackerPosition) == nearestDistance)
+              .toList();
+        return nearestHexes.get(Compute.randomInt(nearestHexes.size()));
+    }
+
     public void damageHandheldWeapon(Vector<Report> reportVec, HandheldWeapon hhw, HitData hit, int damage,
           boolean ammoExplosion,
           DamageType damageType, boolean areaSatArty, boolean throughFront, boolean underWater, boolean nukeS2S,
@@ -1883,9 +2074,8 @@ public class TWDamageManager implements IDamageManager {
             damage = applyEntityArmorDamage(hhw, hit, damage, ammoExplosion, damageIS, areaSatArty, reportVec, mods);
 
             // Apply CASE II first
-            damage = applyCASEIIDamageReduction(hhw, hit, damage, ammoExplosion, reportVec);
-
-            // Apply Tank CASE here
+            damage = Game.rulesManager.getRulesExplosions().applyCASEIIDamageReduction(hhw, hit, damage, ammoExplosion,
+                  reportVec);
 
             // is there damage remaining?
             if (damage > 0) {
@@ -1903,8 +2093,8 @@ public class TWDamageManager implements IDamageManager {
             } else if (hit.getSpecCrit()) {
                 // ok, we dealt damage but didn't go on to internal
                 // we get a chance of a crit, using Armor Piercing.
-                // but only if we don't have hardened, Ferro-Lamellor, or reactive armor
-                if (!(mods.hardenedArmor || mods.ferroLamellorArmor || mods.reactiveArmor)) {
+                // unless the armor negates it
+                if (Game.rulesManager.getRulesArmor().allowArmorPiercing(mods, hit.getGeneralDamageType())) {
                     mods.specCrits = mods.specCrits + 1;
                 }
             }
@@ -1959,10 +2149,15 @@ public class TWDamageManager implements IDamageManager {
         newHit.setBoxCars(hit.rolledBoxCars());
         newHit.setGeneralDamageType(hit.getGeneralDamageType());
         newHit.setCapital(hit.isCapital());
+        newHit.setDamageInStandardScale(hit.isDamageInStandardScale());
         newHit.setCapMisCritMod(hit.getCapMisCritMod());
         newHit.setSingleAV(hit.getSingleAV());
+        newHit.setFirstHit(hit.isFirstHit());
+        if (hit.getSpecCrit()) {
+            newHit.setSpecCriticalModifier(hit.getSpecCritMod());
+        }
         newHit.setAttackerId(hit.getAttackerId());
-        reportVec.addAll(damageEntity(fighter,
+        damageEntity(fighter,
               newHit,
               damage,
               ammoExplosion,
@@ -1972,7 +2167,7 @@ public class TWDamageManager implements IDamageManager {
               throughFront,
               underWater,
               nukeS2S,
-              reportVec));
+              reportVec);
     }
 
     /**
@@ -1998,7 +2193,7 @@ public class TWDamageManager implements IDamageManager {
         report.subject = entity.getId();
         report.indent(2);
         reportVec.add(report);
-        for (int i = 0; i < (battleArmor).getTroopers(); i++) {
+        for (int i = 0; i < (battleArmor).getSquadSize(); i++) {
             hit.setLocation(BattleArmor.LOC_TROOPER_1 + i);
             if (battleArmor.getInternal(hit) > 0) {
                 // damageBA writes to reportVec on its own.
@@ -2058,7 +2253,7 @@ public class TWDamageManager implements IDamageManager {
             report.indent(2);
             reportVec.addElement(report);
 
-            mods.crits = 0;
+            mods.clearCriticalChecks();
 
             damage = Math.max(battleArmor.getInternal(hit.getLocation()) + battleArmor.getArmor(hit.getLocation()),
                   damage);
@@ -2085,7 +2280,7 @@ public class TWDamageManager implements IDamageManager {
             // was the section destroyed earlier this phase?
             if (battleArmor.getInternal(hit) == IArmorState.ARMOR_DOOMED) {
                 // cannot transfer a through armor crit if so
-                mods.crits = 0;
+                mods.clearCriticalChecks();
             }
             if (!ammoExplosion && (battleArmor.getArmor(hit) > 0) && !damageIS) {
                 damage = applyEntityArmorDamage(battleArmor,
@@ -2247,13 +2442,18 @@ public class TWDamageManager implements IDamageManager {
             } else if (hit.getSpecCrit()) {
                 // ok, we dealt damage but didn't go on to internal
                 // we get a chance of a crit, using Armor Piercing.
-                // but only if we don't have hardened, Ferro-Lamellor, or reactive armor
-                if (!(mods.hardenedArmor || mods.ferroLamellorArmor || mods.reactiveArmor)) {
+                // unless the armor negates it
+                if (Game.rulesManager.getRulesArmor().allowArmorPiercing(mods, hit.getGeneralDamageType())) {
                     mods.specCrits = mods.specCrits + 1;
                 }
             }
             // check for breaching
             reportVec.addAll(manager.breachCheck(battleArmor, hit.getLocation(), null, underWater));
+
+            // A damaged suit lets a toxic atmosphere in, which can kill the trooper whatever armor is left (TO:AR
+            // p.54).
+            reportVec.addAll(new TaintedAtmosphereHandler(manager).resolveBattleArmorSuitBreach(battleArmor,
+                  hit.getLocation()));
 
             // Special crits
             dealSpecialCritEffects(battleArmor, reportVec, hit, mods, damageType);
@@ -2293,23 +2493,51 @@ public class TWDamageManager implements IDamageManager {
      * @param nukeS2S       Whether damage is from a nuclear weapon
      * @param mods          damage modifiers and state tracking
      */
-    public void damageInfantry(Vector<Report> reportVec, Infantry infantry, HitData hit, int damage,
-          boolean ammoExplosion, DamageType damageType, boolean areaSatArty, boolean throughFront, boolean underWater,
-          boolean nukeS2S, ModsInfo mods) {
-        boolean isPlatoon = true;
-        int entityId = infantry.getId();
-        Hex te_hex = game.getBoard().getHex(infantry.getPosition());
-        boolean damageIS = mods.damageIS;
+    /**
+     * Applies what a tainted atmosphere does to damage a conventional infantry platoon is taking, TO:AR p.54.
+     * Radiological or poisonous tainted air doubles the damage the way a vacuum already does, and caustic tainted air
+     * adds 1D6 on top of any weapon attack. Neither applies to damage that is already infantry-origin - the platoon's
+     * own exposure damage, for instance - which is what {@link HitData#isIgnoreInfantryDoubleDamage()} marks.
+     *
+     * @param infantry  the platoon taking the damage
+     * @param reportVec the phase reports, appended to when the atmosphere changes the damage
+     * @param damage    the damage worked out so far
+     * @param hit       the hit being resolved
+     *
+     * @return the damage after the atmosphere has had its say
+     */
+    private int applyAtmosphericTaintToInfantryDamage(ConvInfantry infantry, Vector<Report> reportVec, int damage,
+          HitData hit) {
+        if (infantry.isDestroyed() || infantry.isDoomed() || hit.isIgnoreInfantryDoubleDamage()) {
+            return damage;
+        }
+        AtmosphericTaint atmosphericTaint = game.getPlanetaryConditions().getAtmosphericTaint();
+
+        if (TaintedAtmosphereRules.doublesInfantryDamage(atmosphericTaint)) {
+            damage *= 2;
+            Report report = new Report(7717);
+            report.subject = infantry.getId();
+            report.indent(2);
+            reportVec.addElement(report);
+        }
+
+        int extraDamageDice = TaintedAtmosphereRules.getExtraInfantryAttackDamageDice(atmosphericTaint);
+        if (extraDamageDice > 0) {
+            int extraDamage = Compute.d6(extraDamageDice);
+            damage += extraDamage;
+            Report report = new Report(7718);
+            report.subject = infantry.getId();
+            report.indent(2);
+            report.add(extraDamage);
+            reportVec.addElement(report);
+        }
+        return damage;
+    }
+
+    private int adjustInfantryDamage(ConvInfantry infantry, HitData hit, int damage, boolean ammoExplosion,
+          DamageType damageType, boolean areaSatArty, Vector<Report> reportVec, ModsInfo mods) {
         Report report;
-
-        // Track initial trooper count for suicide implant reactive damage (IO pg 83)
-        // Only track if: conventional infantry, has suicide implants, and this is NOT reactive damage
-        boolean hasSuicideImplants = infantry.hasAbility(OptionsConstants.MD_SUICIDE_IMPLANTS);
-        boolean checkSuicideImplantReaction = infantry.isConventionalInfantry()
-              && hasSuicideImplants
-              && !damageType.equals(DamageType.SUICIDE_IMPLANT_REACTION);
-        int initialTroopers = checkSuicideImplantReaction ? infantry.getInternal(Infantry.LOC_INFANTRY) : -1;
-
+        int entityId = infantry.getId();
         // Infantry with TSM implants get 2d6 burst damage from ATSM munitions
         if (damageType.equals(DamageType.ANTI_TSM) &&
               infantry.isConventionalInfantry() &&
@@ -2338,9 +2566,9 @@ public class TWDamageManager implements IDamageManager {
 
         // Is the infantry in the open?
         if (ServerHelper.infantryInOpen(infantry,
-              te_hex,
+              game.getHexOf(infantry),
               game,
-              isPlatoon,
+              true,
               ammoExplosion,
               hit.isIgnoreInfantryDoubleDamage())) {
             // PBI. Damage is doubled.
@@ -2363,6 +2591,8 @@ public class TWDamageManager implements IDamageManager {
             reportVec.addElement(report);
         }
 
+        damage = applyAtmosphericTaintToInfantryDamage(infantry, reportVec, damage, hit);
+
         // infantry armor can reduce damage
         if (infantry.calcDamageDivisor() != 1.0) {
             report = new Report(6074);
@@ -2372,6 +2602,30 @@ public class TWDamageManager implements IDamageManager {
             damage = (int) Math.ceil((damage) / infantry.calcDamageDivisor());
             report.add(damage);
             reportVec.addElement(report);
+        }
+        return damage;
+    }
+
+    public void damageInfantry(Vector<Report> reportVec, ConvInfantry infantry, HitData hit, int damage,
+          boolean ammoExplosion, DamageType damageType, boolean areaSatArty, ModsInfo mods) {
+        int entityId = infantry.getId();
+        boolean damageIS = mods.damageIS;
+        Report report;
+
+        // Track initial trooper count for suicide implant reactive damage (IO pg 83)
+        // Only track if: conventional infantry, has suicide implants, and this is NOT reactive damage
+        boolean hasSuicideImplants = infantry.hasAbility(OptionsConstants.MD_SUICIDE_IMPLANTS);
+        boolean checkSuicideImplantReaction = infantry.isConventionalInfantry()
+              && hasSuicideImplants
+              && !damageType.equals(DamageType.SUICIDE_IMPLANT_REACTION);
+        int initialTroopers = checkSuicideImplantReaction ? infantry.getInternal(ConvInfantry.LOC_INFANTRY) : -1;
+
+        boolean taserHit = hit.getGeneralDamageType() == HitDamageType.DAMAGE_TASER;
+        if (taserHit) {
+            damage = 1;
+            damageIS = true;
+        } else {
+            damage = adjustInfantryDamage(infantry, hit, damage, ammoExplosion, damageType, areaSatArty, reportVec, mods);
         }
 
         HitData nextHit;
@@ -2539,8 +2793,8 @@ public class TWDamageManager implements IDamageManager {
             } else if (hit.getSpecCrit()) {
                 // ok, we dealt damage but didn't go on to internal
                 // we get a chance of a crit, using Armor Piercing.
-                // but only if we don't have hardened, Ferro-Lamellor, or reactive armor
-                if (!(mods.hardenedArmor || mods.ferroLamellorArmor || mods.reactiveArmor)) {
+                // unless the armor negates it
+                if (Game.rulesManager.getRulesArmor().allowArmorPiercing(mods, hit.getGeneralDamageType())) {
                     mods.specCrits = mods.specCrits + 1;
                 }
             }
@@ -2550,7 +2804,7 @@ public class TWDamageManager implements IDamageManager {
         // When conventional infantry with suicide implants loses troopers, they automatically
         // deal 0.57 damage per dead trooper to all opposing units in the hex
         if (checkSuicideImplantReaction && initialTroopers > 0) {
-            int currentTroopers = Math.max(0, infantry.getInternal(Infantry.LOC_INFANTRY));
+            int currentTroopers = Math.max(0, infantry.getInternal(ConvInfantry.LOC_INFANTRY));
             int deadTroopers = initialTroopers - currentTroopers;
             if (deadTroopers > 0) {
                 reportVec.addAll(applySuicideImplantReaction(infantry, deadTroopers));
@@ -2584,7 +2838,7 @@ public class TWDamageManager implements IDamageManager {
 
         // First, find all valid enemy targets in the hex
         List<Entity> validTargets = new ArrayList<>();
-        for (Entity target : game.getEntitiesVector(position)) {
+        for (Entity target : game.getEntitiesVector(position, infantry.getBoardId())) {
             // Skip the infantry itself
             if (target.getId() == infantry.getId()) {
                 continue;
@@ -2624,7 +2878,7 @@ public class TWDamageManager implements IDamageManager {
 
             // Apply damage using SUICIDE_IMPLANT_REACTION type to prevent recursion
             HitData hit = new HitData(target.rollHitLocation(ToHitData.HIT_NORMAL, ToHitData.SIDE_FRONT).getLocation());
-            hit.setGeneralDamageType(HitData.DAMAGE_PHYSICAL);
+            hit.setGeneralDamageType(HitDamageType.DAMAGE_PHYSICAL);
             reports.addAll(damageEntity(target, hit, damage, false,
                   DamageType.SUICIDE_IMPLANT_REACTION, false, false, true, false, false, new Vector<>()));
         }
@@ -2634,8 +2888,10 @@ public class TWDamageManager implements IDamageManager {
 
     /**
      * Checks if spotlight is hittable on a tank-type entity; mek check is a simpler inline check.
-     * @param tank  Vehicle that we are damaging
-     * @param hit   HitData recording aspects of the incoming damage
+     *
+     * @param tank Vehicle that we are damaging
+     * @param hit  HitData recording aspects of the incoming damage
+     *
      * @return boolean true if is hittable, false if not
      */
     private static boolean isSpotlightHittable(Tank tank, HitData hit) {
@@ -2720,11 +2976,13 @@ public class TWDamageManager implements IDamageManager {
 
     /**
      * Determines what, if any, additional critical damage will be applied by this damage instance
-     * @param attacker          Entity attacking the target (needed for ability checks)
-     * @param entity            Entity being attacked
-     * @param damageOriginal    Original damage amount
-     * @param areaSatArty       Whether damage is being dealt by area saturation artillery
-     * @return  int             number of bonus crits to deal to entity
+     *
+     * @param attacker       Entity attacking the target (needed for ability checks)
+     * @param entity         Entity being attacked
+     * @param damageOriginal Original damage amount
+     * @param areaSatArty    Whether damage is being dealt by area saturation artillery
+     *
+     * @return int             number of bonus crits to deal to entity
      */
     public int calcCritBonus(Entity attacker, Entity entity, int damageOriginal, boolean areaSatArty) {
         // the bonus to the crit roll if using the
@@ -2756,8 +3014,10 @@ public class TWDamageManager implements IDamageManager {
 
     /**
      * Determines if the entity being damaged has Ferro-Fibrous armor of any kind.
-     * @param entity        entity that we are damaging
-     * @param hit           HitData recording aspects of the incoming damage
+     *
+     * @param entity entity that we are damaging
+     * @param hit    HitData recording aspects of the incoming damage
+     *
      * @return boolean      true if FF armor found, otherwise false
      */
     public boolean checkFerroFibrous(Entity entity, HitData hit) {
@@ -2783,12 +3043,105 @@ public class TWDamageManager implements IDamageManager {
     }
 
     /**
+     * Applies a carried Bridge-Layer (AVLB) folding bridge as damage protection, TM p.242 / TW: an attack that would
+     * hit the location where the bridge is mounted (or, on a Support Vehicle, the turret) hits the bridge instead,
+     * reducing its Construction Factor by the damage. Once the bridge's CF reaches 0 it is destroyed and any remaining
+     * damage passes to the location normally. A critical hit while the bridge is still carried disables the deploy
+     * mechanism (the first one; further crits have no effect) and does not carry through to the location. The carried
+     * bridge does not protect against ammo explosions or damage applied directly to internal structure.
+     *
+     * @param entity        the unit being damaged
+     * @param hit           the incoming hit
+     * @param damage        the incoming damage
+     * @param ammoExplosion whether the damage is from an ammo explosion (not absorbed)
+     * @param mods          damage modifiers; critical-hit flags are cleared when a crit is consumed by the bridge
+     * @param reportVec     the running report list, appended to with absorption/destruction/crit reports
+     *
+     * @return the damage remaining after the bridge absorbs what it can
+     */
+    public int applyBridgeLayerAbsorption(Entity entity, HitData hit, int damage, boolean ammoExplosion,
+          ModsInfo mods, Vector<Report> reportVec) {
+        if (ammoExplosion || mods.damageIS) {
+            return damage;
+        }
+        MiscMounted bridgeLayer = BridgeLayerLogic.getBridgeLayerForHit(entity, hit);
+        if (bridgeLayer == null) {
+            logBridgeAbsorptionMiss(entity, hit);
+            return damage;
+        }
+        BridgeLayerState bridgeState = bridgeLayer.getBridgeLayerState();
+        int currentCF = bridgeState.getCurrentCF();
+        int absorbed = Math.min(currentCF, damage);
+        AVLB_LOGGER.debug("[AVLB] {}: bridge at loc {} absorbs hit to loc {} ({} dmg, CF {} -> {})",
+              entity.getShortName(), bridgeLayer.getLocation(), hit.getLocation(), absorbed, currentCF,
+              currentCF - absorbed);
+        int remainingCF = currentCF - absorbed;
+        bridgeState.setCurrentCF(remainingCF);
+        entity.damageThisPhase += absorbed;
+
+        Report absorbReport = new Report(4296);
+        absorbReport.subject = entity.getId();
+        absorbReport.indent(3);
+        absorbReport.addDesc(entity);
+        absorbReport.add(absorbed);
+        absorbReport.add(remainingCF);
+        reportVec.addElement(absorbReport);
+
+        // A critical hit to the carried bridge disables the deploy mechanism (the first one); further crits have no
+        // effect while the bridge is carried, and the crit does not carry through to the location.
+        if ((hit.getEffect() & HitData.EFFECT_CRITICAL) == HitData.EFFECT_CRITICAL) {
+            if (!bridgeState.isDeployMechanismDisabled()) {
+                bridgeState.setDeployMechanismDisabled(true);
+                Report critReport = new Report(4298);
+                critReport.subject = entity.getId();
+                critReport.indent(3);
+                critReport.addDesc(entity);
+                reportVec.addElement(critReport);
+            }
+            mods.clearCriticalChecks();
+            mods.specCrits = 0;
+        }
+
+        if (remainingCF <= 0) {
+            Report destroyedReport = new Report(4297);
+            destroyedReport.subject = entity.getId();
+            destroyedReport.indent(3);
+            destroyedReport.addDesc(entity);
+            reportVec.addElement(destroyedReport);
+        }
+        return damage - absorbed;
+    }
+
+    /**
+     * Logs (at debug, [AVLB]) why a hit was NOT absorbed by a carried bridge when the unit carries one or more
+     * bridgelayers - listing the hit location and each bridgelayer's location and state - so a playtest can tell a
+     * deployed/destroyed bridge from a location mismatch. Does nothing for units with no bridgelayer.
+     *
+     * @param entity the unit being damaged
+     * @param hit    the incoming hit that was not absorbed
+     */
+    private void logBridgeAbsorptionMiss(Entity entity, HitData hit) {
+        for (MiscMounted misc : entity.getMisc()) {
+            BridgeLayerState bridgeState = misc.getBridgeLayerState();
+            if (bridgeState == null) {
+                continue;
+            }
+            AVLB_LOGGER.debug("[AVLB] {}: hit to loc {} NOT absorbed; bridgelayer at loc {} (deployed={}, CF={}, "
+                        + "mechanismDisabled={}, missing={})", entity.getShortName(), hit.getLocation(), misc.getLocation(),
+                  bridgeState.isDeployed(), bridgeState.getCurrentCF(), bridgeState.isDeployMechanismDisabled(),
+                  misc.isMissing());
+        }
+    }
+
+    /**
      * Determine how much damage will be reduced by tank CASE equipment
+     *
      * @param tank          Tank entity that we are damaging
      * @param hit           HitData recording aspects of the incoming damage
      * @param damage        Actual amount of incoming damage
      * @param ammoExplosion Whether damage was caused by an ammo explosion
      * @param reportVec     Vector of Reports containing prior reports; usually modded and returned
+     *
      * @return int          total of damage remaining after reduction by CASE
      */
     public int applyTankCASEDamageReduction(Tank tank, HitData hit, int damage, boolean ammoExplosion,
@@ -2837,154 +3190,6 @@ public class TWDamageManager implements IDamageManager {
     }
 
     /**
-     * Determine how much damage will be reduced by Playtest rules update to internal explosion.
-     * @param mek           Mek entity that we are damaging
-     * @param hit           HitData recording aspects of the incoming damage
-     * @param damage        Actual amount of incoming damage
-     * @param ammoExplosion Whether damage was caused by an ammo explosion
-     * @param reportVec     Vector of Reports containing prior reports; usually modded and returned
-     * @return int          total of damage remaining after reduction by Playtest rules
-     */
-    public int applyPlaytestExplosionReduction(Mek mek, HitData hit, int damage, boolean ammoExplosion,
-          Vector<Report> reportVec) {
-        if (!ammoExplosion) {
-            return damage;
-        }
-
-        int loc = hit.getLocation();
-
-        boolean cased = mek.locationHasCase(hit.getLocation());
-        boolean caseIId = mek.hasCASEII(hit.getLocation());
-
-        Report report;
-
-        if (caseIId) {
-            Roll diceRoll = Compute.rollD6(2);
-            report = new Report(6127);
-            report.subject = mek.getId();
-            report.add(diceRoll);
-            reportVec.add(report);
-
-            if (diceRoll.getIntValue() >= 8) {
-                hit.setEffect(HitData.EFFECT_NO_CRITICAL_SLOTS);
-            }
-        }
-
-        int cap = caseIId ? 1 : cased ? 10 : 20;
-        if (damage < cap) {
-            return damage;
-        }
-
-        report = new Report(caseIId ? 6134 : cased ? 6133 : 6132);
-        report.subject = mek.getId();
-        report.indent(3);
-        report.add(damage);
-        reportVec.addElement(report);
-
-        // Torso locations blow out the rear armor
-        boolean torso = mek.locationIsTorso(loc);
-
-        // For Case II
-        int half = (int) Math.ceil(mek.getOArmor(loc) / 2.0);
-
-        if (mek.getInternal(loc) > cap) { // Location survives, blow out armor
-            int armorDamage;
-            if (caseIId && !torso && mek.getArmor(loc) > half) {
-                // case II only blows out half of limb/head armor
-                armorDamage = half;
-                mek.setArmor(mek.getArmor(loc) - half, loc);
-            } else {
-                armorDamage = mek.getArmor(loc, torso);
-                mek.setArmor(IArmorState.ARMOR_DESTROYED, loc, torso);
-            }
-
-            mek.damageThisPhase += armorDamage;
-            report = new Report(6131);
-            report.subject = mek.getId();
-            report.indent(3);
-            report.add((torso ? "Rear " : "") + mek.getLocationAbbr(loc));
-            report.add(armorDamage);
-            reportVec.addElement(report);
-        }
-
-        return cap;
-    }
-
-    /**
-     * Determine how much damage will be reduced by CASE II equipment
-     * @param entity        Entity that we are damaging
-     * @param hit           HitData recording aspects of the incoming damage
-     * @param damage        Actual amount of incoming damage
-     * @param ammoExplosion Whether damage was caused by an ammo explosion
-     * @param reportVec     Vector of Reports containing prior reports; usually modded and returned
-     * @return int          total of damage remaining after reduction by CASE II
-     */
-    public int applyCASEIIDamageReduction(Entity entity, HitData hit, int damage, boolean ammoExplosion,
-          Vector<Report> reportVec) {
-        // Check for CASE II right away. If so, reduce damage to 1 and let it hit the IS. Also, remove as much of the
-        // rear armor as allowed by the damage. If arm/leg/head, Then they lose all their armor if it's less than the
-        // explosion damage.
-        int entityId = entity.getId();
-        Report report;
-
-        if (ammoExplosion && entity.hasCASEII(hit.getLocation())) {
-            // 1 point of damage goes to IS
-            damage--;
-            // Remaining damage prevented by CASE II
-            report = new Report(6126);
-            report.subject = entityId;
-            report.add(damage);
-            report.indent(3);
-            reportVec.addElement(report);
-            int loc = hit.getLocation();
-            if ((entity instanceof Mek) &&
-                  ((loc == Mek.LOC_HEAD) || ((Mek) entity).isArm(loc) || entity.locationIsLeg(loc))) {
-                int half = (int) Math.ceil(entity.getOArmor(loc, false) / 2.0);
-                if (damage > half) {
-                    damage = half;
-                }
-                if (damage >= entity.getArmor(loc, false)) {
-                    // Remember the exact amount of armor damage for PSR purposes
-                    damage = entity.getArmor(loc, false);
-                    entity.setArmor(IArmorState.ARMOR_DESTROYED, loc, false);
-                } else {
-                    entity.setArmor(entity.getArmor(loc, false) - damage, loc, false);
-                }
-            } else {
-                if (damage >= entity.getArmor(loc, true)) {
-                    // Remember the exact amount of armor damage for PSR purposes
-                    damage = entity.getArmor(loc, true);
-                    entity.setArmor(IArmorState.ARMOR_DESTROYED, loc, true);
-                } else {
-                    entity.setArmor(entity.getArmor(loc, true) - damage, loc, true);
-                }
-            }
-
-            // The armor blown out contributes towards the 20+ PSR
-            entity.damageThisPhase += damage;
-
-            if (entity.getInternal(hit) > 0) {
-                // Mek takes 1 point of IS damage
-                damage = 1;
-            } else {
-                damage = 0;
-            }
-
-            Roll diceRoll = Compute.rollD6(2);
-            report = new Report(6127);
-            report.subject = entity.getId();
-            report.add(diceRoll);
-            reportVec.add(report);
-
-            if (diceRoll.getIntValue() >= 8) {
-                hit.setEffect(HitData.EFFECT_NO_CRITICAL_SLOTS);
-            }
-        }
-
-        return damage;
-    }
-
-    /**
      * Deals special critical damage effects to the entity taking damage.
      *
      * @param entity     Entity we are damaging
@@ -3007,42 +3212,49 @@ public class TWDamageManager implements IDamageManager {
             reportVec.add(manager.checkBreakSpikes(entity, hit.getLocation()));
         }
 
+        // While the location struck keeps armor, ablation armor modifies the armor-piercing checks and the critical
+        // check for a hit location roll of 2, not the critical check of a swarm attack (IO:AE p.80; TW p.223)
+        int ablationModifier = (mods.abaArmor && (entity.getArmor(hit) > 0))
+              ? Game.rulesManager.getRulesArmor().ablationArmorPiercingModifier() : 0;
+
         // roll all critical hits against this location
         // unless the section destroyed in a previous phase?
         // Cause a crit.
         if ((entity.getInternal(hit) != IArmorState.ARMOR_DESTROYED) &&
               ((hit.getEffect() & HitData.EFFECT_NO_CRITICAL_SLOTS) != HitData.EFFECT_NO_CRITICAL_SLOTS)) {
+            // The first check comes from the hit location table. Structure damage has its own check.
+            int locationModifier = mods.locationCritModifier + (hit.isThroughArmorCritical() ? ablationModifier : 0);
             for (int i = 0; i < crits; i++) {
                 reportVec.addAll(manager.criticalEntity(entity,
                       hit.getLocation(),
                       hit.isRear(),
-                      hit.glancingMod() + mods.critBonus,
+                      hit.glancingMod() + mods.critBonus + (i < mods.locationCrits ? locationModifier : 0),
                       mods.damageOriginal,
                       damageType));
             }
             crits = 0;
+            mods.locationCrits = 0;
 
             for (int i = 0; i < mods.specCrits; i++) {
                 // against BAR or reflective armor, we get a +2 mod
                 int critMod = entity.hasBARArmor(hit.getLocation()) ? 2 : 0;
-                critMod += ((mods.reflectiveArmor) && !(mods.isBattleArmor)) ? 2 : 0; // BA
-                // against impact armor, we get a +1 mod
-                // PLAYTEST3 no longer gets the +1 mod with impact.
-                if (!game.getOptions().booleanOption(OptionsConstants.PLAYTEST_3)) {
-                    critMod += (mods.impactArmor) ? 1 : 0;
-                }
-                // hardened armour has no crit penalty
+                critMod += ((Game.rulesManager.getRulesArmor().reflectiveAP(mods.reflectiveArmor)) && !(mods.isBattleArmor)) ?
+                      2 :
+                      0; // BA
+
+                // Check for impact armor
+                critMod += (mods.impactArmor) ? Game.rulesManager.getRulesArmor().impactArmorMod() : 0;
+
+                // hardened armor has no crit penalty
                 if (!mods.hardenedArmor) {
                     // non-hardened armor gets modifiers
-                    // the -2 for hardened is handled in the critBonus
-                    // variable
                     critMod += hit.getSpecCritMod();
                     critMod += hit.glancingMod();
                 }
                 reportVec.addAll(manager.criticalEntity(entity,
                       hit.getLocation(),
                       hit.isRear(),
-                      critMod + mods.critBonus,
+                      critMod + mods.critBonus + ablationModifier,
                       mods.damageOriginal));
             }
             mods.specCrits = 0;
@@ -3051,12 +3263,31 @@ public class TWDamageManager implements IDamageManager {
     }
 
     /**
+     * A tandem-charge missile passing through an already destroyed location makes its check where it strikes armor
+     * (TO:AUE p.184). For armor-piercing autocannon ammunition this depends on the rules in play.
      *
-     * @param entity        Entity we are damaging
-     * @param hit           HitData recording aspects of the incoming damage
-     * @param damageIS      Whether damage is going straight to the internal structure
-     * @param damageOriginal    Original damage value being applied to the entity, before mods and armor
-     * @param crits         "Baked in" crits; this is modified as damage is applied.
+     * @param hit                       the hit on the location the damage leaves
+     * @param transferHit               the hit on the location the damage transfers to
+     * @param destroyedBeforeThisDamage true if the location was already destroyed when this damage reached it
+     * @return the transfer hit
+     */
+    private static HitData keepArmorPiercingCheck(HitData hit, HitData transferHit, boolean destroyedBeforeThisDamage) {
+        if (destroyedBeforeThisDamage && hit.getSpecCrit()
+              && (hit.getGeneralDamageType() == HitDamageType.DAMAGE_ARMOR_PIERCING_MISSILE
+                    || Game.rulesManager.getRulesArmor().armorPiercingCheckPassesDestroyedLocation())) {
+            transferHit.setSpecCriticalModifier(hit.getSpecCritMod());
+        }
+        return transferHit;
+    }
+
+    /**
+     *
+     * @param entity         Entity we are damaging
+     * @param hit            HitData recording aspects of the incoming damage
+     * @param damageIS       Whether damage is going straight to the internal structure
+     * @param damageOriginal Original damage value being applied to the entity, before mods and armor
+     * @param crits          "Baked in" crits; this is modified as damage is applied.
+     *
      * @return ModsInfo     object storing various values for other code to use and modify
      */
     protected ModsInfo createDamageModifiers(Entity entity, HitData hit, boolean damageIS, int damageOriginal,
@@ -3065,6 +3296,7 @@ public class TWDamageManager implements IDamageManager {
         ModsInfo mods = new ModsInfo();
 
         mods.crits = crits;
+        mods.locationCrits = crits;
         mods.damageOriginal = damageOriginal;
         mods.damageIS = damageIS;
         mods.tookInternalDamage = damageIS;
@@ -3075,9 +3307,9 @@ public class TWDamageManager implements IDamageManager {
     /**
      * Modifies various armor-tracking fields in mods depending on damaged entity and location
      *
-     * @param mods          damage modifiers and state tracking
-     * @param entity        Entity we are damaging
-     * @param hit           HitData recording aspects of the incoming damage
+     * @param mods   damage modifiers and state tracking
+     * @param entity Entity we are damaging
+     * @param hit    HitData recording aspects of the incoming damage
      */
     protected void updateArmorTypeMap(ModsInfo mods, Entity entity, HitData hit) {
         boolean isBattleArmor = (entity instanceof BattleArmor);
@@ -3092,7 +3324,7 @@ public class TWDamageManager implements IDamageManager {
         mods.ferroLamellorArmor = ((entity instanceof Mek) || (entity instanceof Tank) || (entity instanceof Aero)) &&
               (entity.getArmorType(hit.getLocation()) ==
                     EquipmentType.T_ARMOR_FERRO_LAMELLOR);
-        mods.hardenedArmor = ((entity instanceof Mek) || (entity instanceof Tank)) &&
+        mods.hardenedArmor = ((entity instanceof Mek) || (entity instanceof Tank) || (entity instanceof Aero)) &&
               (entity.getArmorType(hit.getLocation()) == EquipmentType.T_ARMOR_HARDENED);
         mods.impactArmor = (entity instanceof Mek) &&
               (entity.getArmorType(hit.getLocation()) == EquipmentType.T_ARMOR_IMPACT_RESISTANT);
@@ -3106,24 +3338,24 @@ public class TWDamageManager implements IDamageManager {
               isBattleArmor &&
                     (entity.getArmorType(hit.getLocation()) ==
                           EquipmentType.T_ARMOR_BA_REFLECTIVE);
-        // PLAYTEST3 add notes for ABA and heat
         mods.heatArmor = (entity instanceof Mek) &&
               (entity.getArmorType(hit.getLocation()) == EquipmentType.T_ARMOR_HEAT_DISSIPATING);
-        mods.abaArmor = (entity instanceof Mek) &&
+        mods.abaArmor = ((entity instanceof Mek) || (entity instanceof Tank) || (entity instanceof Aero)) &&
               (entity.getArmorType(hit.getLocation()) == EquipmentType.T_ARMOR_ANTI_PENETRATIVE_ABLATION);
     }
 
     /**
-     * Reports on special damage-modifying effects and returns any remaining damage that should be
-     * applied to the entity in question.
+     * Reports on special damage-modifying effects and returns any remaining damage that should be applied to the entity
+     * in question.
      *
-     * @param entity        Entity we are damaging
-     * @param reportVec     Vector of Reports containing prior reports; usually modded and returned
-     * @param damage        Actual amount of incoming damage
-     * @param damageType    Type of damage, mainly used for specialized armor
-     * @param hit           HitData recording aspects of the incoming damage
-     * @param isPlatoon     Whether the entity being damaged is an infantry group
-     * @param mods          damage modifiers and state tracking
+     * @param entity     Entity we are damaging
+     * @param reportVec  Vector of Reports containing prior reports; usually modded and returned
+     * @param damage     Actual amount of incoming damage
+     * @param damageType Type of damage, mainly used for specialized armor
+     * @param hit        HitData recording aspects of the incoming damage
+     * @param isPlatoon  Whether the entity being damaged is an infantry group
+     * @param mods       damage modifiers and state tracking
+     *
      * @return int          Any remaining damage that must be processed further
      */
     public int manageDamageTypeReports(Entity entity, Vector<Report> reportVec, int damage, DamageType damageType,
@@ -3229,6 +3461,7 @@ public class TWDamageManager implements IDamageManager {
      * @param ammoExplosion Whether damage was caused by an ammo explosion
      * @param damageType    Special damage type info that determines how passengers may be affected
      * @param reportVec     Vector of Reports containing prior reports; usually modded and returned
+     *
      * @return int          total of damage remaining after pasengers absorb damage
      */
     public int handleExternalPassengerDamage(Entity entity, HitData hit, int damage, boolean ammoExplosion,
@@ -3240,7 +3473,7 @@ public class TWDamageManager implements IDamageManager {
         Entity passenger = entity.getExteriorUnitAt(nLoc, hit.isRear());
         // Does an exterior passenger absorb some damage?
         if (!ammoExplosion &&
-              (null != passenger) &&
+            (passenger != null) &&
               !passenger.isDoomed() &&
               (damageType != DamageType.IGNORE_PASSENGER)) {
             extantDamage = manager.damageExternalPassenger(entity, hit, damage, reportVec, passenger);
@@ -3324,13 +3557,14 @@ public class TWDamageManager implements IDamageManager {
           boolean areaSatArty, Vector<Report> reportVec, ModsInfo mods) {
         boolean ferroLamellorArmor = mods.ferroLamellorArmor;
         boolean ballisticArmor = mods.ballisticArmor;
-        boolean hardenedArmor = mods.hardenedArmor;
+        HitDamageType hitType = hit.getGeneralDamageType();
+        boolean hardenedAbsorbsTwoPerPip = mods.hardenedArmor && hitType != HitDamageType.DAMAGE_ARMOR_PIERCING
+              && hitType != HitDamageType.DAMAGE_ARMOR_PIERCING_MISSILE && !hitType.ignoresArmorDamageReduction();
         boolean impactArmor = mods.impactArmor;
         boolean reflectiveArmor = mods.reflectiveArmor;
         boolean reactiveArmor = mods.reactiveArmor;
         boolean isBattleArmor = (entity instanceof BattleArmor);
         boolean heatArmor = mods.heatArmor;
-        boolean abaArmor = mods.abaArmor;
         int damageOriginal = mods.damageOriginal;
         int critBonus = mods.critBonus;
 
@@ -3341,49 +3575,41 @@ public class TWDamageManager implements IDamageManager {
         if (!ammoExplosion && (entity.getArmor(hit) > 0) && !damageIS) {
             int tmpDamageHold = -1;
             int origDamage = damage;
+            // Each pip of ballistic-reinforced, laser-reflective or reactive armor absorbs up to two points of damage
+            // (Core pp.201-202; IO:AE p.81; TO:AUE pp.93-94), so damage beyond that capacity reaches the structure
+            boolean absorbsTwoPerPip = false;
 
-            if (ferroLamellorArmor &&
-                  (hit.getGeneralDamageType() != HitData.DAMAGE_ARMOR_PIERCING) &&
-                  (hit.getGeneralDamageType() != HitData.DAMAGE_ARMOR_PIERCING_MISSILE) &&
-                  (hit.getGeneralDamageType() != HitData.DAMAGE_IGNORES_DMG_REDUCTION) &&
-                  (hit.getGeneralDamageType() != HitData.DAMAGE_AX)) {
+            if (ferroLamellorArmor
+                  && Game.rulesManager.getRulesArmor().ferroLamellorArmorReduces(hit.getGeneralDamageType())) {
                 tmpDamageHold = damage;
                 damage = (int) Math.floor((((double) damage) * 4) / 5);
                 if (damage <= 0) {
+                    // An attack reduced to zero damages no armor, so it makes no armor-piercing check either (Core
+                    // pp.191, 202)
                     mods.isHeadHit = false;
-                    mods.crits = 0;
+                    mods.clearCriticalChecks();
+                    hit.clearArmorPiercing();
                 }
                 report = new Report(6073);
                 report.subject = entityId;
                 report.indent(3);
                 report.add(damage);
                 reportVec.addElement(report);
-            } else if (ballisticArmor &&
-                  ((hit.getGeneralDamageType() == HitData.DAMAGE_ARMOR_PIERCING_MISSILE) ||
-                        (hit.getGeneralDamageType() == HitData.DAMAGE_ARMOR_PIERCING) ||
-                        (hit.getGeneralDamageType() == HitData.DAMAGE_BALLISTIC) ||
-                        (hit.getGeneralDamageType() == HitData.DAMAGE_AX)
-                        //AX doesn't affect ballistic-reinforced armor, TO:AUE (6th), pg. 179
-                        ||
-                        (hit.getGeneralDamageType() == HitData.DAMAGE_MISSILE))) {
+            } else if (ballisticArmor
+                  && Game.rulesManager.getRulesArmor().ballisticReinforcedArmorReduces(hit.getGeneralDamageType())) {
                 tmpDamageHold = damage;
-                damage = Math.max(1, damage / 2);
+                damage = Game.rulesManager.getRulesArmor().ballisticReinforcedArmorReduction(damage);
+                absorbsTwoPerPip = true;
                 report = new Report(6088);
                 report.subject = entityId;
                 report.indent(3);
                 report.add(damage);
                 reportVec.addElement(report);
-            } else if (impactArmor && (hit.getGeneralDamageType() == HitData.DAMAGE_PHYSICAL)) {
-                // As long as there is even 1 point of armor in this location, reduce _all_ damage
-                // to 2 points for every whole 3 points applied (IntOps pg 88).
-                damage = Math.max(1, (2 * (damage / 3)) + (damage % 3));
-                report = new Report(6089);
-                report.subject = entityId;
-                report.indent(3);
-                report.add(damage);
-                reportVec.addElement(report);
+            } else if (impactArmor && (hit.getGeneralDamageType() == HitDamageType.DAMAGE_PHYSICAL || hit.getGeneralDamageType() == HitDamageType.DAMAGE_PHYSICAL_NONATTACK)) {
+                damage = Game.rulesManager.getRulesArmor().reduceImpactDamage(entityId, hit, damage, reportVec,
+                      hit.getGeneralDamageType());
             } else if (reflectiveArmor &&
-                  (hit.getGeneralDamageType() == HitData.DAMAGE_PHYSICAL) &&
+                       (hit.getGeneralDamageType() == HitDamageType.DAMAGE_PHYSICAL || hit.getGeneralDamageType() == HitDamageType.DAMAGE_PHYSICAL_NONATTACK) &&
                   !isBattleArmor) { // BA reflect does not receive extra physical damage
                 tmpDamageHold = damage;
                 int currArmor = entity.getArmor(hit);
@@ -3410,9 +3636,10 @@ public class TWDamageManager implements IDamageManager {
                 report.add(dmgToDouble);
                 report.add(damage);
                 reportVec.addElement(report);
-            } else if (reflectiveArmor && (hit.getGeneralDamageType() == HitData.DAMAGE_ENERGY)) {
+            } else if (reflectiveArmor && (hit.getGeneralDamageType() == HitDamageType.DAMAGE_ENERGY || hit.getGeneralDamageType() == HitDamageType.DAMAGE_HEAT)) {
                 tmpDamageHold = damage;
-                damage = (int) Math.floor(((double) damage) / 2);
+                damage = Game.rulesManager.getRulesArmor().reflectiveArmorReduction(damage);
+                absorbsTwoPerPip = true;
                 if (tmpDamageHold == 1) {
                     damage = 1;
                 }
@@ -3422,11 +3649,12 @@ public class TWDamageManager implements IDamageManager {
                 report.add(damage);
                 reportVec.addElement(report);
             } else if (reactiveArmor &&
-                  ((hit.getGeneralDamageType() == HitData.DAMAGE_MISSILE) ||
-                        (hit.getGeneralDamageType() == HitData.DAMAGE_ARMOR_PIERCING_MISSILE) ||
+                       ((hit.getGeneralDamageType() == HitDamageType.DAMAGE_MISSILE) ||
+                        (hit.getGeneralDamageType() == HitDamageType.DAMAGE_ARMOR_PIERCING_MISSILE) ||
                         areaSatArty)) {
                 tmpDamageHold = damage;
-                damage = (int) Math.floor(((double) damage) / 2);
+                damage = Game.rulesManager.getRulesArmor().reactiveArmorReduction(damage);
+                absorbsTwoPerPip = true;
                 if (tmpDamageHold == 1) {
                     damage = 1;
                 }
@@ -3435,10 +3663,7 @@ public class TWDamageManager implements IDamageManager {
                 report.indent(3);
                 report.add(damage);
                 reportVec.addElement(report);
-            } else if (heatArmor && hit.getHeatWeapon() && game.getOptions()
-                  .booleanOption(OptionsConstants.PLAYTEST_3)) {
-                // PLAYTEST3 only applies if heat_weapon is true in hitdata, which can only occur when playtest
-                // is on.
+            } else if (heatArmor && hit.getHeatWeapon() ) {
                 tmpDamageHold = damage;
                 damage = (int) Math.ceil((((double) damage) / 2));
                 if (tmpDamageHold == 1) {
@@ -3447,8 +3672,19 @@ public class TWDamageManager implements IDamageManager {
                 report = new Report(6093);
                 report.subject = entityId;
                 report.indent(3);
+                report.add(tmpDamageHold);
                 report.add(damage);
                 reportVec.addElement(report);
+            } else if (hit.getGeneralDamageType() == HitDamageType.DAMAGE_AX) {
+                tmpDamageHold = Game.rulesManager.getRulesAmmo().getAXMissileDamage(entity.getArmor(hit), mods, damage);
+                if (tmpDamageHold != damage) {
+                    damage = tmpDamageHold;
+                    report = new Report();
+                    report.subject = entityId;
+                    report.indent(3);
+                    report.add(getArmorFriendlyName(mods));
+                    reportVec.addElement(report);
+                }
             }
 
             // if there's a mast mount in the rotor, it and all other equipment on it get destroyed if it takes
@@ -3469,10 +3705,7 @@ public class TWDamageManager implements IDamageManager {
             }
             // Need to account for the possibility of hardened armor here
             int armorThreshold = entity.getArmor(hit);
-            if (hardenedArmor &&
-                  (hit.getGeneralDamageType() != HitData.DAMAGE_ARMOR_PIERCING) &&
-                  (hit.getGeneralDamageType() != HitData.DAMAGE_ARMOR_PIERCING_MISSILE) &&
-                  (hit.getGeneralDamageType() != HitData.DAMAGE_IGNORES_DMG_REDUCTION)) {
+            if (hardenedAbsorbsTwoPerPip) {
                 armorThreshold *= 2;
                 armorThreshold -= (entity.isHardenedArmorDamaged(hit)) ? 1 : 0;
                 reportVec.lastElement().newlines = 0;
@@ -3489,19 +3722,21 @@ public class TWDamageManager implements IDamageManager {
                 reportVec.addElement(report);
             }
 
-            if (armorThreshold >= damage) {
+            // Two-per-pip armor holds while its pips can absorb the original damage
+            boolean armorAbsorbsAll = absorbsTwoPerPip
+                  ? ((2 * entity.getArmor(hit)) >= tmpDamageHold)
+                  : (armorThreshold >= damage);
+            if (armorAbsorbsAll) {
 
                 // armor absorbs all damage
                 // Hardened armor deals with damage in its own fashion...
-                if (hardenedArmor &&
-                      (hit.getGeneralDamageType() != HitData.DAMAGE_ARMOR_PIERCING) &&
-                      (hit.getGeneralDamageType() != HitData.DAMAGE_ARMOR_PIERCING_MISSILE) &&
-                      (hit.getGeneralDamageType() != HitData.DAMAGE_IGNORES_DMG_REDUCTION)) {
+                if (hardenedAbsorbsTwoPerPip) {
+                    int armorBefore = entity.getArmor(hit);
                     armorThreshold -= damage;
                     entity.setHardenedArmorDamaged(hit, (armorThreshold % 2) > 0);
                     entity.setArmor((armorThreshold / 2) + (armorThreshold % 2), hit);
-                    // Halve damage for hardened armor here so PSRs work correctly
-                    damage = damage / 2;
+                    // Only the full pips removed count toward the 20-damage PSR (Core p.201; TO:AUE p.93)
+                    damage = armorBefore - entity.getArmor(hit);
                 } else {
                     entity.setArmor(entity.getArmor(hit) - damage, hit);
                 }
@@ -3512,12 +3747,6 @@ public class TWDamageManager implements IDamageManager {
                 // armorThreshold
                 if ((entity instanceof Mek) && (damage > 0)) {
                     ((Mek) entity).setArmorDamagedThisTurn(hit.getLocation(), true);
-                }
-
-                // if the armor is hardened, any penetrating crits are
-                // rolled at -2
-                if (hardenedArmor) {
-                    mods.critBonus = critBonus - 2;
                 }
 
                 // We should only record the applied damage, although original and tmpDamageHold
@@ -3547,23 +3776,21 @@ public class TWDamageManager implements IDamageManager {
             } else {
                 // damage goes on to internal
                 int absorbed = Math.max(entity.getArmor(hit), 0);
-                if (hardenedArmor &&
-                      (hit.getGeneralDamageType() != HitData.DAMAGE_ARMOR_PIERCING) &&
-                      (hit.getGeneralDamageType() != HitData.DAMAGE_ARMOR_PIERCING_MISSILE)) {
+                int pipsRemoved = absorbed;
+                if (hardenedAbsorbsTwoPerPip) {
                     absorbed = (absorbed * 2) - ((entity.isHardenedArmorDamaged(hit)) ? 1 : 0);
                 }
-                if (reflectiveArmor && (hit.getGeneralDamageType() == HitData.DAMAGE_PHYSICAL) && !isBattleArmor) {
+                if (reflectiveArmor && (hit.getGeneralDamageType() == HitDamageType.DAMAGE_PHYSICAL || hit.getGeneralDamageType() == HitDamageType.DAMAGE_PHYSICAL_NONATTACK)
+                      && !isBattleArmor) {
                     absorbed = (int) Math.ceil(absorbed / 2.0);
                     damage = tmpDamageHold;
                     tmpDamageHold = 0;
                 }
                 entity.setArmor(IArmorState.ARMOR_DESTROYED, hit);
-                if (tmpDamageHold >= 0) {
-                    entity.damageThisPhase += 2 * absorbed;
-                } else {
-                    entity.damageThisPhase += absorbed;
-                }
-                damage -= absorbed;
+                // Only the armor pips removed count toward the 20-damage PSR, for armor that absorbs two points per
+                // pip as for any other (Core p.201; TO:AUE p.93)
+                entity.damageThisPhase += pipsRemoved;
+                damage = absorbsTwoPerPip ? (tmpDamageHold - (2 * absorbed)) : (damage - absorbed);
                 report = new Report(6090);
                 report.subject = entityId;
                 report.indent(3);
@@ -3605,6 +3832,29 @@ public class TWDamageManager implements IDamageManager {
         return damage;
     }
 
+    // Get the friendly name for armors
+    public String getArmorFriendlyName(ModsInfo mods) {
+        if (mods.reflectiveArmor) {
+            return ArmorType.getArmorTypeName(ArmorType.T_ARMOR_REFLECTIVE);
+        }
+        if (mods.ballisticArmor) {
+            return ArmorType.getArmorTypeName(ArmorType.T_ARMOR_BALLISTIC_REINFORCED);
+        }
+        if (mods.hardenedArmor) {
+            return ArmorType.getArmorTypeName(ArmorType.T_ARMOR_HARDENED);
+        }
+        if (mods.abaArmor) {
+            return ArmorType.getArmorTypeName(ArmorType.T_ARMOR_ANTI_PENETRATIVE_ABLATION);
+        }
+        if (mods.ferroLamellorArmor) {
+            return ArmorType.getArmorTypeName(ArmorType.T_ARMOR_FERRO_LAMELLOR);
+        }
+        if (mods.reactiveArmor) {
+            return ArmorType.getArmorTypeName(ArmorType.T_ARMOR_REACTIVE);
+        }
+        return "";
+    }
+
     /**
      * Record-type class that various methods pass around and modify
      */
@@ -3624,10 +3874,18 @@ public class TWDamageManager implements IDamageManager {
         public boolean tookInternalDamage = false;
         public int critBonus = 0;
         public int crits = 0;
+        /** Number of critical checks from the hit location table, before any structure damage */
+        public int locationCrits = 0;
+        /** Modifier to a location critical check from the armor struck */
+        public int locationCritModifier = 0;
         public int specCrits = 0;
         public int damageOriginal = 0;
-        // PLAYTEST3 add armor types
         public boolean heatArmor = false;
         public boolean abaArmor = false;
+
+        private void clearCriticalChecks() {
+            crits = 0;
+            locationCrits = 0;
+        }
     }
 }

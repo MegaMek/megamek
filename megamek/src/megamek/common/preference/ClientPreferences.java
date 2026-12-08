@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2005 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2005-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2005-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -43,10 +43,9 @@ import java.io.PrintWriter;
 import java.util.Locale;
 import java.util.Objects;
 
+import jakarta.annotation.Nullable;
 import megamek.MMConstants;
-import megamek.common.Configuration;
 import megamek.common.moves.MovePath;
-import megamek.common.util.fileUtils.MegaMekFile;
 import megamek.logging.MMLogger;
 
 public class ClientPreferences extends PreferenceStoreProxy {
@@ -60,8 +59,6 @@ public class ClientPreferences extends PreferenceStoreProxy {
     public static final String LAST_SERVER_PORT = "LastServerPort";
     public static final String LOCALE = "Locale";
     public static final String MAP_TILESET = "MapTileset";
-    public static final String MINIMAP_THEME = "MinimapTheme";
-    public static final String STRATEGIC_VIEW_THEME = "StrategicViewTheme";
     public static final String MAX_PATHFINDER_TIME = "MaxPathfinderTime";
     public static final String DATA_DIRECTORY = "DataDirectory";
     public static final String LOG_DIRECTORY = "LogDirectory";
@@ -69,6 +66,10 @@ public class ClientPreferences extends PreferenceStoreProxy {
     public static final String MEK_HIT_LOC_LOG = "MekHitLocLog";
     public static final String MEMORY_DUMP_ON = "MemoryDumpOn";
     public static final String DEBUG_OUTPUT_ON = "DebugOutputOn";
+    // Silent (no UI) diagnostic flag for the Force Generator: when true, ratGenerator writes the
+    // forcegen_weights.csv / forcegen_warships.csv tuning files. Off by default; set by hand in
+    // the mmconf client settings.
+    public static final String FORCE_GENERATOR_DIAGNOSTICS = "ForceGeneratorDiagnostics";
     public static final String GAME_LOG_KEEP = "KeepGameLog";
     public static final String GAME_LOG_FILENAME = "GameLogFilename";
     public static final String AUTO_RESOLVE_GAME_LOG_FILENAME = "AutoResolveGameLogFilename";
@@ -76,6 +77,15 @@ public class ClientPreferences extends PreferenceStoreProxy {
     public static final String DATA_LOGGING = "GameDatasetLogging";
     public static final String STAMP_FORMAT = "StampFormat";
     public static final String SHOW_UNIT_ID = "ShowUnitId";
+    /**
+     * Whether the lobby unit list shows unit IDs. Separate from {@link #SHOW_UNIT_ID}, which also adds the ID to every
+     * unit name in reports, the game log and tooltips: players need the IDs in the lobby to set bot targets (#9173),
+     * without every report changing.
+     */
+    public static final String LOBBY_SHOW_UNIT_ID = "LobbyShowUnitId";
+    public static final String LOBBY_SHOW_FORMATION_COLUMN = "LobbyShowFormationColumn";
+    public static final String LOBBY_GROUP_BY_FORMATION = "LobbyGroupByFormation";
+    public static final String USE_CASPAR = "UseCASPAR";
     public static final String UNIT_START_CHAR = "UnitStartChar";
     public static final String DEFAULT_AUTO_EJECT_DISABLED = "DefaultAutoejectDisabled";
     public static final String USE_AVERAGE_SKILLS = "UseAverageSkills";
@@ -90,12 +100,28 @@ public class ClientPreferences extends PreferenceStoreProxy {
     public static final String MAP_WIDTH = "MapWidth";
     public static final String MAP_HEIGHT = "MapHeight";
     public static final String REPORT_KEYWORDS = "ReportKeywords";
-    private static final String REPORT_KEYWORDS_DEFAULTS = "Needs\nRolls\nTakes\nHit\nFalls\nSkill Roll\nPilot "
-          + "Skill\nPhase\nDestroyed\nDamage";
+    private static final String REPORT_KEYWORDS_DEFAULTS = """
+          Needs
+          Rolls
+          Takes
+          Hit
+          Falls
+          Skill Roll
+          Pilot \
+          Skill
+          Phase
+          Destroyed
+          Damage""";
     public static final String REPORT_FILTER_KEYWORDS = "ReportFilterKeywords";
     private static final String REPORT_FILTER_KEYWORDS_DEFAULTS = "Fire Hit Damage\nHit Damage";
     public static final String IP_ADDRESSES_IN_CHAT = "IPAddressesInChat";
     public static final String SPRITES_ONLY = "SpritesOnly";
+    /**
+     * Whether unit readouts and TRO views show the narrative fluff text (overview, capabilities, deployment and
+     * history). When off, MegaMekLab also hides its Fluff tab. Shared by the suite through the common client settings
+     * file.
+     */
+    public static final String SHOW_UNIT_FLUFF_TEXT = "ShowUnitFluffText";
     public static final String ENABLE_EXPERIMENTAL_BOT_FEATURES = "EnableExperimentalBotFeatures";
     public static final String NAG_ASK_FOR_VICTORY_LIST = "AskForVictoryList";
     public static final String SHOW_AUTO_RESOLVE_PANEL = "ShowAutoResolvePanel";
@@ -106,6 +132,8 @@ public class ClientPreferences extends PreferenceStoreProxy {
      * A user-specified directory, typically outside the MM directory, where content may be loaded from.
      */
     public static final String USER_DIR = "UserDir";
+    /** System property that overrides {@link #USER_DIR} for one run without changing the saved preference. */
+    public static final String USER_DIR_PROPERTY = "megamek.userDir";
 
     public static final String MML_PATH = "MmlPath";
 
@@ -118,8 +146,6 @@ public class ClientPreferences extends PreferenceStoreProxy {
         store.setDefault(LAST_CONNECT_PORT, MMConstants.DEFAULT_PORT);
         store.setDefault(LAST_SERVER_PORT, MMConstants.DEFAULT_PORT);
         store.setDefault(MAP_TILESET, "saxarba.tileset");
-        store.setDefault(MINIMAP_THEME, "default.theme");
-        store.setDefault(STRATEGIC_VIEW_THEME, "gbc green.theme");
         store.setDefault(MAX_PATHFINDER_TIME, MovePath.DEFAULT_PATHFINDER_TIME_LIMIT);
         store.setDefault(DATA_DIRECTORY, "data");
         store.setDefault(LOG_DIRECTORY, "logs");
@@ -132,6 +158,7 @@ public class ClientPreferences extends PreferenceStoreProxy {
         store.setDefault(UNIT_START_CHAR, 'A');
         store.setDefault(GUI_NAME, "swing");
         store.setDefault(USE_AVERAGE_SKILLS, true);
+        store.setDefault(FORCE_GENERATOR_DIAGNOSTICS, false);
         store.setDefault(USE_GP_IN_UNIT_SELECTION, false);
         store.setDefault(GENERATE_NAMES, true);
         store.setDefault(PRINT_ENTITY_CHANGE, false);
@@ -145,6 +172,7 @@ public class ClientPreferences extends PreferenceStoreProxy {
         store.setDefault(REPORT_FILTER_KEYWORDS, REPORT_FILTER_KEYWORDS_DEFAULTS);
         store.setDefault(IP_ADDRESSES_IN_CHAT, false);
         store.setDefault(SPRITES_ONLY, false);
+        store.setDefault(SHOW_UNIT_FLUFF_TEXT, true);
         store.setDefault(ENABLE_EXPERIMENTAL_BOT_FEATURES, false);
         store.setDefault(USER_DIR, "");
         store.setDefault(MML_PATH, "");
@@ -152,6 +180,10 @@ public class ClientPreferences extends PreferenceStoreProxy {
         store.setDefault(DATA_LOGGING, true);
         store.setDefault(SHOW_AUTO_RESOLVE_PANEL, false);
         store.setDefault(STAMP_FILENAMES, false);
+        store.setDefault(USE_CASPAR, true);
+        store.setDefault(LOBBY_SHOW_UNIT_ID, true);
+        store.setDefault(LOBBY_SHOW_FORMATION_COLUMN, true);
+        store.setDefault(LOBBY_GROUP_BY_FORMATION, true);
         store.setDefault(FAVORITE_PRINCESS_BEHAVIOR_SETTING, DEFAULT_BEHAVIOR_DESCRIPTION);
         store.setDefault(LAST_SCENARIO, "");
 
@@ -213,6 +245,7 @@ public class ClientPreferences extends PreferenceStoreProxy {
         return store.getInt(MAX_PATHFINDER_TIME);
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public String getDataDirectory() {
         return store.getString(DATA_DIRECTORY);
     }
@@ -221,6 +254,7 @@ public class ClientPreferences extends PreferenceStoreProxy {
         return store.getString(LOG_DIRECTORY);
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public String getMekDirectory() {
         return store.getString(MEK_DIRECTORY);
     }
@@ -235,14 +269,17 @@ public class ClientPreferences extends PreferenceStoreProxy {
         return store.getString(METASERVER_NAME);
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public void setMetaServerName(String name) {
         store.setValue(METASERVER_NAME, name);
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public int getGoalPlayers() {
         return store.getInt(GOAL_PLAYERS);
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public void setGoalPlayers(int n) {
         store.setValue(GOAL_PLAYERS, n);
     }
@@ -271,6 +308,37 @@ public class ClientPreferences extends PreferenceStoreProxy {
         return store.getBoolean(SHOW_UNIT_ID);
     }
 
+    /**
+     * @return {@code true} when the lobby unit list shows unit IDs, which is the default
+     */
+    public boolean getLobbyShowUnitId() {
+        return store.getBoolean(LOBBY_SHOW_UNIT_ID);
+    }
+
+    /**
+     * @return {@code true} when the lobby unit list shows the Formation column, which is the default
+     */
+    public boolean getLobbyShowFormationColumn() {
+        return store.getBoolean(LOBBY_SHOW_FORMATION_COLUMN);
+    }
+
+    /**
+     * @return {@code true} when the lobby unit list keeps each formation together whatever the sort, which is the
+     *       default; {@code false} sorts the whole force as one list
+     */
+    public boolean getLobbyGroupByFormation() {
+        return store.getBoolean(LOBBY_GROUP_BY_FORMATION);
+    }
+
+    /**
+     * @return {@code true} if the CASPAR bot is offered as a selectable AI. This defaults to {@code true} and is
+     *       not shown in any settings UI; hide it by hand-adding
+     *       {@code <preference name="UseCASPAR" value="false"/>} to clientsettings.xml.
+     */
+    public boolean getUseCASPAR() {
+        return store.getBoolean(USE_CASPAR);
+    }
+
     public char getUnitStartChar() {
         return (char) store.getInt(UNIT_START_CHAR);
     }
@@ -285,6 +353,11 @@ public class ClientPreferences extends PreferenceStoreProxy {
 
     public boolean debugOutputOn() {
         return store.getBoolean(DEBUG_OUTPUT_ON);
+    }
+
+    /** @return whether the Force Generator should write its diagnostic CSV tuning files. */
+    public boolean getForceGeneratorDiagnostics() {
+        return store.getBoolean(FORCE_GENERATOR_DIAGNOSTICS);
     }
 
     public void setDefaultAutoEjectDisabled(boolean state) {
@@ -323,6 +396,7 @@ public class ClientPreferences extends PreferenceStoreProxy {
         store.setValue(LAST_SERVER_PASS, serverPass);
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public void setLastServerPort(int port) {
         store.setValue(LAST_SERVER_PORT, port);
     }
@@ -343,6 +417,7 @@ public class ClientPreferences extends PreferenceStoreProxy {
         store.setValue(AUTO_RESOLVE_GAME_LOG_FILENAME, name);
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public void setPrintEntityChange(boolean print) {
         store.setValue(PRINT_ENTITY_CHANGE, print);
     }
@@ -363,14 +438,37 @@ public class ClientPreferences extends PreferenceStoreProxy {
         store.setValue(SHOW_UNIT_ID, state);
     }
 
+    /**
+     * @param state {@code true} to show unit IDs in the lobby unit list
+     */
+    public void setLobbyShowUnitId(boolean state) {
+        store.setValue(LOBBY_SHOW_UNIT_ID, state);
+    }
+
+    /**
+     * @param state {@code true} to show the Formation column in the lobby unit list
+     */
+    public void setLobbyShowFormationColumn(boolean state) {
+        store.setValue(LOBBY_SHOW_FORMATION_COLUMN, state);
+    }
+
+    /**
+     * @param state {@code true} to keep each formation together in the lobby unit list whatever the sort
+     */
+    public void setLobbyGroupByFormation(boolean state) {
+        store.setValue(LOBBY_GROUP_BY_FORMATION, state);
+    }
+
     public void setUnitStartChar(char c) {
         store.setValue(UNIT_START_CHAR, c);
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public String getGUIName() {
         return store.getString(GUI_NAME);
     }
 
+    @Deprecated(since = "0.51.0", forRemoval = true)
     public void setGUIName(String guiName) {
         store.setValue(GUI_NAME, guiName);
     }
@@ -407,31 +505,25 @@ public class ClientPreferences extends PreferenceStoreProxy {
         store.setValue(SPRITES_ONLY, value);
     }
 
+    /**
+     * @return {@code true} if unit readouts and TRO views should show the narrative fluff text
+     *
+     * @see #SHOW_UNIT_FLUFF_TEXT
+     */
+    public boolean getShowUnitFluffText() {
+        return store.getBoolean(SHOW_UNIT_FLUFF_TEXT);
+    }
+
+    public void setShowUnitFluffText(boolean value) {
+        store.setValue(SHOW_UNIT_FLUFF_TEXT, value);
+    }
+
     public void setEnableExperimentalBotFeatures(boolean value) {
         store.setValue(ENABLE_EXPERIMENTAL_BOT_FEATURES, value);
     }
 
     public boolean getEnableExperimentalBotFeatures() {
         return store.getBoolean(ENABLE_EXPERIMENTAL_BOT_FEATURES);
-    }
-
-    public void setStrategicViewTheme(String theme) {
-        store.setValue(STRATEGIC_VIEW_THEME, theme);
-    }
-
-    public File getStrategicViewTheme() {
-        return new MegaMekFile(Configuration.minimapThemesDir(), store.getString(STRATEGIC_VIEW_THEME)).getFile();
-    }
-
-    public void setMinimapTheme(String theme) {
-        if (theme == null) {
-            return;
-        }
-        store.setValue(MINIMAP_THEME, theme);
-    }
-
-    public File getMinimapTheme() {
-        return new MegaMekFile(Configuration.minimapThemesDir(), store.getString(MINIMAP_THEME)).getFile();
     }
 
     protected Locale locale = null;
@@ -495,18 +587,57 @@ public class ClientPreferences extends PreferenceStoreProxy {
     }
 
     /**
-     * @return The absolute user directory path (usually outside of MM). Does not end in a slash or backslash.
+     * @return The absolute user directory path (usually outside of MM). Does not end in a slash or backslash unless it
+     *       is a filesystem root such as {@code /} or {@code C:\}. When the
+     *       {@link #USER_DIR_PROPERTY} system property is set (for example by the MegaMek Launcher), it takes precedence
+     *       over the saved preference for this run.
      */
     public String getUserDir() {
-        return store.getString(USER_DIR);
+        String override = userDirOverride();
+        return (override != null) ? override : store.getString(USER_DIR);
+    }
+
+    /**
+     * @return {@code true} when the user directory comes from the {@link #USER_DIR_PROPERTY} system property for this
+     *       run, so the saved preference is not in effect; {@code false} otherwise
+     */
+    public boolean isUserDirOverridden() {
+        return userDirOverride() != null;
     }
 
     public void setUserDir(String userDir) {
-        // remove directory separators at the end
-        while (!userDir.isBlank() && (userDir.endsWith("/") || userDir.endsWith("\\"))) {
-            userDir = userDir.substring(0, userDir.length() - 1);
+        userDir = stripTrailingSeparators(userDir);
+        // Never persist the launch-time override as the user's own saved preference
+        if (userDir.equals(userDirOverride())) {
+            return;
         }
         store.setValue(USER_DIR, userDir);
+    }
+
+    /**
+     * @return the user directory set by the {@link #USER_DIR_PROPERTY} system property for this run, or {@code null}
+     *       when the property is not set or blank
+     */
+    static @Nullable String userDirOverride() {
+        String value = System.getProperty(USER_DIR_PROPERTY);
+        if ((value == null) || value.isBlank()) {
+            return null;
+        }
+        return stripTrailingSeparators(value.strip());
+    }
+
+    static String stripTrailingSeparators(String directory) {
+        while (!directory.isBlank() && (directory.endsWith("/") || directory.endsWith("\\"))
+              && !isFilesystemRoot(directory)) {
+            directory = directory.substring(0, directory.length() - 1);
+        }
+        return directory;
+    }
+
+    /** Roots keep their separator: {@code /} and {@code C:\} differ from an empty or drive-relative path. */
+    private static boolean isFilesystemRoot(String directory) {
+        return directory.equals("/") || directory.equals("\\")
+              || directory.matches("[A-Za-z]:[/\\\\]");
     }
 
     public String getMmlPath() {

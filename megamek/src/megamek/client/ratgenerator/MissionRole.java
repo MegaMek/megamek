@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2005 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2016-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2016-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -36,6 +36,7 @@ package megamek.client.ratgenerator;
 import java.util.Collection;
 import java.util.HashSet;
 
+import megamek.common.loaders.MekSummary;
 import megamek.common.units.EntityMovementMode;
 import megamek.common.units.EntityWeightClass;
 import megamek.common.units.UnitType;
@@ -49,11 +50,17 @@ public enum MissionRole {
     /* General combat roles */
     RECON, RAIDER, INCENDIARY, EW_SUPPORT, ARTILLERY, MISSILE_ARTILLERY, APC, TRAINING, COMMAND,
     /* Non-combat roles */
-    CARGO, SUPPORT, CIVILIAN,
+    CARGO, SUPPORT, CIVILIAN, RECOVERY,
     /* Ground forces */
     FIRE_SUPPORT, SR_FIRE_SUPPORT, URBAN, SPOTTER, ANTI_AIRCRAFT, ANTI_INFANTRY, INF_SUPPORT, CAVALRY,
     /* Specialized ground support roles */
     SPECOPS, ENGINEER, MINESWEEPER, MINELAYER,
+    /*
+     * Combat engineer specializations. These are additive facets layered on top of ENGINEER: a unit that carries the
+     * capability keeps the umbrella ENGINEER role and gains the matching facet, in the same way MINESWEEPER/MINELAYER
+     * already coexist with ENGINEER.
+     */
+    BRIDGE_LAYER, DEMOLITION, FIREFIGHTER, FIELDWORKS,
     /* ASF roles */
     BOMBER, ESCORT, INTERCEPTOR, GROUND_SUPPORT,
     /* DropShip roles */
@@ -68,7 +75,15 @@ public enum MissionRole {
     /* allows artillery but does not filter out all other roles */
     MIXED_ARTILLERY,
     /* Roles for advanced buildings and mobile structures */
-    GENERATOR, CONTROL;
+    GENERATOR, CONTROL,
+    /*
+     * Drones and the units built to carry and control them. Never generated unless drones are asked for. Derived from
+     * drone equipment in ModelRecord, and may also be tagged in the year files.
+     */
+    DRONE;
+
+    /** Walking MP an untagged heavy Mek needs to fill a recon slot; the Recon Lance needs Walk 5+ (CO p. 65). */
+    private static final int FAST_HEAVY_RECON_MIN_WALK = 5;
 
     /**
      * Identifies if a role applies to a given unit type
@@ -239,8 +254,9 @@ public enum MissionRole {
                   unitType == UnitType.NAVAL ||
                   unitType == UnitType.CONV_FIGHTER;
 
-            // ENGINEER applies to Meks, ground vehicles, and conventional infantry
-            case ENGINEER -> unitType == UnitType.MEK ||
+            // ENGINEER and its specializations (bridging, demolition, firefighting, fieldworks)
+            // apply to Meks, ground vehicles, and conventional infantry
+            case ENGINEER, BRIDGE_LAYER, DEMOLITION, FIREFIGHTER, FIELDWORKS -> unitType == UnitType.MEK ||
                   unitType == UnitType.TANK ||
                   unitType == UnitType.INFANTRY;
 
@@ -280,12 +296,20 @@ public enum MissionRole {
                   unitType == UnitType.ADVANCED_BUILDING ||
                   unitType == UnitType.MOBILE_STRUCTURE;
 
+            // RECOVERY applies to ground vehicles. Recovering a downed Mek needs a winch and a hull to
+            // drag it with, which is a combination only combat and support vehicles carry.
+            case RECOVERY -> unitType == UnitType.TANK;
+
             // GENERATOR applies to advanced buildings which power other advanced
             // buildings
             case GENERATOR -> unitType == UnitType.ADVANCED_BUILDING;
 
             // CONTROL applies to advanced buildings which represent basic control centers
             case CONTROL -> unitType == UnitType.ADVANCED_BUILDING;
+
+            // DRONE applies to any unit type: drones and drone carriers come as vehicles, Meks, fighters and
+            // DropShips
+            case DRONE -> true;
         };
     }
 
@@ -309,6 +333,9 @@ public enum MissionRole {
         if (desiredRoles == null) {
             desiredRoles = new HashSet<>();
         }
+        if (isUnrequestedDrone(desiredRoles, mRec)) {
+            return null;
+        }
         double[] avAdj = new double[5];
         for (int i = 0; i < avAdj.length; i++) {
             avAdj[i] = (i + 1) * strictness / 3.0;
@@ -331,9 +358,9 @@ public enum MissionRole {
 
                     // Calling for recon units will exclude non-combat and civilian units.
                     // EW_SUPPORT, SPECOPS, and SPOTTER roles ARE included at a lower priority.
-                    // Additional fast VTOL, hovercraft, and light Mek/ProtoMek units may also
-                    // be included if they do not explicitly have the role. All other units are
-                    // excluded.
+                    // Additional fast VTOL, hovercraft, light/medium Mek/ProtoMek and heavy Mek
+                    // units may also be included if they do not explicitly have the role. All
+                    // other units are excluded.
                     case RECON:
                         if (isSpecialized(desiredRoles, mRec)) {
                             return null;
@@ -351,6 +378,8 @@ public enum MissionRole {
                                     mRec.getWeightClass() == EntityWeightClass.WEIGHT_MEDIUM)
                               &&
                               (mRec.getSpeed() >= 6)) {
+                            avRating = Math.max(avRating - strong_adjust, 1.0);
+                        } else if (isFastHeavyMek(mRec)) {
                             avRating = Math.max(avRating - strong_adjust, 1.0);
                         } else if (mRec.getUnitType() == UnitType.VTOL ||
                               mRec.getMovementMode() == EntityMovementMode.HOVER) {
@@ -391,21 +420,31 @@ public enum MissionRole {
                     // COMMAND units may be specialized in other roles. Units with C3 master
                     // equipment take priority, while others without the role or equipment are
                     // reduced in priority.
+                    // Command Meks will always be combat units unless specifically called
+                    // for with the SUPPORT role. Other unit types may mix SUPPORT and combat
+                    // roles due to construction under both combat and support vehicle rules.
                     case COMMAND:
                         if (mRec.getRoles().contains(CIVILIAN) &&
                               !desiredRoles.contains(CIVILIAN)) {
                             return null;
                         }
                         if (mRec.getRoles().contains(COMMAND)) {
-                            avRating += medium_adjust;
+                            avRating += max_adjust;
+                        } else {
+                            avRating -= strong_adjust;
+                        }
+                        if (mRec.unitType == UnitType.MEK) {
+                            if (mRec.getRoles().contains(SUPPORT) &&
+                                  !desiredRoles.contains(SUPPORT)) {
+                                return null;
+                            }
                         }
                         if ((ModelRecord.NETWORK_COMPANY_COMMAND & mRec.getNetworkMask()) != 0) {
                             avRating += light_adjust;
                         } else if ((ModelRecord.NETWORK_C3_MASTER & mRec.getNetworkMask()) != 0) {
                             avRating += min_adjust;
-                        } else {
-                            avRating -= strong_adjust;
                         }
+
                         break;
 
                     // Calling for FIRE_SUPPORT prioritizes units with a significant percentage of
@@ -694,7 +733,7 @@ public enum MissionRole {
                               mRec.getUnitType() == UnitType.PROTOMEK)) {
                             if (mRec.getWeightClass() == EntityWeightClass.WEIGHT_MEDIUM &&
                                   mRec.getSpeed() >= 6) {
-                                avRating -= Math.max(avRating - strong_adjust, 1.0);
+                                avRating = Math.max(avRating - strong_adjust, 1.0);
                             } else if (mRec.getWeightClass() == EntityWeightClass.WEIGHT_HEAVY &&
                                   mRec.getSpeed() >= 5) {
                                 avRating = Math.max(avRating - strong_adjust, 1.0);
@@ -1120,6 +1159,23 @@ public enum MissionRole {
                         }
                         break;
 
+                    // Calling for a combat engineer specialization (bridging, demolition,
+                    // firefighting, or fieldworks) only returns units that carry the specific
+                    // capability, in the same manner as MINESWEEPER/MINELAYER. Non-combat
+                    // civilian units are excluded unless specifically requested.
+                    case BRIDGE_LAYER:
+                    case DEMOLITION:
+                    case FIREFIGHTER:
+                    case FIELDWORKS:
+                        if (mRec.getRoles().contains(CIVILIAN) &&
+                              !desiredRoles.contains(CIVILIAN)) {
+                            return null;
+                        }
+                        if (!mRec.getRoles().contains(role)) {
+                            return null;
+                        }
+                        break;
+
                     // Calling for SUPPORT non-combat units may include units with the APC,
                     // CIVILIAN, CARGO, or ENGINEER roles at a lower priority. This should filter
                     // out all combat units, although some of the selected units may have weapons.
@@ -1161,6 +1217,26 @@ public enum MissionRole {
                             return null;
                         }
                         if (!mRec.getRoles().contains(CARGO)) {
+                            return null;
+                        }
+                        break;
+
+                    // Calling for DRONE only returns drones and drone carriers.
+                    case DRONE:
+                        if (!mRec.getRoles().contains(DRONE)) {
+                            return null;
+                        }
+                        break;
+
+                    // Calling for RECOVERY only returns units that recover downed units, in the same
+                    // manner as MINESWEEPER/MINELAYER. Without this a request for recovery falls back on
+                    // the cargo haulers these vehicles share their other roles with.
+                    case RECOVERY:
+                        if (mRec.getRoles().contains(CIVILIAN) &&
+                              !desiredRoles.contains(CIVILIAN)) {
+                            return null;
+                        }
+                        if (!mRec.getRoles().contains(RECOVERY)) {
                             return null;
                         }
                         break;
@@ -1229,6 +1305,45 @@ public enum MissionRole {
     }
 
     /**
+     * Whether an untagged unit is a heavy Mek fast enough to fill a recon slot. Without this, a recon formation limited
+     * to heavy and assault weights could only draw the few heavy and assault Meks tagged for recon, and for some
+     * factions and eras that is a single model (MegaMek/mekhq#11219: Mercenary lances of four Charger CGR-1A1s in
+     * 3000). The threshold is the Recon Lance's own Walk 5+ requirement, so a unit that passes here can also satisfy
+     * the formation. Walking MP is used rather than {@link ModelRecord#getSpeed()}, which counts jumping.
+     *
+     * @param modelRecord the unit to check
+     *
+     * @return {@code true} for a heavy Mek with Walk {@value #FAST_HEAVY_RECON_MIN_WALK} or more
+     */
+    private static boolean isFastHeavyMek(ModelRecord modelRecord) {
+        if (modelRecord.getUnitType() != UnitType.MEK) {
+            return false;
+        }
+        if (modelRecord.getWeightClass() != EntityWeightClass.WEIGHT_HEAVY) {
+            return false;
+        }
+        MekSummary mekSummary = modelRecord.getMekSummary();
+        return (mekSummary != null) && (mekSummary.getWalkMp() >= FAST_HEAVY_RECON_MIN_WALK);
+    }
+
+    /**
+     * Whether a unit is a drone or drone carrier that was not asked for. Such units are never generated: a carrier
+     * arrives without its drones, and the drones on their own do nothing a combat force wants. A heavy recon vehicle
+     * lance built four Hi-Scout Drone Carriers (MegaMek/mekhq#11219). Asking for the {@link #DRONE} role still returns
+     * them, for a ruleset that wants a drone formation on purpose.
+     *
+     * @param desiredRoles the roles asked for; empty for general use
+     * @param modelRecord  the unit to check
+     *
+     * @return {@code true} if the unit carries the drone role and drones were not asked for
+     */
+    private static boolean isUnrequestedDrone(Collection<MissionRole> desiredRoles, ModelRecord modelRecord) {
+        boolean isDroneUnit = modelRecord.getRoles().contains(DRONE);
+        boolean wereDronesRequested = desiredRoles.contains(DRONE);
+        return isDroneUnit && !wereDronesRequested;
+    }
+
+    /**
      * Specialized units are those which are not intended to see direct combat. This includes non-combat military units,
      * civilian units, and units only intended to provide long distance artillery fire.
      *
@@ -1293,6 +1408,7 @@ public enum MissionRole {
             case "apc" -> APC;
             case "specops" -> SPECOPS;
             case "cargo" -> CARGO;
+            case "recovery" -> RECOVERY;
             case "support" -> SUPPORT;
             case "bomber" -> BOMBER;
             case "escort" -> ESCORT;
@@ -1315,6 +1431,10 @@ public enum MissionRole {
             case "cruiser" -> CRUISER;
             case "battleship" -> BATTLESHIP;
             case "engineer" -> ENGINEER;
+            case "bridge layer", "bridge" -> BRIDGE_LAYER;
+            case "demolition" -> DEMOLITION;
+            case "firefighter", "firefighting" -> FIREFIGHTER;
+            case "fieldworks", "trench" -> FIELDWORKS;
             case "marine" -> MARINE;
             case "mountaineer" -> MOUNTAINEER;
             case "xct" -> XCT;
@@ -1329,6 +1449,7 @@ public enum MissionRole {
             case "minelayer" -> MINELAYER;
             case "generator" -> GENERATOR;
             case "control" -> CONTROL;
+            case "drone" -> DRONE;
             default -> null;
         };
     }

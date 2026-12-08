@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2000-2003 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2003-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2003-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -37,7 +37,8 @@ package megamek.common.units;
 import java.io.Serializable;
 import java.util.Map;
 
-import megamek.common.annotations.Nullable;
+import jakarta.annotation.Nullable;
+import megamek.common.HexTarget;
 import megamek.common.board.BoardLocation;
 import megamek.common.board.Coords;
 import megamek.common.equipment.GunEmplacement;
@@ -47,10 +48,8 @@ public interface Targetable extends InGameObject, Serializable {
     int TYPE_ENTITY = 0;
     int TYPE_HEX_CLEAR = 1;
     int TYPE_HEX_IGNITE = 2;
-    int TYPE_HEX_TAG = 19;
     int TYPE_BUILDING = 3;
     int TYPE_BLDG_IGNITE = 4;
-    int TYPE_BLDG_TAG = 20;
     int TYPE_MINEFIELD_CLEAR = 5;
     int TYPE_MINEFIELD_DELIVER = 6;
     int TYPE_HEX_ARTILLERY = 7;
@@ -63,6 +62,9 @@ public interface Targetable extends InGameObject, Serializable {
     int TYPE_FUEL_TANK_IGNITE = 16;
     int TYPE_HEX_SCREEN = 17;
     int TYPE_HEX_AERO_BOMB = 18;
+    int TYPE_HEX_TAG = 19;
+    int TYPE_BLDG_TAG = 20;
+    int TYPE_SATURATION = 21;
 
     int getTargetType();
 
@@ -196,6 +198,17 @@ public interface Targetable extends InGameObject, Serializable {
         }
 
         return first.getPosition().equals(second.getPosition());
+    }
+
+    /** Whether two attacks or spot orders refer to the same unit, building hex, or terrain hex. */
+    static boolean isSameTarget(@Nullable Targetable first, @Nullable Targetable second) {
+        if ((first == null) || (second == null) || (first.getId() != second.getId())) {
+            return false;
+        }
+        // A location ID includes the board, but a hex and a building there share the ID. An entity can also have it.
+        return (first.getTargetType() == second.getTargetType())
+              || ((first instanceof HexTarget) && (second instanceof HexTarget))
+              || ((first instanceof BuildingTarget) && (second instanceof BuildingTarget));
     }
 
 

@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2005 - Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2007-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2007-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -45,6 +45,8 @@ import megamek.common.ToHitData;
 import megamek.common.actions.WeaponAttackAction;
 import megamek.common.battleArmor.BattleArmor;
 import megamek.common.compute.Compute;
+import megamek.common.equipment.MiscType;
+import megamek.common.equipment.Mounted;
 import megamek.common.equipment.WeaponMounted;
 import megamek.common.game.Game;
 import megamek.common.loaders.EntityLoadingException;
@@ -68,11 +70,16 @@ public class PulseLaserWeaponHandler extends EnergyWeaponHandler {
         }
 
         WeaponMounted laser = weaponAttackAction.getEntity(game).getWeapon(weaponAttackAction.getWeaponId());
+        Mounted<?> pulseModule = laser.getEnhancement(MiscType.F_RISC_LASER_PULSE_MODULE);
 
         if ((roll.getIntValue() == 2) && laser.curMode().getName().startsWith("Pulse")) {
-            vPhaseReport.addAll(gameManager.explodeEquipment(laser.getEntity(),
-                  laser.getLocation(),
-                  laser.getLinkedBy()));
+            // The RISC Laser Pulse Module explodes on a 2. Edge may reroll the malfunction check.
+            int edgeReroll = rerollRiscMalfunctionWithEdge(attackingEntity, subjectId, vPhaseReport);
+            if (riscStillMalfunctions(edgeReroll, 2)) {
+                vPhaseReport.addAll(gameManager.explodeEquipment(laser.getEntity(),
+                      laser.getLocation(),
+                      pulseModule));
+            }
         }
         return false;
     }
@@ -113,8 +120,8 @@ public class PulseLaserWeaponHandler extends EnergyWeaponHandler {
 
         if (target.isConventionalInfantry()) {
             toReturn = Compute.directBlowInfantryDamage(toReturn,
-                  bDirect ? toHit.getMoS() / 3 : 0,
-                  weaponType.getInfantryDamageClass(),
+                  getInfantryDamageClassShift(),
+                  resolveInfantryDamageClass(weaponType.getInfantryDamageClass()),
                   ((Infantry) target).isMechanized(),
                   toHit.getThruBldg() != null, attackingEntity.getId(), calcDmgPerHitReport);
         } else if (bDirect) {

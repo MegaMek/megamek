@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2002-2004 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2018-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2018-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -49,13 +49,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import jakarta.annotation.Nullable;
 import megamek.client.ui.clientGUI.GUIPreferences;
 import megamek.client.ui.clientGUI.boardview.BoardView;
 import megamek.client.ui.tileset.MekTileset.MekEntry;
 import megamek.client.ui.util.EntityWreckHelper;
 import megamek.client.ui.util.RotateFilter;
-import megamek.common.*;
-import megamek.common.annotations.Nullable;
+import megamek.common.Configuration;
+import megamek.common.Hex;
+import megamek.common.Player;
+import megamek.common.battlefieldSupport.BattlefieldSupportAsset;
 import megamek.common.equipment.Minefield;
 import megamek.common.game.Game;
 import megamek.common.game.IGame;
@@ -159,6 +162,18 @@ public class TilesetManager implements IPreferenceChangeListener {
         }
         PreferenceManager.getClientPreferences().addPreferenceChangeListener(this);
         GUIPreferences.getInstance().addPreferenceChangeListener(this);
+    }
+
+    /**
+     * Stops listening to the shared preference stores. Call this when the owner of this manager is torn down.
+     *
+     * <p>Both preference stores live for the whole application, so while this manager stays registered with them it
+     * cannot be collected, and neither can the game and the image caches it holds. In MekHQ, which runs many battles in
+     * one session, every finished battle used to stay in memory this way (issue #9789).</p>
+     */
+    public void dispose() {
+        PreferenceManager.getClientPreferences().removePreferenceChangeListener(this);
+        GUIPreferences.getInstance().removePreferenceChangeListener(this);
     }
 
     /** React to changes in the settings. */
@@ -358,6 +373,19 @@ public class TilesetManager implements IPreferenceChangeListener {
     }
 
     /**
+     * The levels of a decorative terrain the tileset has images for, given the structure described, so a user can be
+     * offered the pictures that exist rather than a range of numbers that mostly draw nothing.
+     *
+     * @param structure    A hex holding the structure the images are wanted for
+     * @param fluffTerrain The decorative terrain to look for
+     *
+     * @return The levels the tileset has images for, in order
+     */
+    public List<Integer> definedFluffLevels(Hex structure, int fluffTerrain) {
+        return hexTileset.definedFluffLevels(structure, fluffTerrain);
+    }
+
+    /**
      * Return a list of superimposed images for the hex
      */
     public List<Image> supersFor(Hex hex) {
@@ -511,6 +539,7 @@ public class TilesetManager implements IPreferenceChangeListener {
      *
      * @param hex the hex to load
      */
+    @Deprecated(since = "0.51.0", forRemoval = true)
     private synchronized void loadHexImage(Hex hex) {
         hexTileset.assignMatch(hex);
     }
@@ -553,11 +582,11 @@ public class TilesetManager implements IPreferenceChangeListener {
 
         EntityImage entityImage = null;
 
-        // check if we have a duplicate image already loaded
+        // check if we have a duplicate image already loaded; compare the unmodified tileset image, as the base
+        // image gets replaced with a processed version when the facings are loaded (see EntityImage.loadFacings),
+        // and compare the damage level with the same calculation used when the EntityImage was created
         for (EntityImage onList : mekImageList) {
-            if ((onList.getBase() != null) && onList.getBase().equals(base)
-                  && onList.getCamouflage().equals(camouflage)
-                  && (onList.getDmgLvl() == entity.getDamageLevel(false))) {
+            if (hasSameImageCacheIdentity(onList, base, camouflage, entity)) {
                 entityImage = onList;
                 break;
             }
@@ -575,6 +604,13 @@ public class TilesetManager implements IPreferenceChangeListener {
         temp.add(entity.getId());
         temp.add(secondaryPos);
         mekImages.put(temp, entityImage);
+    }
+
+    static boolean hasSameImageCacheIdentity(EntityImage cached, Image base, Camouflage camouflage, Entity entity) {
+        return (cached.getTilesetBase() != null) && cached.getTilesetBase().equals(base)
+              && cached.getCamouflage().equals(camouflage)
+              && (cached.getDmgLvl() == EntityImage.calculateDamageLevel(entity))
+              && (cached.isAssetImage() == (entity instanceof BattlefieldSupportAsset));
     }
 
     /**

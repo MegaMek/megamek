@@ -1,7 +1,7 @@
 /*
  * Copyright (C) 2000-2004, 2006 Ben Mazur (bmazur@sev.org)
  * Copyright (C) 2013 Edward Cullen (eddy@obsessedcomputers.co.uk)
- * Copyright (C) 2015-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2015-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -52,6 +52,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.KeyStroke;
 
+import jakarta.annotation.Nullable;
 import megamek.client.event.MekDisplayEvent;
 import megamek.client.event.MekDisplayListener;
 import megamek.client.ui.Messages;
@@ -65,10 +66,10 @@ import megamek.client.ui.widget.BackGroundDrawer;
 import megamek.client.ui.widget.MekPanelTabStrip;
 import megamek.client.ui.widget.SkinXMLHandler;
 import megamek.client.ui.widget.UnitDisplaySkinSpecification;
+import megamek.client.ui.widget.picmap.LocationSelectListener;
 import megamek.client.ui.widget.picmap.PMUtil;
 import megamek.client.ui.widget.picmap.PicMap;
 import megamek.common.Configuration;
-import megamek.common.annotations.Nullable;
 import megamek.common.units.Entity;
 import megamek.common.util.fileUtils.MegaMekFile;
 import megamek.logging.MMLogger;
@@ -76,7 +77,7 @@ import megamek.logging.MMLogger;
 /**
  * Displays the info for a mek. This is also a sort of interface for special movement and firing actions.
  */
-public class UnitDisplayPanel extends JPanel {
+public class UnitDisplayPanel extends JPanel implements LocationSelectListener {
     private static final MMLogger logger = MMLogger.create(UnitDisplayPanel.class);
 
     // buttons & gizmos for top level
@@ -183,6 +184,8 @@ public class UnitDisplayPanel extends JPanel {
         mPan = new SummaryPanel(this);
         pPan = new PilotPanel(this);
         aPan = new ArmorPanel(clientgui != null ? clientgui.getClient().getGame() : null, this);
+        // fill the panel with the diagram instead of leaving it small in a large empty area
+        aPan.setFitToWindow(true);
         wPan = new WeaponPanel(this, clientgui != null ? clientgui.getClient() : null);
         sPan = new SystemPanel(this);
         ePan = new ExtraPanel(this);
@@ -559,6 +562,17 @@ public class UnitDisplayPanel extends JPanel {
     }
 
     /**
+     * Shows the location the user picked in the armor diagram, which for the unit display means switching to the
+     * Systems tab and selecting that location there.
+     *
+     * @param location the location that was selected
+     */
+    @Override
+    public void locationSelected(int location) {
+        showSpecificSystem(location);
+    }
+
+    /**
      * Used to force the display to the Systems tab, on a specific location
      *
      * @param loc the location to show
@@ -606,5 +620,13 @@ public class UnitDisplayPanel extends JPanel {
     @Nullable
     public ClientGUI getClientGUI() {
         return clientgui;
+    }
+
+    /**
+     * Releases the listeners this display's panels hold on application-wide objects. Call it when the display's
+     * owner is torn down, or the display and its game stay in memory (issue #9789).
+     */
+    public void dispose() {
+        wPan.dispose();
     }
 }

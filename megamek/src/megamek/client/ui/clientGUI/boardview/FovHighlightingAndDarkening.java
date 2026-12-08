@@ -42,12 +42,12 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
+import jakarta.annotation.Nullable;
 import megamek.client.ui.clientGUI.GUIPreferences;
 import megamek.client.ui.clientGUI.boardview.sprite.StepSprite;
 import megamek.common.ECMInfo;
 import megamek.common.Hex;
 import megamek.common.LosEffects;
-import megamek.common.annotations.Nullable;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
 import megamek.common.compute.Compute;
@@ -191,7 +191,7 @@ public class FovHighlightingAndDarkening {
                 boardView.drawHexBorder(boardGraph, p, selected_color, pad, lw);
             } else if (dist <= max_dist) {
                 LosEffects los = getCachedLosEffects(viewerPosition, c, boardView.getBoardId());
-                if (null != boardView.getSelectedEntity()) {
+                if (boardView.getSelectedEntity() != null){
                     if (los == null) {
                         los = LosEffects.calculateLOS(boardView.game, boardView.getSelectedEntity(), null);
                     }
@@ -285,7 +285,7 @@ public class FovHighlightingAndDarkening {
      */
     public @Nullable LosEffects getCachedLosEffects(Coords src, Coords dest, int boardId) {
         ArrayList<StepSprite> pathSprites = boardView.pathSprites;
-        StepSprite lastStepSprite = pathSprites.isEmpty() ? null : pathSprites.get(pathSprites.size() - 1);
+        StepSprite lastStepSprite = pathSprites.isEmpty() ? null : pathSprites.getLast();
         // let's check if cache should be cleared
         if ((cachedSelectedEntity != boardView.getSelectedEntity()) ||
               (cachedStepSprite != lastStepSprite) ||

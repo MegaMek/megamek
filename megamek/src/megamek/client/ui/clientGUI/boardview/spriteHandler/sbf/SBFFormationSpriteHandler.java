@@ -32,6 +32,7 @@
  */
 package megamek.client.ui.clientGUI.boardview.spriteHandler.sbf;
 
+import jakarta.annotation.Nullable;
 import megamek.client.SBFClient;
 import megamek.client.ui.clientGUI.AbstractClientGUI;
 import megamek.client.ui.clientGUI.boardview.BoardView;
@@ -39,7 +40,6 @@ import megamek.client.ui.clientGUI.boardview.sprite.Sprite;
 import megamek.client.ui.clientGUI.boardview.sprite.sbf.SBFFormationSprite;
 import megamek.client.ui.clientGUI.boardview.sprite.sbf.SBFPlaceHolderSprite;
 import megamek.client.ui.clientGUI.boardview.spriteHandler.BoardViewSpriteHandler;
-import megamek.common.annotations.Nullable;
 import megamek.common.event.GameEvent;
 import megamek.common.strategicBattleSystems.SBFFormation;
 import megamek.common.strategicBattleSystems.SBFGame;
@@ -62,7 +62,7 @@ public class SBFFormationSpriteHandler extends BoardViewSpriteHandler {
         game.getInGameObjects().stream()
               .filter(SBFFormation.class::isInstance)
               .filter(f -> ((SBFFormation) f).getPosition() != null)
-              .map(f -> new SBFFormationSprite((BoardView) clientGUI.boardViews().get(0),
+              .map(f -> new SBFFormationSprite((BoardView) clientGUI.boardViews().getFirst(),
                     (SBFFormation) f,
                     game.getPlayer(f.getOwnerId()),
                     game))
@@ -71,13 +71,13 @@ public class SBFFormationSpriteHandler extends BoardViewSpriteHandler {
         game.getInGameObjects().stream()
               .filter(SBFUnitPlaceHolder.class::isInstance)
               .filter(f -> ((SBFUnitPlaceHolder) f).getPosition() != null)
-              .map(f -> new SBFPlaceHolderSprite((BoardView) clientGUI.boardViews().get(0),
+              .map(f -> new SBFPlaceHolderSprite((BoardView) clientGUI.boardViews().getFirst(),
                     (SBFUnitPlaceHolder) f,
                     game.getPlayer(f.getOwnerId()),
                     game))
               .forEach(currentSprites::add);
 
-        clientGUI.boardViews().get(0).addSprites(currentSprites);
+        clientGUI.boardViews().getFirst().addSprites(currentSprites);
     }
 
     /**
@@ -93,7 +93,7 @@ public class SBFFormationSpriteHandler extends BoardViewSpriteHandler {
                 formationSprite.setSelected(formationSprite.getFormation().equals(formation));
             }
         }
-        clientGUI.boardViews().get(0).repaint();
+        clientGUI.boardViews().getFirst().repaint();
     }
 
     @Override

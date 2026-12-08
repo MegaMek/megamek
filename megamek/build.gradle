@@ -2,13 +2,16 @@ import java.time.LocalDateTime
 
 plugins {
     id 'application'
-    id 'com.palantir.git-version' version '4.2.0'
+    id 'com.palantir.git-version' version '5.0.0'
     id 'edu.sc.seis.launch4j' version '4.0.0'
-    id "io.sentry.jvm.gradle" version '5.12.2'
+    id "io.sentry.jvm.gradle" version '6.4.0'
     id 'jacoco'
     id 'java'
     id 'checkstyle'
+    id 'com.diffplug.spotless' version '8.10.1'
 }
+
+apply from: file("${rootDir}/gradle/suite_archive_adapter.gradle")
 
 tasks.withType(AbstractArchiveTask).configureEach {
     preserveFileTimestamps = true
@@ -17,7 +20,7 @@ tasks.withType(AbstractArchiveTask).configureEach {
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(17)
+        languageVersion = JavaLanguageVersion.of(21)
     }
 }
 
@@ -40,13 +43,207 @@ sourceSets {
     }
 }
 
-dependencies {
-    implementation 'com.fasterxml.jackson.core:jackson-core:2.21.1'
-    implementation 'com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.20.1'
-    implementation 'com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.20.1'
+// Filter only the packaged properties file; leave the source and other presentation keys untouched.
+// processResources is also used by run and test, so Version() sees the same identity as the archive.
+def suiteReleaseVersion = rootProject.findProperty('suiteReleaseVersion')
+def suiteProductVersion = rootProject.findProperty('suiteMegaMekVersion') ?: suiteReleaseVersion
+def suitePins = [megamekCommit: ['suiteMegaMekCommit', rootDir],
+                 megameklabCommit: ['suiteMegaMekLabCommit', new File(rootDir, '../megameklab')],
+                 mekhqCommit: ['suiteMekHQCommit', new File(rootDir, '../mekhq')],
+                 mmDataCommit: ['suiteMmDataCommit', new File(rootDir, '../mm-data')]]
+def suiteIdentity = {
+    if (suiteReleaseVersion == null) {
+        throw new GradleException('Supply -PsuiteReleaseVersion for a suite product package')
+    }
+    if (project.version.toString() != suiteProductVersion.toString()) {
+        throw new GradleException('Suite product archive version must equal suiteMegaMekVersion (omit extraVersion)')
+    }
+    def values = [schemaVersion: '1', product: 'MegaMek', version: suiteProductVersion.toString()]
+    suitePins.each { key, pin ->
+        def value = rootProject.findProperty(pin[0])?.toString()
+        if (!(value ==~ /[0-9a-f]{40}/)) {
+            throw new GradleException("${pin[0]} must be a lowercase 40-character SHA-1 commit")
+        }
+        values[key] = value
+    }
+    values.minimumJavaVersion = '21'
+    values
+}
+def gitOutput = { File directory, String... arguments ->
+    def command = ['git', '-C', directory.canonicalPath] + arguments.toList()
+    try {
+        def execution = providers.exec {
+            commandLine command
+            ignoreExitValue = true
+        }
+        if (execution.result.get().exitValue != 0) {
+            throw new GradleException("${command.join(' ')} failed: ${execution.standardError.asText.get()}")
+        }
+        return execution.standardOutput.asText.get().trim()
+    } catch (IOException e) {
+        throw new GradleException("Cannot inspect Git checkout ${directory}", e)
+    }
+}
+        // Inspect the source trees consumed by jar, staging and the distribution, not build outputs.
+        // The local data/ mirror is ignored by Git; only byte-identical, tracked mm-data files
+        // may appear there. This catches ignored packageable files (git status alone does not).
+        def checkSuiteSources = { File directory ->
+            def scopes = directory.canonicalFile == new File(rootDir, '../mm-data').canonicalFile
+                    ? ['data', 'src']
+                    : directory.canonicalFile == rootDir.canonicalFile
+                            ? ['megamek/src', 'megamek/resources', 'megamek/data', 'megamek/docs',
+                               'megamek/mmconf', 'megamek/scripts', 'megamek/userdata',
+                               ':(top,glob)megamek/*.ini', 'megamek/SubmitBug.html',
+                               'megamek/sentry.properties']
+                            : directory.name == 'megameklab'
+                                    ? ['megameklab/src', 'megameklab/resources', 'megameklab/data',
+                                       'megameklab/docs', 'megameklab/mmconf', 'megameklab/scripts',
+                                       ':(top,glob)megameklab/*.ini', 'megameklab/SubmitBug.html',
+                                       'megameklab/sentry.properties']
+                                    : ['MekHQ/src', 'MekHQ/resources', 'MekHQ/data', 'MekHQ/docs',
+                                       'MekHQ/mmconf', 'MekHQ/scripts', 'MekHQ/campaigns', 'MekHQ/userdata',
+                                       ':(top,glob)MekHQ/*.ini', 'MekHQ/SubmitBug.html',
+                                       'MekHQ/sentry.properties']
+            def dataRepo = new File(rootDir, '../mm-data')
+            def trackedData = gitOutput(dataRepo, 'ls-files', '-z', '--cached', '--', 'data')
+                    .split('\u0000').toList().toSet()
+            def untracked = gitOutput(directory, (['ls-files', '-z', '--others', '--exclude-standard', '--'] + scopes)
+                    as String[]).split('\u0000')
+            def ignored = gitOutput(directory, (['ls-files', '-z', '--others', '--ignored',
+                    '--exclude-standard', '--'] + scopes) as String[]).split('\u0000')
+            def unknown = (untracked.toList() + ignored.toList()).unique()
+            unknown.each { path ->
+                if (!path) {
+                    return
+                }
+                def relative = path.replaceFirst(/^(?:megamek|megameklab|MekHQ)\//, '')
+                if (relative.startsWith('userdata/')
+                        || relative ==~ /mmconf\/(?:clientsettings\.xml|gameoptions\.xml|(?:mm|mml|mhq)\.preferences|megameklab\.properties(?:\.bak)?|recent-advanced-searches\.json|recent_boards\.yml|searches\/[^\/]+\.json)/
+                        || relative in ['docs/OfficialUnitList.txt', 'docs/mm-revision.txt',
+                                        'docs/mml-revision.txt', 'docs/mhq-revision.txt',
+                                        'MegaMek.l4j.ini', 'MegaMekLab.l4j.ini', 'MekHQ.l4j.ini',
+                                        'data/mekfiles/unit_files.zip', 'data/rat/rat_default.zip',
+                                        'data/mekfiles/units.cache',
+                                        'data/universe/planetary_systems/canon_systems.zip',
+                                        'data/universe/planetary_systems/connector_systems.zip']) {
+                    // Excluded user files, or known derived outputs overwritten by producer tasks.
+                    return
+                }
+                def mirror = path =~ /^(?:megamek\/|megameklab\/|MekHQ\/)data\/(.+)$/
+                def source = mirror.matches() ? "data/${mirror.group(1)}".toString() : null
+                if (source?.startsWith('data/images/force/Units/') && !trackedData.contains(source)) {
+                    source = source.replace('data/images/force/Units/', 'data/images/universe/factions/')
+                }
+                File local = new File(directory, path)
+                File canonical = source == null ? null : new File(dataRepo, source)
+                if (source == null || !trackedData.contains(source) || !canonical.isFile()
+                        || (!java.util.Arrays.equals(local.bytes, canonical.bytes)
+                            && !suiteMirrorMatchesPin(local, source))) {
+                    throw new GradleException("Unpinned package input in ${directory}: ${path}")
+                }
+            }
+        }
+// Run before any staging task can modify the workspace, not merely before distTar itself.
+gradle.taskGraph.whenReady { graph ->
+    if (suiteReleaseVersion != null && graph.hasTask(tasks.named('distTar').get())) {
+        def identity = suiteIdentity()
+        suitePins.each { key, pin ->
+            File directory = pin[1]
+            if (!directory.isDirectory() || gitOutput(directory, 'rev-parse', '--show-toplevel')
+                    .replace('\\', '/').toLowerCase(Locale.ROOT) !=
+                    directory.canonicalPath.replace('\\', '/').toLowerCase(Locale.ROOT)) {
+                throw new GradleException("${pin[0]} must refer to its own sibling Git checkout: ${directory}")
+            }
+            if (gitOutput(directory, 'rev-parse', 'HEAD') != identity[key]) {
+                throw new GradleException("${pin[0]} does not match HEAD of ${directory}")
+            }
+            if (gitOutput(directory, 'status', '--porcelain=v1', '--untracked-files=no')) {
+                throw new GradleException("Tracked changes in ${directory}; suite packages require clean checkouts")
+            }
+            checkSuiteSources(directory)
+        }
+    }
+}
+if (suiteReleaseVersion != null) {
+    def components = suiteProductVersion.toString().split(/\./)
+    def suiteReleaseChannel = rootProject.findProperty('suiteReleaseChannel')?.toString()
+    tasks.named('processResources') {
+        inputs.property('suiteMegaMekVersion', suiteProductVersion.toString())
+        inputs.property('suiteReleaseChannel', suiteReleaseChannel ?: '')
+        doFirst {
+            // The channel cannot be derived from the version: Core and Experimental share one build counter per line.
+            if (!(suiteReleaseChannel in ['core', 'experimental'])) {
+                throw new GradleException("Supply -PsuiteReleaseChannel=core or experimental for a suite release; got ${suiteReleaseChannel}")
+            }
+        }
+        filesMatching('Version.properties') {
+            filter { line ->
+                if (line ==~ /(?:major|minor|patch)=.*/) {
+                    def key = line.substring(0, line.indexOf('='))
+                    def value = "${key}=${components[['major': 0, 'minor': 1, 'patch': 2][key]]}"
+                    // A Weekly carries its fourth component (0.51.00.2); other suite releases have none.
+                    if (key == 'patch' && components.length > 3) {
+                        value = "${value}\nrevision=${components[3]}"
+                    }
+                    return key == 'patch' ? "${value}\nchannel=${suiteReleaseChannel}" : value
+                }
+                if (line ==~ /\s*channel=.*/) {
+                    return '# channel replaced by suiteReleaseChannel'
+                }
+                return line ==~ /\s*revision=.*/ ? '# revision replaced by suiteReleaseVersion' : line
+            }
+        }
+    }
+}
 
-    implementation 'com.formdev:flatlaf:3.7'
-    implementation 'com.formdev:flatlaf-extras:3.7'
+tasks.register('verifySuiteVersion') {
+    description = 'Checks that the packaged Version.properties agrees with the Gradle suite version.'
+    group = 'verification'
+    dependsOn tasks.named('processResources')
+    doLast {
+        def packaged = new Properties()
+        layout.buildDirectory.file('resources/main/Version.properties').get().asFile.withInputStream {
+            packaged.load(it)
+        }
+        def actual = String.format('%d.%02d.%02d', Integer.parseInt(packaged.getProperty('major')),
+                Integer.parseInt(packaged.getProperty('minor')), Integer.parseInt(packaged.getProperty('patch')))
+        if (packaged.getProperty('revision')?.trim()) {
+            def revision = Integer.parseInt(packaged.getProperty('revision').trim())
+            if (revision > 0) {
+                actual += ".${revision}"
+            }
+        }
+        def expected = project.version.toString().split('-', 2)[0]
+        if (actual != expected) {
+            throw new GradleException("Packaged version ${actual} does not match project version ${expected}")
+        }
+        def expectedChannel = rootProject.findProperty('suiteReleaseChannel')?.toString()
+        if (suiteReleaseVersion != null && packaged.getProperty('channel') != expectedChannel) {
+            throw new GradleException("Packaged channel ${packaged.getProperty('channel')} does not match ${expectedChannel}")
+        }
+    }
+}
+
+tasks.register('validateSuiteRecord', JavaExec) {
+    description = 'Validates a complete suite record: -PsuiteRecordFile=path/to/record.json'
+    group = 'verification'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'megamek.release.SuiteRecordValidator'
+    doFirst {
+        if (!project.hasProperty('suiteRecordFile')) {
+            throw new GradleException('Supply -PsuiteRecordFile=path/to/record.json')
+        }
+        args = [project.file(project.property('suiteRecordFile')).absolutePath]
+    }
+}
+
+dependencies {
+    implementation 'com.fasterxml.jackson.core:jackson-core:2.21.7'
+    implementation 'com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.21.2'
+    implementation 'com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.21.2'
+
+    implementation 'com.formdev:flatlaf:3.7.1'
+    implementation 'com.formdev:flatlaf-extras:3.7.1'
 
     implementation 'com.sun.mail:jakarta.mail:2.0.2'
 
@@ -54,32 +251,51 @@ dependencies {
 
     implementation 'commons-io:commons-io:2.21.0'
 
-    implementation 'jakarta.xml.bind:jakarta.xml.bind-api:4.0.4'
+    implementation 'jakarta.xml.bind:jakarta.xml.bind-api:4.0.5'
     implementation 'jakarta.annotation:jakarta.annotation-api:3.0.0'
 
     implementation 'org.apache.commons:commons-collections4:4.5.0'
-    implementation 'org.apache.commons:commons-lang3:3.20.0'
+    implementation 'org.apache.commons:commons-lang3:3.21.0'
     implementation 'org.apache.commons:commons-text:1.15.0'
 
-    implementation 'org.apache.logging.log4j:log4j-api:2.25.3'
-    implementation 'org.apache.logging.log4j:log4j-core:2.25.3'
+    implementation 'org.apache.logging.log4j:log4j-api:2.25.5'
+    implementation 'org.apache.logging.log4j:log4j-core:2.25.5'
+    // OSHI logs through SLF4J; this routes those lines into our Log4j files instead of a "no provider" warning.
+    runtimeOnly 'org.apache.logging.log4j:log4j-slf4j2-impl:2.25.5'
 
-    implementation 'org.apache.pdfbox:pdfbox:3.0.6'
+    // CPU, GPU and memory details for the log header and bug reports (HardwareDescription).
+    implementation 'com.github.oshi:oshi-core:7.7.2'
 
-    implementation 'org.freemarker:freemarker:2.3.34'
+    implementation 'org.apache.pdfbox:pdfbox:3.0.7'
 
-    implementation 'org.commonmark:commonmark:0.27.1'
+    implementation('org.apache.xmlgraphics:batik-bridge:1.19') {
+        // We don't need the python and javascript engine taking up space
+        exclude group: 'org.python', module: 'jython'
+        exclude group: 'org.mozilla', module: 'rhino'
+        // Exclude only the base xml-apis artifact (it duplicates JDK org.w3c.dom classes); keep xml-apis-ext,
+        // which provides org.w3c.dom.svg used by Batik's SVG DOM at runtime.
+        exclude group: 'xml-apis', module: 'xml-apis'
+    }
+
+    implementation 'org.freemarker:freemarker:2.3.35'
+
+    implementation 'org.commonmark:commonmark:0.28.0'
 
     implementation 'com.squareup:gifencoder:0.10.1'
 
-    implementation 'com.ibm.icu:icu4j:78.2'
+    implementation 'com.ibm.icu:icu4j:78.3'
 
-    runtimeOnly 'org.glassfish.jaxb:jaxb-runtime:4.0.6'
+    runtimeOnly 'org.glassfish.jaxb:jaxb-runtime:4.0.7'
 
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.14.2'
+    // Compile scope, not runtime only: megamek.testUtilities.TestEnvironmentIsolation implements the launcher listeners.
+    testImplementation 'org.junit.platform:junit-platform-launcher:6.0.3'
+    testRuntimeOnly('org.apache.xmlgraphics:batik-codec:1.19') {
+        exclude group: 'xml-apis', module: 'xml-apis'
+    }
 
-    testImplementation 'org.junit.jupiter:junit-jupiter:5.14.2'
-    testImplementation 'org.mockito:mockito-core:5.21.0'
+    testImplementation 'org.junit.jupiter:junit-jupiter:6.0.3'
+    testImplementation 'org.mockito:mockito-core:5.23.0'
+    testImplementation 'org.apache.xmlgraphics:batik-svggen:1.19'
 }
 
 application {
@@ -90,7 +306,9 @@ application {
             'java.base/java.util=ALL-UNNAMED',
             '--add-opens',
             'java.base/java.util.concurrent=ALL-UNNAMED',
-            '-Dsun.awt.disablegrab=true'
+            '-Dsun.awt.disablegrab=true',
+            // See mmJvmOptions for why
+            '-XX:-UseBASE64Intrinsics'
     ]
 }
 
@@ -101,7 +319,12 @@ ext {
             'java.base/java.util=ALL-UNNAMED',
             '--add-opens',
             'java.base/java.util.concurrent=ALL-UNNAMED',
-            '-Dsun.awt.disablegrab=true'
+            '-Dsun.awt.disablegrab=true',
+            // Java4Shell (CVE-2026-114938): the JIT's fast Base64 decoder can write past its buffer on AVX-512 CPUs,
+            // and unit icons from other players are Base64. This uses the plain decoder instead. Base64 decoding is
+            // rare in MegaMek, so there is no noticeable cost. Remove once Java 21 builds before the fix are no
+            // longer supported.
+            '-XX:-UseBASE64Intrinsics'
     ]
     fileStagingDir = "${layout.buildDirectory.get()}/files"
     atlasedImages = "${fileStagingDir}/atlasedImages.txt"
@@ -115,13 +338,15 @@ jar {
         attributes "Class-Path": project.sourceSets.main.runtimeClasspath.files
                 .findAll { it.name.endsWith(".jar") }.collect { "lib/${it.name}" }.join(' ')
         attributes "Add-Opens": 'java.base/java.util java.base/java.util.concurrent'
+        // Tells the MegaMek Launcher to wait for the first window (see LauncherReadySignal)
+        attributes "MegaMek-Launcher-Ready": '1'
         attributes "Build-Date": LocalDateTime.now()
         attributes "Sealed": true
     }
 }
 
 checkstyle {
-    toolVersion = '12.3.1'
+    toolVersion = '13.4.0'
     configFile = file("${rootDir}/config/checkstyle/checkstyle.xml")
     configProperties = [
             'suppressionFile': file("${rootDir}/config/checkstyle/checkstyle-suppressions.xml")
@@ -135,13 +360,135 @@ tasks.withType(Checkstyle).configureEach {
     maxHeapSize = "4g"
 }
 
-tasks.register('stageDataFiles', Sync) {
-    dependsOn gradle.includedBuild('mm-data').task(':stageMMFiles')
-    description = "Syncs Data Files from MM Data"
-    group = 'build'
-    from "../../mm-data/build/staging/mm"
-    into "${layout.projectDirectory.asFile}/data"
+// Source hygiene checks that do not depend on which editor wrote the code: import order, unused imports, trailing
+// whitespace, final newline. `./gradlew spotlessCheck` reports every violation in one run; `./gradlew spotlessApply`
+// fixes them all. The Checkstyle workflow runs the check as its first step on every PR.
+//
+// Deliberately no full formatter engine yet. The Java style in .editorconfig uses a 6-space continuation indent and
+// IntelliJ's wrapping rules, which the Eclipse engine Spotless bundles cannot reproduce; enabling it would reformat
+// most of the tree and then fight IntelliJ on every wrapped line. Choosing an engine is a separate decision.
+spotless {
+    // Checked explicitly by CI rather than as part of `build`, so a plain build stays fast and works in a shallow
+    // checkout that has no origin/main to ratchet against.
+    enforceCheck = false
 
+    // Until the whole tree has been formatted once, only look at files that differ from origin/main (or
+    // -PspotlessRatchetFrom=<ref>, which CI sets to the PR's target branch). Pass
+    // -PspotlessFullTree to format everything (used for the one-time reformat and to measure it).
+    if (!project.hasProperty('spotlessFullTree')) {
+        ratchetFrom project.findProperty('spotlessRatchetFrom') ?: 'origin/main'
+    }
+
+    java {
+        target 'src/**/*.java', 'unittests/**/*.java'
+
+        // Matches ij_java_imports_layout in .editorconfig: static imports, then java/javax, then everything else.
+        importOrder('\\#', 'java|javax', '')
+        removeUnusedImports()
+        trimTrailingWhitespace()
+        endWithNewline()
+
+        // Same fence the code already uses (see MDAugmentationType) and that .editorconfig configures for IntelliJ.
+        toggleOffOn('@formatter:off', '@formatter:on')
+    }
+}
+
+// Data is staged directly out of mm-data/data (no intermediate staging copy) and split
+// into several Sync tasks by how often the content changes. The large, rarely-edited
+// binary trees (images, boards, fonts) each own a disjoint subtree of data/, so editing
+// loose data (units, scenarios) only re-copies the small text payload and leaves the
+// image/board assets untouched (UP-TO-DATE). stageDataFiles aggregates them.
+// Derived from rootDir (the megamek build root) rather than a build-file-relative path,
+// so it survives project-layout changes. mm-data is a sibling of this build root
+// (settings.gradle includes it as ../mm-data).
+def mmDataDir = suiteDataFromPin ? suiteDataRoot.absolutePath : "${rootDir}/../mm-data"
+def mmGeneratedDir = suiteGeneratedRoot.absolutePath
+def mmDataOut = "${layout.projectDirectory.asFile}/data"
+
+// Never stage macOS/Windows directory-metadata junk, regardless of what a developer's
+// file browser may have dropped into the source tree.
+tasks.withType(Sync).configureEach {
+    exclude "**/.DS_Store"
+    exclude "**/Thumbs.db"
+}
+
+tasks.register('stageDataImages', Sync) {
+    description = "Syncs image data from mm-data"
+    group = 'build'
+    from("${mmDataDir}/data/images") {
+        suiteDataRules.MegaMek.images.each { category -> include "${category}/**/*.*" }
+    }
+    into "${mmDataOut}/images"
+}
+
+tasks.register('stageDataBoards', Sync) {
+    description = "Syncs board data from mm-data"
+    group = 'build'
+    from "${mmDataDir}/data/boards"
+    into "${mmDataOut}/boards"
+}
+
+tasks.register('stageDataFonts', Sync) {
+    description = "Syncs font data from mm-data"
+    group = 'build'
+    from "${mmDataDir}/data/fonts"
+    into "${mmDataOut}/fonts"
+}
+
+tasks.register('stageDataMekfiles', Sync) {
+    if (!suiteDataFromPin) {
+        dependsOn gradle.includedBuild('mm-data').task(':unitFilesZip')
+    }
+    description = "Syncs unit files (loose text plus the zipped unit archive) from mm-data"
+    group = 'build'
+    from("${mmDataDir}/data/mekfiles") {
+        include "*.txt"
+        include "*.xml"
+    }
+    from("${mmGeneratedDir}/mekfiles") {
+        if (suiteDataFromPin) { include "unit_files.zip" }
+    }
+    into "${mmDataOut}/mekfiles"
+}
+
+tasks.register('stageDataRat', Sync) {
+    if (!suiteDataFromPin) {
+        dependsOn gradle.includedBuild('mm-data').task(':ratZip')
+    }
+    description = "Syncs the random assignment table archive from mm-data"
+    group = 'build'
+    from("${mmGeneratedDir}/rat") {
+        if (suiteDataFromPin) { include "rat_default.zip" }
+    }
+    into "${mmDataOut}/rat"
+}
+
+tasks.register('stageData', Sync) {
+    description = "Syncs all remaining loose data from mm-data"
+    group = 'build'
+    from("${mmDataDir}/data") {
+        suiteDataRules.MegaMek.loose.each { pattern -> include pattern }
+    }
+    into mmDataOut
+    // The big asset trees are owned by the dedicated tasks above; don't delete them.
+    preserve {
+        include "images/**"
+        include "boards/**"
+        include "fonts/**"
+        include "mekfiles/**"
+        include "rat/**"
+    }
+}
+
+tasks.register('stageDataFiles') {
+    description = "Aggregates the split Sync tasks that stage MegaMek's data/ directory from mm-data."
+    group = 'build'
+    dependsOn stageDataImages
+    dependsOn stageDataBoards
+    dependsOn stageDataFonts
+    dependsOn stageDataMekfiles
+    dependsOn stageDataRat
+    dependsOn stageData
 }
 
 tasks.register('generateDynamicFiles') {
@@ -171,11 +518,20 @@ tasks.register("stageLicenseFiles", Sync) {
 
 }
 
+if (suiteReleaseVersion != null) {
+    tasks.register('clearSuiteStage', Delete) {
+        delete fileStagingDir
+    }
+}
+
 tasks.register("copyLicenseFiles", Copy) {
     description = "Copies from the build folder to the staging folder"
     group = 'build'
 
     dependsOn stageLicenseFiles
+    if (suiteReleaseVersion != null) {
+        dependsOn tasks.named('clearSuiteStage')
+    }
 
     from "${layout.buildDirectory.get()}/licenses"
     into fileStagingDir
@@ -208,7 +564,11 @@ tasks.register('copyFiles', Copy) {
     exclude "mmconf/mm.preferences"
     exclude "mmconf/mml.preferences"
     exclude "mmconf/recent-advanced-searches.json"
+    exclude "mmconf/recent_boards.yml"
     exclude "mmconf/searches/*.json"
+    if (suiteReleaseVersion != null) {
+        exclude "userdata/**"
+    }
 
     include "userdata/"
 
@@ -218,6 +578,9 @@ tasks.register('copyFiles', Copy) {
 }
 
 tasks.register('createImageAtlases', JavaExec) {
+    if (suiteReleaseVersion != null) {
+        dependsOn tasks.named('clearSuiteStage')
+    }
     mustRunAfter(stageDataFiles)
     dependsOn copyFiles
     description = 'Combines individual image files into a set of image atlases.'
@@ -260,14 +623,35 @@ tasks.register('stageFiles') {
         mkdir "${fileStagingDir}/logs"
     }
 }
+if (suiteReleaseVersion != null) {
+    tasks.named('copyFiles') { dependsOn tasks.named('clearSuiteStage') }
+    tasks.named('stageFiles') { dependsOn tasks.named('clearSuiteStage') }
+}
 
 tasks.register('createStartScripts', CreateStartScripts) {
     description = 'Create shell script for generic distribution.'
     applicationName = 'MegaMek'
     mainClass = application.mainClass
+    // This and startScripts both write the bin/ launcher, so it must pass the same JVM options or whichever runs last wins
+    defaultJvmOpts = mmJvmOptions
     outputDir = startScripts.outputDir
     classpath = jar.outputs.files + files(project.sourceSets.main.runtimeClasspath.files)
             .filter { it.name.endsWith(".jar") }
+}
+
+tasks.register('generateSuiteBuildProperties') {
+    description = 'Writes the pinned suite identity into the archive root.'
+    def output = layout.buildDirectory.file('suite/suite-build.properties')
+    outputs.file(output)
+    if (suiteReleaseVersion != null) {
+        inputs.property('suiteIdentity', providers.provider { suiteIdentity().toString() })
+    }
+    doLast {
+        def identity = suiteIdentity()
+        def file = output.get().asFile
+        file.parentFile.mkdirs()
+        file.setText(identity.collect { key, value -> "${key}=${value}\n" }.join(''), 'UTF-8')
+    }
 }
 
 distributions {
@@ -287,13 +671,23 @@ distributions {
                 rename "shell.sh", "MegaMek.sh"
             }
 
+            // Desktop entry and AppStream metadata, read by Linux packages such as the Flathub build
+            from("${projectDir}/packaging/linux") {
+                into "packaging/linux"
+            }
+
             from(jar)
             from fileStagingDir
+            if (suiteReleaseVersion != null) {
+                from(tasks.named('generateSuiteBuildProperties'))
+            }
 
             from(project.sourceSets.main.runtimeClasspath.files
                     .findAll { it.name.endsWith(".jar") }) {
                 into "lib"
             }
+
+
 
             duplicatesStrategy = 'exclude'
         }
@@ -310,12 +704,13 @@ launch4j {
     internalName = 'MegaMek'
     downloadUrl = 'https://github.com/MegaMek/megamek/wiki/Updating-to-Adoptium-(Eclipse-Temurin-Open-Source-Java)'
     supportUrl = 'https://megamek.org'
-    copyright = '2025 MegaMek Development Team.'
+    copyright = '2026 MegaMek Development Team.'
     trademarks = 'MechWarrior, BattleMech, `Mech and AeroTech - The The Topps Company, Inc. Catalyst Game Labs - InMediaRes Productions, LLC.'
     companyName = "MegaMek Development Team"
-    jreMinVersion = '17'
+    jreMinVersion = '21'
     dontWrapJar = true
-    messagesJreVersionError = 'We require a Java Runtime of version 17 or higher installed. https://github.com/MegaMek/megamek/wiki/Updating-to-Adoptium-(Eclipse-Temurin-Open-Source-Java)'
+    messagesJreVersionError = 'We require a Java Runtime of version 21 or higher installed. https://github.' +
+            'com/MegaMek/megamek/wiki/Updating-to-Adoptium-(Eclipse-Temurin-Open-Source-Java)'
     messagesJreNotFoundError = 'Go here for instructions on installing the correct version of Java: https://github.com/MegaMek/megamek/wiki/Updating-to-Adoptium-(Eclipse-Temurin-Open-Source-Java)'
 }
 
@@ -345,6 +740,22 @@ distTar {
     compression = Compression.GZIP
 }
 
+tasks.register('verifySuiteMegaMekArchive') {
+    description = 'Verifies the suite tarball layout, packaged version and pinned identity.'
+    group = 'verification'
+    if (!project.hasProperty('suiteArchiveFile')) {
+        dependsOn distTar
+    }
+    doLast {
+        def identity = suiteIdentity()
+        File archive = project.hasProperty('suiteArchiveFile')
+                ? project.file(project.property('suiteArchiveFile'))
+                : layout.buildDirectory.file("distributions/MegaMek-${project.version}.tar.gz").get().asFile
+        verifySuiteArchiveShared('MegaMek', archive, null,
+                [MegaMek: tasks.named('jar').get().archiveFile.get().asFile])
+    }
+}
+
 run {
     dependsOn(stageDataFiles)
     jvmArgs = mmJvmOptions
@@ -358,14 +769,76 @@ assembleDist {
     dependsOn distTar
 }
 
+// The ordinary release is cut with MekHQ's buildAllPackages, which pulls MegaMek and MegaMekLab in as
+// included builds and ships all three together. A MegaMek-only release has no such task, so the steps
+// below - clean slate, package, then check nothing local rode along - are the same procedure reduced to
+// this one repository.
+tasks.register('buildMegaMekPackage') {
+    description = 'Builds the MegaMek-only release package. Use this in place of MekHQ buildAllPackages when ' +
+            'MegaMek ships on its own.'
+    group = 'distribution'
+
+    dependsOn clean
+    dependsOn assembleDist
+    if (suiteReleaseVersion != null) {
+        finalizedBy tasks.named('verifySuiteMegaMekArchive')
+    }
+
+    doLast {
+        File releasePackage = layout.buildDirectory
+                .file("distributions/MegaMek-${project.version}.tar.gz")
+                .get()
+                .asFile
+
+        if (!releasePackage.exists()) {
+            throw new GradleException("Expected release package ${releasePackage} was not produced.")
+        }
+
+        // Step 6 of the release procedure: a developer's own settings must never ship inside the archive.
+        List<String> forbiddenFileNames = ['clientsettings.xml', 'gameoptions.xml', 'mm.preferences',
+                                           'mml.preferences', 'mhq.preferences', 'megameklab.properties',
+                                           'megameklab.properties.bak']
+        List<String> foundFileNames = []
+        tarTree(resources.gzip(releasePackage))
+                .matching { forbiddenFileNames.each { forbiddenFileName -> include "**/${forbiddenFileName}" } }
+                .visit { fileVisitDetails ->
+                    if (!fileVisitDetails.directory) {
+                        foundFileNames.add(fileVisitDetails.path)
+                    }
+                }
+
+        if (!foundFileNames.isEmpty()) {
+            throw new GradleException('Release package contains files that must not ship: '
+                    + foundFileNames.join(', '))
+        }
+
+        logger.lifecycle("[Release] MegaMek ${project.version} packaged at ${releasePackage}")
+        logger.lifecycle("[Release] Size: ${(releasePackage.length() / (1024 * 1024)).round(1)} MB")
+    }
+}
+
+// Without this, a clean slate is not guaranteed: dependsOn does not order its own dependencies, so clean
+// could run after the package was built and delete it.
+assembleDist.mustRunAfter clean
+
 test {
     useJUnitPlatform {
         excludeTags 'on-demand'
     }
     dependsOn(checkstyleMain)
+    // Some tests read the shipped data set - faction rules, formation naming conventions - which
+    // lives in mm-data and is copied into place by stageDataFiles. Without this the data is present
+    // locally only if someone happened to stage it, and absent on CI, so such a test passes on a
+    // developer machine and fails in the pipeline.
+    dependsOn(stageDataFiles)
 
     minHeapSize = "1024m"
     maxHeapSize = "8192m"
+
+    // Match the runtime add-opens (see application/mmJvmOptions) so tests can exercise the XStream
+    // save-game path, which reflects over java.util.concurrent collections such as CopyOnWriteArrayList.
+    jvmArgs '--add-opens', 'java.base/java.util=ALL-UNNAMED',
+            '--add-opens', 'java.base/java.util.concurrent=ALL-UNNAMED'
 
     finalizedBy jacocoTestReport
 }
@@ -465,6 +938,77 @@ tasks.register('alphaStrikeMassConvert', JavaExec) {
     mainClass = 'megamek.utilities.AlphaStrikeMassConvert'
 }
 
+// Writes every RAT Generator table for the RAT Probability Explorer on the website.
+// Optional: -PratDataOut=<folder> -PratDataTables -PratDataFrom=<year> -PratDataTo=<year> -PratDataNoRoles -PratDataBuildId=<text>
+tasks.register('ratData', JavaExec) {
+    dependsOn jar
+    mustRunAfter(stageDataFiles)
+    description = 'Writes the RAT Generator inputs (and with -PratDataTables every table) for the website'
+    group = 'utility'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'megamek.utilities.ratdata.RatDataExporter'
+    def ratDataArgs = ['--out', project.findProperty('ratDataOut') ?: "${layout.buildDirectory.get()}/ratdata"]
+    if (project.hasProperty('ratDataTables')) {
+        ratDataArgs += ['--tables']
+    }
+    if (project.hasProperty('ratDataFrom')) {
+        ratDataArgs += ['--from', project.property('ratDataFrom')]
+    }
+    if (project.hasProperty('ratDataTo')) {
+        ratDataArgs += ['--to', project.property('ratDataTo')]
+    }
+    if (project.hasProperty('ratDataNoRoles')) {
+        ratDataArgs += ['--no-roles']
+    }
+    if (project.hasProperty('ratDataBuildId')) {
+        ratDataArgs += ['--build-id', project.property('ratDataBuildId')]
+    }
+    args = ratDataArgs
+}
+
+// Checks the website's copy of the RAT Generator (web/ratgen/ratgen.js) against UnitTable.findTable on random
+// tables with random RAT Generator filters. Needs Node.js on the PATH (or -PnodeExecutable=<path>).
+// Optional: -PratParityCount=<number of tables, default 2000> -PratParitySeed=<seed, default 1>
+def ratParityDir = layout.buildDirectory.dir('ratparity')
+def nodeExecutable = project.findProperty('nodeExecutable') ?: 'node'
+
+tasks.register('ratParityInputs', JavaExec) {
+    dependsOn jar
+    mustRunAfter(stageDataFiles)
+    description = 'Writes the RAT Generator inputs for the parity check'
+    group = 'verification'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'megamek.utilities.ratdata.RatDataExporter'
+    args = ['--out', ratParityDir.get().asFile.absolutePath]
+}
+
+tasks.register('ratParityCases', Exec) {
+    dependsOn ratParityInputs
+    description = 'Draws random RAT Generator requests for the parity check'
+    group = 'verification'
+    commandLine nodeExecutable, file('web/ratgen/parity.js').absolutePath, 'make',
+          "${ratParityDir.get().asFile}/inputs.json.gz", project.findProperty('ratParityCount') ?: '2000',
+          project.findProperty('ratParitySeed') ?: '1', "${ratParityDir.get().asFile}/cases.txt"
+}
+
+tasks.register('ratParityReference', JavaExec) {
+    dependsOn ratParityCases
+    description = 'Writes MegaMek\'s own tables for the parity cases'
+    group = 'verification'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'megamek.utilities.ratdata.RatParityReference'
+    args = ["${ratParityDir.get().asFile}/cases.txt", "${ratParityDir.get().asFile}/reference.tsv"]
+}
+
+tasks.register('ratParity', Exec) {
+    dependsOn ratParityReference
+    description = 'Fails if the website\'s RAT Generator copy gives different tables from MegaMek'
+    group = 'verification'
+    commandLine nodeExecutable, file('web/ratgen/parity.js').absolutePath, 'check',
+          "${ratParityDir.get().asFile}/inputs.json.gz", "${ratParityDir.get().asFile}/cases.txt",
+          "${ratParityDir.get().asFile}/reference.tsv"
+}
+
 tasks.register('boardsTagger', JavaExec) {
     dependsOn jar
     description = 'Tags all boards'
@@ -484,10 +1028,19 @@ tasks.register('boardsCopyrightUpdater', JavaExec) {
 
 tasks.register('boardsValidator', JavaExec) {
     dependsOn jar
-    description = 'Validates all boards'
+    description = 'Validates all boards, including roads and bridges that do not join up. -Pstrict counts those as ' +
+            'errors; -Pboards=a.board,b.board checks only the listed files.'
     group = 'boards'
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'megamek.utilities.BoardsValidator'
+    // Print the results to the console as well as logs/megamek.log
+    environment 'mm.profile', 'dev'
+    if (project.hasProperty('strict')) {
+        args '--strict'
+    }
+    if (project.hasProperty('boards')) {
+        args project.property('boards').toString().split(',')
+    }
 }
 
 tasks.register('filteredUnitListTool', JavaExec) {
@@ -572,12 +1125,12 @@ tasks.register('unitFileMigrationTool', JavaExec) {
 }
 
 tasks.register('resaveUnits', JavaExec) {
-    dependsOn jar
-    mustRunAfter(stageDataFiles)
+    dependsOn jar, stageDataFiles
     description = 'Loads all units and resaves them with license headers to an output folder.'
     group = 'utility'
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'megamek.utilities.UnitFileResaver'
+    workingDir = projectDir
     args(project.hasProperty("resaveOutputDir") ? [project.property("resaveOutputDir")] : [])
     jvmArgs = mmJvmOptions
 }
@@ -593,6 +1146,31 @@ tasks.register('testAi', JavaExec) {
     jvmArgs = mmJvmOptions
 }
 
+tasks.register('aiMatch', JavaExec) {
+    dependsOn jar
+    description = 'Run a scenario headlessly N times as a bot-vs-bot match and collect per-game results. ' +
+          'Args via -PaiMatchArgs="<scenarioFile> [repetitions] [roundsLimit] [timeoutMinutes]". ' +
+          'Arguments are split on spaces, so the scenario path cannot contain spaces.'
+    group = 'utility'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'megamek.utilities.AIMatchRunner'
+    // no property -> no args, so AIMatchRunner prints its usage message; split on runs of
+    // whitespace so accidental double spaces do not become empty arguments
+    args(project.hasProperty("aiMatchArgs") ? project.property("aiMatchArgs").trim().split('\\s+') : [])
+
+    jvmArgs = mmJvmOptions
+}
+
+tasks.register('printAiMatchClasspath') {
+    dependsOn classes
+    description = 'Print the runtime classpath for launching AIMatchRunner directly with java, so batch ' +
+          'drivers can run several match processes in parallel without contending for the Gradle build lock.'
+    group = 'utility'
+    doLast {
+        println sourceSets.main.runtimeClasspath.asPath
+    }
+}
+
 tasks.register('roundTripSaveUnitsTest', Test) {
     useJUnitPlatform {
         includeTags 'on-demand'
@@ -601,7 +1179,7 @@ tasks.register('roundTripSaveUnitsTest', Test) {
     classpath = testing.suites.test.targets.first().testTask.get().classpath
     jvmArgs = mmJvmOptions
     group = 'verification'
-    description = 'Roundtrip save/load test for all units: detects data loss in save/load cycle.'
+    description = 'Round trip save/load test for all units: detects data loss in save/load cycle.'
     filter {
         includeTestsMatching 'megamek.common.loaders.BulkRoundTripTest'
     }

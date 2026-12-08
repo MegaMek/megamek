@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2023-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2023-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -40,9 +40,9 @@ import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.Clip;
 
+import jakarta.annotation.Nullable;
 import megamek.client.ui.Messages;
 import megamek.client.ui.clientGUI.GUIPreferences;
-import megamek.common.annotations.Nullable;
 import megamek.logging.MMLogger;
 
 public class SoundManager implements AudioService {
@@ -75,6 +75,10 @@ public class SoundManager implements AudioService {
         sound = new Sound(bingClipOthersTurn);
         sounds.add(sound);
 
+        final Clip bingClipPing = loadSoundClip(GUIP.getSoundBingFilenamePing());
+        sound = new Sound(bingClipPing);
+        sounds.add(sound);
+
         setVolume();
     }
 
@@ -90,7 +94,7 @@ public class SoundManager implements AudioService {
         switch (id) {
             case BING_CHAT:
                 if (!GUIP.getSoundMuteChat()) {
-                    sound = sounds.get(0);
+                    sound = sounds.getFirst();
                 }
                 break;
             case BING_MY_TURN:
@@ -102,6 +106,40 @@ public class SoundManager implements AudioService {
                 if (!GUIP.getSoundMuteOthersTurn()) {
                     sound = sounds.get(2);
                 }
+                break;
+            case BING_PING:
+                if (!GUIP.getSoundMutePing()) {
+                    sound = sounds.get(3);
+                }
+                break;
+        }
+
+        if (sound != null) {
+            sound.play();
+        }
+    }
+
+    /**
+     * Starts playback of a sound if it has been loaded, with no mutes.
+     *
+     * @param id - SoundType enum indicating which sound to play
+     */
+    @Override
+    public void playSoundNoMute(SoundType id) {
+        Sound sound = null;
+
+        switch (id) {
+            case BING_CHAT:
+                sound = sounds.getFirst();
+                break;
+            case BING_MY_TURN:
+                sound = sounds.get(1);
+                break;
+            case BING_OTHERS_TURN:
+                sound = sounds.get(2);
+                break;
+            case BING_PING:
+                sound = sounds.get(3);
                 break;
         }
 

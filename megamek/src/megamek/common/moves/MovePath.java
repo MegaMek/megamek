@@ -345,9 +345,10 @@ public class MovePath implements Cloneable,
     }
 
     /**
-     * Logs an exception thrown while compiling a step that lies on the board. Such a step is marked illegal, so
-     * without this line a player sees a unit that cannot move and the log shows nothing (issue #9968). Steps off
-     * the board are skipped: the pathfinders try them on purpose and they fail by design.
+     * Logs an exception thrown while compiling a step, unless the step is simply off an existing board. Such a step
+     * is marked illegal, so without this line a player sees a unit that cannot move and the log shows nothing (issue
+     * #9968). Steps off the board are skipped: the pathfinders try them on purpose and they fail by design. A
+     * missing game or board is logged, since every step of that unit would then fail.
      *
      * @param step      the step that failed to compile
      * @param exception what the compile threw
@@ -355,19 +356,41 @@ public class MovePath implements Cloneable,
     private void logStepCompileFailure(MoveStep step, Exception exception) {
         Coords position = step.getPosition();
         Board board = (game == null) ? null : game.getBoard(step.getBoardId());
-        boolean isStepOnBoard = (board != null) && board.contains(position);
-        if (!isStepOnBoard) {
+        boolean isStepOffExistingBoard = (board != null) && !board.contains(position);
+        if (isStepOffExistingBoard) {
             return;
         }
-        StackTraceElement[] stackTrace = exception.getStackTrace();
-        String throwingFrame = (stackTrace.length > 0) ? stackTrace[0].toString() : "unknown";
-        String failureKey = exception.getClass().getName() + '@' + throwingFrame;
-        if (!LOGGED_STEP_COMPILE_FAILURES.add(failureKey)) {
+        if (!LOGGED_STEP_COMPILE_FAILURES.add(stepCompileFailureKey(step, exception))) {
             LOGGER.trace("Step compile failed again for {} at {}: {}", entity, position, exception.toString());
             return;
         }
-        LOGGER.error(exception, "Step {} for {} at {} on board {} threw while compiling and was marked illegal",
-              step.getType(), entity, position, step.getBoardId());
+        boolean isStackTraceMissing = exception.getStackTrace().length == 0;
+        String stackTraceNote = isStackTraceMissing
+              ? " (the JVM omitted the stack trace; run with -XX:-OmitStackTraceInFastThrow to see it)"
+              : "";
+        LOGGER.error(exception, "Step {} for {} at {} on board {} threw while compiling and was marked illegal{}",
+              step.getType(), entity, position, step.getBoardId(), stackTraceNote);
+    }
+
+    /**
+     * Builds the key used to log each distinct step compile failure once. Normally that is the exception type and
+     * the frame that threw it. The JVM can throw reused exceptions with no stack trace from code that throws often,
+     * such as off-board steps, so without a frame the key adds the unit and step type, so different failures are
+     * not merged under one key.
+     *
+     * @param step      the step that failed to compile
+     * @param exception what the compile threw
+     *
+     * @return the de-duplication key for this failure
+     */
+    private String stepCompileFailureKey(MoveStep step, Exception exception) {
+        String exceptionType = exception.getClass().getName();
+        StackTraceElement[] stackTrace = exception.getStackTrace();
+        if (stackTrace.length > 0) {
+            return exceptionType + '@' + stackTrace[0];
+        }
+        String unitId = (entity == null) ? "none" : String.valueOf(entity.getId());
+        return exceptionType + "@unknown/unit " + unitId + '/' + step.getType();
     }
 
     /**

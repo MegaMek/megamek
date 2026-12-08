@@ -2583,11 +2583,23 @@ public class FiringDisplay extends AttackPhaseDisplay implements ListSelectionLi
               && equippedForStrafing(entity));
     }
 
+    /**
+     * A fighter squadron carries its weapons as weapon groups, which are not in the individual weapon list, so the
+     * groups are checked as well. Without them no squadron could ever strafe.
+     */
     private boolean equippedForStrafing(Entity entity) {
-        return entity.getIndividualWeaponList().stream()
-              .map(Mounted::getType)
-              .filter(type -> type.hasFlag(WeaponType.F_ENERGY))
-              .anyMatch(type -> type.getAmmoType() == AmmoType.AmmoTypeEnum.NA);
+        return hasStrafingWeapon(entity.getIndividualWeaponList())
+              || hasStrafingWeapon(entity.getWeaponGroupList());
+    }
+
+    private boolean hasStrafingWeapon(List<WeaponMounted> weapons) {
+        for (WeaponMounted weapon : weapons) {
+            WeaponType weaponType = weapon.getType();
+            if (weaponType.hasFlag(WeaponType.F_ENERGY) && (weaponType.getAmmoType() == AmmoType.AmmoTypeEnum.NA)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void updateActivateSPA() {

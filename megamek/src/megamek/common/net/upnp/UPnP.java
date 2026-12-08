@@ -22,152 +22,130 @@
 package megamek.common.net.upnp;
 
 /**
- * Original Code from https://github.com/adolfintel/WaifUPnP/. Added to Megamek as of Feb 2026 under the GPLv3 license
- * Modified to change the package name. Thanks to Federico Dossena.
- * <p>
- * This class contains static methods that allow quick access to UPnP Port Mapping. Commands will be sent to the default
- * gateway.
- *
- * @author Federico
+ * Provides static access to UPnP port mappings on the default gateway.
  */
-public class UPnP {
+public final class UPnP {
 
-    private static Gateway defaultGW = null;
-    private static final GatewayFinder finder = new GatewayFinder() {
+    private static volatile Gateway defaultGateway;
+    private static final GatewayFinder FINDER = new GatewayFinder() {
         @Override
-        public void gatewayFound(Gateway g) {
-            synchronized (finder) {
-                if (defaultGW == null) {
-                    defaultGW = g;
+        public void gatewayFound(Gateway gateway) {
+            synchronized (UPnP.class) {
+                if (defaultGateway == null) {
+                    defaultGateway = gateway;
                 }
             }
         }
     };
 
+    private UPnP() {
+    }
+
     /**
-     * Waits for UPnP to be initialized (takes ~3 seconds).<br> It is not necessary to call this method manually before
-     * using UPnP functions
+     * Waits for gateway discovery to finish. UPnP operations call this automatically.
      */
     public static void waitInit() {
-        while (finder.isSearching()) {
-            try {
-                Thread.sleep(1);
-            } catch (InterruptedException ex) {
-            }
+        try {
+            FINDER.awaitSearch();
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
         }
     }
 
     /**
-     * Is there an UPnP gateway?<br> This method is blocking if UPnP is still initializing<br> All UPnP commands will
-     * fail if UPnP is not available
+     * Checks whether a UPnP gateway was discovered. This may block until discovery finishes.
      *
-     * @return true if available, false if not
+     * @return {@code true} when a gateway is available
      */
     public static boolean isUPnPAvailable() {
         waitInit();
-        return defaultGW != null;
+        return defaultGateway != null;
     }
 
     /**
-     * Opens a TCP port on the gateway
+     * Opens a TCP port on the gateway.
      *
      * @param port TCP port (0-65535)
-     *
-     * @return true if the operation was successful, false otherwise
+     * @return {@code true} if the operation was successful
      */
     public static boolean openPortTCP(int port) {
-        if (!isUPnPAvailable()) {return false;}
-        return defaultGW.openPort(port, false);
+        return isUPnPAvailable() && defaultGateway.openPort(port, false);
     }
 
     /**
-     * Opens a UDP port on the gateway
+     * Opens a UDP port on the gateway.
      *
      * @param port UDP port (0-65535)
-     *
-     * @return true if the operation was successful, false otherwise
+     * @return {@code true} if the operation was successful
      */
     public static boolean openPortUDP(int port) {
-        if (!isUPnPAvailable()) {return false;}
-        return defaultGW.openPort(port, true);
+        return isUPnPAvailable() && defaultGateway.openPort(port, true);
     }
 
     /**
-     * Closes a TCP port on the gateway<br> Most gateways seem to refuse to do this
+     * Closes a TCP port mapping on the gateway.
      *
      * @param port TCP port (0-65535)
-     *
-     * @return true if the operation was successful, false otherwise
+     * @return {@code true} if the operation was successful
      */
     public static boolean closePortTCP(int port) {
-        if (!isUPnPAvailable()) {return false;}
-        return defaultGW.closePort(port, false);
+        return isUPnPAvailable() && defaultGateway.closePort(port, false);
     }
 
     /**
-     * Closes a UDP port on the gateway<br> Most gateways seem to refuse to do this
+     * Closes a UDP port mapping on the gateway.
      *
      * @param port UDP port (0-65535)
-     *
-     * @return true if the operation was successful, false otherwise
+     * @return {@code true} if the operation was successful
      */
     public static boolean closePortUDP(int port) {
-        if (!isUPnPAvailable()) {return false;}
-        return defaultGW.closePort(port, true);
+        return isUPnPAvailable() && defaultGateway.closePort(port, true);
     }
 
     /**
-     * Checks if a TCP port is mapped<br>
+     * Checks whether a TCP port is mapped.
      *
      * @param port TCP port (0-65535)
-     *
-     * @return true if the port is mapped, false otherwise
+     * @return {@code true} if the port is mapped
      */
     public static boolean isMappedTCP(int port) {
-        if (!isUPnPAvailable()) {return false;}
-        return defaultGW.isMapped(port, false);
+        return isUPnPAvailable() && defaultGateway.isMapped(port, false);
     }
 
     /**
-     * Checks if a UDP port is mapped<br>
+     * Checks whether a UDP port is mapped.
      *
      * @param port UDP port (0-65535)
-     *
-     * @return true if the port is mapped, false otherwise
+     * @return {@code true} if the port is mapped
      */
     public static boolean isMappedUDP(int port) {
-        if (!isUPnPAvailable()) {return false;}
-        return defaultGW.isMapped(port, true);
+        return isUPnPAvailable() && defaultGateway.isMapped(port, true);
     }
 
     /**
-     * Gets the external IP address of the default gateway
+     * Gets the external IP address of the default gateway.
      *
-     * @return external IP address as string, or null if not available
+     * @return the external IP address, or {@code null} if unavailable
      */
     public static String getExternalIP() {
-        if (!isUPnPAvailable()) {return null;}
-        return defaultGW.getExternalIP();
+        return isUPnPAvailable() ? defaultGateway.getExternalIP() : null;
     }
 
     /**
-     * Gets the internal IP address of this machine
+     * Gets the internal IP address of this machine.
      *
-     * @return internal IP address as string, or null if not available
+     * @return the internal IP address, or {@code null} if unavailable
      */
     public static String getLocalIP() {
-        if (!isUPnPAvailable()) {return null;}
-        return defaultGW.getLocalIP();
+        return isUPnPAvailable() ? defaultGateway.getLocalIP() : null;
     }
 
     /**
-     * Gets the  IP address of the router
+     * Gets the IP address of the router.
      *
-     * @return internal IP address as string, or null if not available
+     * @return the router IP address, or {@code null} if unavailable
      */
     public static String getDefaultGatewayIP() {
-        if (!isUPnPAvailable()) {return null;}
-        return defaultGW.getGatewayIP();
+        return isUPnPAvailable() ? defaultGateway.getGatewayIP() : null;
     }
-
 }

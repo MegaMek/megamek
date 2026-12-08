@@ -129,7 +129,7 @@ public class NetworkInformationDialog extends AbstractButtonDialog implements Ac
                         JOptionPane.showMessageDialog(this,
                               Messages.getString("NetworkInformation.upnpDisableSuccess") + " " + clientGui.getClient()
                                     .getPort());
-                        clientGui.getClient().getGame().setUPnP(true);
+                        clientGui.getClient().getGame().setUPnP(false);
                     } else {
                         JOptionPane.showMessageDialog(this, Messages.getString("NetworkInformation"
                               + ".upnpDisableFailure"));

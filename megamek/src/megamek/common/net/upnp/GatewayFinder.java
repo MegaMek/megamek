@@ -21,131 +21,144 @@
 
 package megamek.common.net.upnp;
 
+import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Enumeration;
-import java.util.LinkedList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+
+import megamek.logging.MMLogger;
 
 /**
- * Original Code from https://github.com/adolfintel/WaifUPnP/. Added to Megamek as of Feb 2026 under the GPLv3 license.
- * Change made to package name. Thanks Federico Dossena
- *
- * @author Federico
+ * Searches local network interfaces for UPnP internet gateways.
  */
 abstract class GatewayFinder {
 
-    private static final String[] SEARCH_MESSAGES;
+    private static final MMLogger LOGGER = MMLogger.create(GatewayFinder.class);
+    private static final int SEARCH_TIMEOUT_MILLIS = 3_000;
+    private static final int MAX_RESPONSE_BYTES = 1_536;
+    private static final InetSocketAddress SSDP_ADDRESS = new InetSocketAddress("239.255.255.250", 1900);
+    private static final List<String> SEARCH_MESSAGES = List.of(
+          "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
+          "urn:schemas-upnp-org:service:WANIPConnection:1",
+          "urn:schemas-upnp-org:service:WANPPPConnection:1").stream()
+          .map(type -> "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nST: " + type
+                + "\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n\r\n")
+          .toList();
 
-    static {
-        LinkedList<String> m = new LinkedList<String>();
-        for (String type : new String[] { "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
-                                          "urn:schemas-upnp-org:service:WANIPConnection:1",
-                                          "urn:schemas-upnp-org:service:WANPPPConnection:1" }) {
-            m.add("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nST: "
-                  + type
-                  + "\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n\r\n");
+    private final CountDownLatch searchCompletion;
+
+    GatewayFinder() {
+        List<Inet4Address> localAddresses = getLocalAddresses();
+        searchCompletion = new CountDownLatch(localAddresses.size() * SEARCH_MESSAGES.size());
+        for (Inet4Address address : localAddresses) {
+            for (String message : SEARCH_MESSAGES) {
+                GatewayListener listener = new GatewayListener(address, message);
+                listener.start();
+            }
         }
-        SEARCH_MESSAGES = m.toArray(new String[] {});
     }
 
-    private class GatewayListener extends Thread {
+    final boolean isSearching() {
+        return searchCompletion.getCount() > 0;
+    }
 
-        private Inet4Address ip;
-        private String req;
+    final void awaitSearch() throws InterruptedException {
+        searchCompletion.await();
+    }
 
-        public GatewayListener(Inet4Address ip, String req) {
-            setName("UPnP - Gateway Listener");
-            this.ip = ip;
-            this.req = req;
+    abstract void gatewayFound(Gateway gateway);
+
+    private final class GatewayListener extends Thread {
+
+        private final Inet4Address localAddress;
+        private final byte[] request;
+
+        private GatewayListener(Inet4Address localAddress, String message) {
+            super("UPnP Gateway Listener");
+            this.localAddress = localAddress;
+            request = message.getBytes(StandardCharsets.US_ASCII);
+            setDaemon(true);
         }
 
         @Override
         public void run() {
-            boolean foundgw = false;
-            Gateway gw = null;
-            try {
-                byte[] req = this.req.getBytes();
-                DatagramSocket s = new DatagramSocket(new InetSocketAddress(ip, 0));
-                s.send(new DatagramPacket(req, req.length, new InetSocketAddress("239.255.255.250", 1900)));
-                s.setSoTimeout(3000);
-                for (; ; ) {
+            Gateway lastGateway = null;
+            boolean foundExternalAddress = false;
+            try (DatagramSocket socket = new DatagramSocket(new InetSocketAddress(localAddress, 0))) {
+                socket.setSoTimeout(SEARCH_TIMEOUT_MILLIS);
+                socket.send(new DatagramPacket(request, request.length, SSDP_ADDRESS));
+                while (true) {
+                    DatagramPacket response = new DatagramPacket(new byte[MAX_RESPONSE_BYTES], MAX_RESPONSE_BYTES);
                     try {
-                        DatagramPacket recv = new DatagramPacket(new byte[1536], 1536);
-                        s.receive(recv);
-                        gw = new Gateway(recv.getData(), ip, recv.getAddress());
-                        String extIp = gw.getExternalIP();
-                        if ((extIp != null)
-                              && (!extIp.equalsIgnoreCase("0.0.0.0"))) { //Exclude gateways without an external IP
-                            gatewayFound(gw);
-                            foundgw = true;
-                        }
-                    } catch (SocketTimeoutException t) {
+                        socket.receive(response);
+                    } catch (SocketTimeoutException exception) {
                         break;
-                    } catch (Throwable t) {
+                    }
+                    try {
+                        byte[] responseData = new byte[response.getLength()];
+                        System.arraycopy(response.getData(), response.getOffset(), responseData, 0, response.getLength());
+                        Gateway gateway = new Gateway(responseData, localAddress, response.getAddress());
+                        lastGateway = gateway;
+                        String externalAddress = gateway.getExternalIP();
+                        if ((externalAddress != null) && !"0.0.0.0".equals(externalAddress)) {
+                            gatewayFound(gateway);
+                            foundExternalAddress = true;
+                        }
+                    } catch (Exception exception) {
+                        LOGGER.debug("Ignoring invalid UPnP discovery response", exception);
                     }
                 }
-            } catch (Throwable t) {
-            }
-            if ((!foundgw) && (gw != null)) { //Pick the last GW if none have an external IP - internet not up yet??
-                gatewayFound(gw);
-            }
-        }
-    }
-
-    private LinkedList<GatewayListener> listeners = new LinkedList<GatewayListener>();
-
-    public GatewayFinder() {
-        for (Inet4Address ip : getLocalIPs()) {
-            for (String req : SEARCH_MESSAGES) {
-                GatewayListener l = new GatewayListener(ip, req);
-                l.start();
-                listeners.add(l);
+            } catch (IOException exception) {
+                LOGGER.debug("UPnP discovery failed on network interface address {}", localAddress, exception);
+            } finally {
+                if (!foundExternalAddress && (lastGateway != null)) {
+                    gatewayFound(lastGateway);
+                }
+                searchCompletion.countDown();
             }
         }
     }
 
-    public boolean isSearching() {
-        for (GatewayListener l : listeners) {
-            if (l.isAlive()) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    public abstract void gatewayFound(Gateway g);
-
-    private static Inet4Address[] getLocalIPs() {
-        LinkedList<Inet4Address> ret = new LinkedList<Inet4Address>();
+    private static List<Inet4Address> getLocalAddresses() {
+        List<Inet4Address> addresses = new ArrayList<>();
         try {
-            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
-            while (ifaces.hasMoreElements()) {
+            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+            if (interfaces == null) {
+                return addresses;
+            }
+            while (interfaces.hasMoreElements()) {
+                NetworkInterface networkInterface = interfaces.nextElement();
                 try {
-                    NetworkInterface iface = ifaces.nextElement();
-                    if (!iface.isUp() || iface.isLoopback() || iface.isVirtual() || iface.isPointToPoint()) {
+                    if (!networkInterface.isUp()
+                          || networkInterface.isLoopback()
+                          || networkInterface.isVirtual()
+                          || networkInterface.isPointToPoint()) {
                         continue;
                     }
-                    Enumeration<InetAddress> addrs = iface.getInetAddresses();
-                    if (addrs == null) {
-                        continue;
-                    }
-                    while (addrs.hasMoreElements()) {
-                        InetAddress addr = addrs.nextElement();
-                        if (addr instanceof Inet4Address) {
-                            ret.add((Inet4Address) addr);
+                    Enumeration<InetAddress> interfaceAddresses = networkInterface.getInetAddresses();
+                    while (interfaceAddresses.hasMoreElements()) {
+                        InetAddress address = interfaceAddresses.nextElement();
+                        if (address instanceof Inet4Address inet4Address) {
+                            addresses.add(inet4Address);
                         }
                     }
-                } catch (Throwable t) {
+                } catch (SocketException exception) {
+                    LOGGER.debug("Could not inspect network interface {}", networkInterface.getName(), exception);
                 }
             }
-        } catch (Throwable t) {
+        } catch (SocketException exception) {
+            LOGGER.debug("Could not enumerate local network interfaces", exception);
         }
-        return ret.toArray(new Inet4Address[] {});
+        return addresses;
     }
-
 }

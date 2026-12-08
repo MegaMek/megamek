@@ -21,208 +21,314 @@
 
 package megamek.common.net.upnp;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
-import java.net.URL;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.StringTokenizer;
-import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.ParserConfigurationException;
 
+import megamek.logging.MMLogger;
+import megamek.utilities.xml.MMXMLUtility;
 import org.w3c.dom.Document;
+import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
-import org.w3c.dom.traversal.DocumentTraversal;
-import org.w3c.dom.traversal.NodeFilter;
-import org.w3c.dom.traversal.NodeIterator;
+import org.xml.sax.SAXException;
 
 /**
- * Original Code from https://github.com/adolfintel/WaifUPnP/. Added to Megamek as of Feb 2026 under the GPLv3 license.
- * Change made to package name. Thanks Federico Dossena.
- *
- * @author Federico
+ * Represents a UPnP internet gateway discovered on the local network.
  */
 class Gateway {
 
-    private Inet4Address iface;
-    private InetAddress routerip;
+    private static final MMLogger LOGGER = MMLogger.create(Gateway.class);
+    private static final int HTTP_TIMEOUT_MILLIS = 3_000;
+    private static final int MAX_XML_BYTES = 1_048_576;
+    private static final String WAN_SERVICE_PATTERN =
+          "(?i)urn:schemas-upnp-org:service:WAN(?:IP|PPP)Connection:\\d+";
 
-    private String serviceType = null, controlURL = null;
+    private final Inet4Address localAddress;
+    private final InetAddress routerAddress;
+    private final String serviceType;
+    private final URI controlUri;
 
-    public Gateway(byte[] data, Inet4Address ip, InetAddress gatewayip) throws Exception {
-        iface = ip;
-        routerip = gatewayip;
-        String location = null;
-        StringTokenizer st = new StringTokenizer(new String(data), "\n");
-        while (st.hasMoreTokens()) {
-            String s = st.nextToken().trim();
-            if (s.isEmpty() || s.startsWith("HTTP/1.") || s.startsWith("NOTIFY *")) {
+    Gateway(byte[] response, Inet4Address localAddress, InetAddress routerAddress)
+          throws IOException, ParserConfigurationException, SAXException, URISyntaxException {
+        this.localAddress = localAddress;
+        this.routerAddress = routerAddress;
+
+        URI descriptionUri = parseDescriptionUri(response, routerAddress);
+        Document description = parseXml(readHttp(descriptionUri));
+        String discoveredServiceType = null;
+        String discoveredControlUrl = null;
+        NodeList elements = description.getElementsByTagName("*");
+        for (int i = 0; i < elements.getLength(); i++) {
+            Node service = elements.item(i);
+            if (!"service".equals(localName(service))) {
                 continue;
             }
-            String name = s.substring(0, s.indexOf(':')), val = s.length() >= name.length() ?
-                  s.substring(name.length() + 1).trim() :
-                  null;
-            if (name.equalsIgnoreCase("location")) {
-                location = val;
+            String candidateType = childText(service, "serviceType");
+            String candidateControlUrl = childText(service, "controlURL");
+            if ((candidateType != null) && candidateType.matches(WAN_SERVICE_PATTERN)
+                  && (candidateControlUrl != null) && !candidateControlUrl.isBlank()) {
+                discoveredServiceType = candidateType;
+                discoveredControlUrl = candidateControlUrl;
+                break;
+            }
+        }
+        if (discoveredServiceType == null) {
+            throw new IOException("Gateway does not advertise a supported WAN connection service");
+        }
+
+        URI resolvedControlUri = descriptionUri.resolve(discoveredControlUrl.trim());
+        validateRouterUri(resolvedControlUri, routerAddress);
+        serviceType = discoveredServiceType;
+        controlUri = resolvedControlUri;
+    }
+
+    private static URI parseDescriptionUri(byte[] response, InetAddress routerAddress) throws IOException,
+          URISyntaxException {
+        String headers = new String(response, StandardCharsets.US_ASCII);
+        StringTokenizer lines = new StringTokenizer(headers, "\r\n");
+        if (!lines.hasMoreTokens() || !lines.nextToken().matches("HTTP/1\\.[01] 200(?: .*)?")) {
+            throw new IOException("Invalid UPnP discovery response");
+        }
+        URI location = null;
+        while (lines.hasMoreTokens()) {
+            String line = lines.nextToken();
+            int separator = line.indexOf(':');
+            if (separator <= 0) {
+                continue;
+            }
+            if ("location".equalsIgnoreCase(line.substring(0, separator).trim())) {
+                location = new URI(line.substring(separator + 1).trim());
+                break;
             }
         }
         if (location == null) {
-            throw new Exception("Unsupported Gateway");
+            throw new IOException("UPnP discovery response has no location");
         }
-        Document d;
-        d = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(location);
-        NodeList services = d.getElementsByTagName("service");
-        for (int i = 0; i < services.getLength(); i++) {
-            Node service = services.item(i);
-            NodeList n = service.getChildNodes();
-            String serviceType = null, controlURL = null;
-            for (int j = 0; j < n.getLength(); j++) {
-                Node x = n.item(j);
-                if (x.getNodeName().trim().equalsIgnoreCase("serviceType")) {
-                    serviceType = x.getFirstChild().getNodeValue();
-                } else if (x.getNodeName().trim().equalsIgnoreCase("controlURL")) {
-                    controlURL = x.getFirstChild().getNodeValue();
-                }
-            }
-            if (serviceType == null || controlURL == null) {
-                continue;
-            }
-            if (serviceType.trim().toLowerCase().contains(":wanipconnection:") || serviceType.trim()
-                  .toLowerCase()
-                  .contains(":wanpppconnection:")) {
-                this.serviceType = serviceType.trim();
-                this.controlURL = controlURL.trim();
-            }
-        }
-        if (controlURL == null) {
-            throw new Exception("Unsupported Gateway");
-        }
-        int slash = location.indexOf("/", 7); //finds first slash after http://
-        if (slash == -1) {
-            throw new Exception("Unsupported Gateway");
-        }
-        location = location.substring(0, slash);
-        if (!controlURL.startsWith("/")) {
-            controlURL = "/" + controlURL;
-        }
-        controlURL = location + controlURL;
+        validateRouterUri(location, routerAddress);
+        return location;
     }
 
-    private Map<String, String> command(String action, Map<String, String> params) throws Exception {
-        Map<String, String> ret = new HashMap<String, String>();
-        String soap = "<?xml version=\"1.0\"?>\r\n"
-              + "<SOAP-ENV:Envelope xmlns:SOAP-ENV=\"http://schemas.xmlsoap.org/soap/envelope/\" SOAP-ENV:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
-              + "<SOAP-ENV:Body>"
-              + "<m:"
-              + action
-              + " xmlns:m=\""
-              + serviceType
-              + "\">";
-        if (params != null) {
-            for (Map.Entry<String, String> entry : params.entrySet()) {
-                soap += "<" + entry.getKey() + ">" + entry.getValue() + "</" + entry.getKey() + ">";
-            }
+    private static void validateRouterUri(URI uri, InetAddress routerAddress) throws IOException {
+        if (!"http".equalsIgnoreCase(uri.getScheme())
+              || uri.getHost() == null
+              || !uri.getHost().equalsIgnoreCase(routerAddress.getHostAddress())
+              || uri.getUserInfo() != null
+              || uri.getFragment() != null
+              || uri.getPort() > 65_535) {
+            throw new IOException("UPnP URL is not an HTTP endpoint on the discovered gateway");
         }
-        soap += "</m:" + action + "></SOAP-ENV:Body></SOAP-ENV:Envelope>";
-        byte[] req = soap.getBytes();
-        HttpURLConnection conn = (HttpURLConnection) new URL(controlURL).openConnection();
-        conn.setRequestMethod("POST");
-        conn.setDoOutput(true);
-        conn.setRequestProperty("Content-Type", "text/xml");
-        conn.setRequestProperty("SOAPAction", "\"" + serviceType + "#" + action + "\"");
-        conn.setRequestProperty("Connection", "Close");
-        conn.setRequestProperty("Content-Length", "" + req.length);
-        conn.getOutputStream().write(req);
-        Document d = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(conn.getInputStream());
-        NodeIterator iter = ((DocumentTraversal) d).createNodeIterator(d.getDocumentElement(),
-              NodeFilter.SHOW_ELEMENT,
-              null,
-              true);
-        Node n;
-        while ((n = iter.nextNode()) != null) {
-            try {
-                if (n.getFirstChild().getNodeType() == Node.TEXT_NODE) {
-                    ret.put(n.getNodeName(), n.getTextContent());
-                }
-            } catch (Throwable t) {
-            }
-        }
-        conn.disconnect();
-        return ret;
     }
 
-    public String getGatewayIP() {return routerip.getHostAddress();}
-
-    public String getLocalIP() {
-        return iface.getHostAddress();
+    private static String childText(Node parent, String localName) {
+        NodeList children = parent.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {
+            Node child = children.item(i);
+            if (localName.equals(localName(child))) {
+                return child.getTextContent();
+            }
+        }
+        return null;
     }
 
+    private static String localName(Node node) {
+        String name = node.getLocalName() == null ? node.getNodeName() : node.getLocalName();
+        int separator = name.indexOf(':');
+        return separator >= 0 ? name.substring(separator + 1) : name;
+    }
 
-    public String getExternalIP() {
+    private static byte[] readHttp(URI uri) throws IOException {
+        HttpURLConnection connection = openConnection(uri);
         try {
-            Map<String, String> r = command("GetExternalIPAddress", null);
-            return r.get("NewExternalIPAddress");
-        } catch (Throwable t) {
+            int status = connection.getResponseCode();
+            if ((status < HttpURLConnection.HTTP_OK) || (status >= HttpURLConnection.HTTP_MULT_CHOICE)) {
+                throw new IOException("UPnP gateway returned HTTP status " + status);
+            }
+            try (InputStream input = connection.getInputStream()) {
+                return readLimited(input);
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static HttpURLConnection openConnection(URI uri) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
+        connection.setConnectTimeout(HTTP_TIMEOUT_MILLIS);
+        connection.setReadTimeout(HTTP_TIMEOUT_MILLIS);
+        connection.setInstanceFollowRedirects(false);
+        connection.setUseCaches(false);
+        return connection;
+    }
+
+    private static byte[] readLimited(InputStream input) throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8_192];
+        int total = 0;
+        int read;
+        while ((read = input.read(buffer)) != -1) {
+            total += read;
+            if (total > MAX_XML_BYTES) {
+                throw new IOException("UPnP response exceeds the maximum permitted size");
+            }
+            output.write(buffer, 0, read);
+        }
+        return output.toByteArray();
+    }
+
+    private static Document parseXml(byte[] xml) throws IOException, ParserConfigurationException, SAXException {
+        DocumentBuilder builder = MMXMLUtility.newSafeDocumentBuilder();
+        return builder.parse(new ByteArrayInputStream(xml));
+    }
+
+    private Map<String, String> command(String action, Map<String, String> parameters)
+          throws IOException, ParserConfigurationException, SAXException {
+        StringBuilder soap = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+              .append("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" ")
+              .append("s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">")
+              .append("<s:Body><u:").append(action).append(" xmlns:u=\"")
+              .append(escapeXmlAttribute(serviceType)).append("\">");
+        for (Map.Entry<String, String> parameter : parameters.entrySet()) {
+            soap.append('<').append(parameter.getKey()).append('>')
+                  .append(escapeXmlText(parameter.getValue()))
+                  .append("</").append(parameter.getKey()).append('>');
+        }
+        soap.append("</u:").append(action).append("></s:Body></s:Envelope>");
+        byte[] request = soap.toString().getBytes(StandardCharsets.UTF_8);
+
+        HttpURLConnection connection = openConnection(controlUri);
+        connection.setRequestMethod("POST");
+        connection.setDoOutput(true);
+        connection.setFixedLengthStreamingMode(request.length);
+        connection.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"");
+        connection.setRequestProperty("SOAPAction", "\"" + serviceType + "#" + action + "\"");
+        connection.setRequestProperty("Connection", "close");
+        try {
+            try (var output = connection.getOutputStream()) {
+                output.write(request);
+            }
+            int status = connection.getResponseCode();
+            if ((status < HttpURLConnection.HTTP_OK) || (status >= HttpURLConnection.HTTP_MULT_CHOICE)) {
+                throw new IOException("UPnP gateway returned HTTP status " + status);
+            }
+            try (InputStream input = connection.getInputStream()) {
+                return extractValues(parseXml(readLimited(input)));
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static Map<String, String> extractValues(Document document) {
+        Map<String, String> values = new HashMap<>();
+        NodeList elements = document.getElementsByTagName("*");
+        for (int i = 0; i < elements.getLength(); i++) {
+            Element element = (Element) elements.item(i);
+            if (!hasElementChild(element)) {
+                values.put(localName(element), element.getTextContent().trim());
+            }
+        }
+        return values;
+    }
+
+    private static boolean hasElementChild(Element element) {
+        NodeList children = element.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {
+            if (children.item(i) instanceof Element) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String escapeXmlText(String value) {
+        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    private static String escapeXmlAttribute(String value) {
+        return escapeXmlText(value).replace("\"", "&quot;").replace("'", "&apos;");
+    }
+
+    String getGatewayIP() {
+        return routerAddress.getHostAddress();
+    }
+
+    String getLocalIP() {
+        return localAddress.getHostAddress();
+    }
+
+    String getExternalIP() {
+        try {
+            return command("GetExternalIPAddress", Map.of()).get("NewExternalIPAddress");
+        } catch (IOException | ParserConfigurationException | SAXException exception) {
+            LOGGER.debug("Could not retrieve the gateway's external IP address", exception);
             return null;
         }
     }
 
-    public boolean openPort(int port, boolean udp) {
-        if (port < 0 || port > 65535) {
-            throw new IllegalArgumentException("Invalid port");
-        }
-        Map<String, String> params = new HashMap<String, String>();
-        params.put("NewRemoteHost", "");
-        params.put("NewProtocol", udp ? "UDP" : "TCP");
-        params.put("NewInternalClient", iface.getHostAddress());
-        params.put("NewExternalPort", "" + port);
-        params.put("NewInternalPort", "" + port);
-        params.put("NewEnabled", "1");
-        params.put("NewPortMappingDescription", "WaifUPnP");
-        params.put("NewLeaseDuration", "0");
+    boolean openPort(int port, boolean udp) {
+        validatePort(port);
+        Map<String, String> parameters = new HashMap<>();
+        parameters.put("NewRemoteHost", "");
+        parameters.put("NewProtocol", udp ? "UDP" : "TCP");
+        parameters.put("NewInternalClient", localAddress.getHostAddress());
+        parameters.put("NewExternalPort", Integer.toString(port));
+        parameters.put("NewInternalPort", Integer.toString(port));
+        parameters.put("NewEnabled", "1");
+        parameters.put("NewPortMappingDescription", "MegaMek");
+        parameters.put("NewLeaseDuration", "0");
         try {
-            Map<String, String> r = command("AddPortMapping", params);
-            return r.get("errorCode") == null;
-        } catch (Exception ex) {
+            return command("AddPortMapping", parameters).get("errorCode") == null;
+        } catch (IOException | ParserConfigurationException | SAXException exception) {
+            LOGGER.warn("Could not create UPnP port mapping for port {}", port, exception);
             return false;
         }
     }
 
-    public boolean closePort(int port, boolean udp) {
-        if (port < 0 || port > 65535) {
-            throw new IllegalArgumentException("Invalid port");
-        }
-        Map<String, String> params = new HashMap<String, String>();
-        params.put("NewRemoteHost", "");
-        params.put("NewProtocol", udp ? "UDP" : "TCP");
-        params.put("NewExternalPort", "" + port);
+    boolean closePort(int port, boolean udp) {
+        validatePort(port);
+        Map<String, String> parameters = Map.of(
+              "NewRemoteHost", "",
+              "NewProtocol", udp ? "UDP" : "TCP",
+              "NewExternalPort", Integer.toString(port));
         try {
-            command("DeletePortMapping", params);
-            return true;
-        } catch (Exception ex) {
+            return command("DeletePortMapping", parameters).get("errorCode") == null;
+        } catch (IOException | ParserConfigurationException | SAXException exception) {
+            LOGGER.warn("Could not remove UPnP port mapping for port {}", port, exception);
             return false;
         }
     }
 
-    public boolean isMapped(int port, boolean udp) {
-        if (port < 0 || port > 65535) {
-            throw new IllegalArgumentException("Invalid port");
-        }
-        Map<String, String> params = new HashMap<String, String>();
-        params.put("NewRemoteHost", "");
-        params.put("NewProtocol", udp ? "UDP" : "TCP");
-        params.put("NewExternalPort", "" + port);
+    boolean isMapped(int port, boolean udp) {
+        validatePort(port);
+        Map<String, String> parameters = Map.of(
+              "NewRemoteHost", "",
+              "NewProtocol", udp ? "UDP" : "TCP",
+              "NewExternalPort", Integer.toString(port));
         try {
-            Map<String, String> r = command("GetSpecificPortMappingEntry", params);
-            if (r.get("errorCode") != null) {
-                throw new Exception();
-            }
-            return r.get("NewInternalPort") != null;
-        } catch (Exception ex) {
+            Map<String, String> result = command("GetSpecificPortMappingEntry", parameters);
+            return result.get("errorCode") == null && result.containsKey("NewInternalPort");
+        } catch (IOException | ParserConfigurationException | SAXException exception) {
+            LOGGER.debug("Could not check UPnP port mapping for port {}", port, exception);
             return false;
         }
-
     }
 
+    private static void validatePort(int port) {
+        if ((port < 0) || (port > 65_535)) {
+            throw new IllegalArgumentException("Invalid port: " + port);
+        }
+    }
 }

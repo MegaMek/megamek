@@ -1,11 +1,13 @@
 /*
  * Portions of this file are derived from work by Federico Dossena
- * Copyright (C) 2015–2018 Federico Dossena
+ * Copyright (C) 2015-2018 Federico Dossena
  *
  * Originally licensed under the GNU Lesser General Public License v2.1 or later.
  * Relicensed under the GNU General Public License v3 or later as permitted.
  *
- * Copyright (C) 2026 The MegaMek Team.
+ * Original repository: https://github.com/adolfintel/WaifUPnP
+ *
+ * Copyright (C) 2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -17,6 +19,23 @@
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
  * See the GNU General Public License for more details.
+ *
+ * A copy of the GPL should have been included with this project;
+ * if not, see <https://www.gnu.org/licenses/>.
+ *
+ * NOTICE: The MegaMek organization is a non-profit group of volunteers
+ * creating free software for the BattleTech community.
+ *
+ * MechWarrior, BattleMech, `Mech and AeroTech are registered trademarks
+ * of The Topps Company, Inc. All Rights Reserved.
+ *
+ * Catalyst Game Labs and the Catalyst Game Labs logo are trademarks of
+ * InMediaRes Productions, LLC.
+ *
+ * MechWarrior Copyright Microsoft Corporation. MegaMek was created under
+ * Microsoft's "Game Content Usage Rules"
+ * <https://www.xbox.com/en-US/developers/rules> and it is not endorsed by or
+ * affiliated with Microsoft.
  */
 
 package megamek.common.net.upnp;
@@ -34,11 +53,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.StringTokenizer;
+import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
 
 import megamek.logging.MMLogger;
-import megamek.utilities.xml.MMXMLUtility;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -189,7 +209,17 @@ class Gateway {
     }
 
     private static Document parseXml(byte[] xml) throws IOException, ParserConfigurationException, SAXException {
-        DocumentBuilder builder = MMXMLUtility.newSafeDocumentBuilder();
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+        factory.setXIncludeAware(false);
+        factory.setExpandEntityReferences(false);
+        DocumentBuilder builder = factory.newDocumentBuilder();
         return builder.parse(new ByteArrayInputStream(xml));
     }
 
@@ -312,6 +342,16 @@ class Gateway {
     }
 
     boolean isMapped(int port, boolean udp) {
+        return getPortMapping(port, udp).containsKey("NewInternalPort");
+    }
+
+    boolean isMappedToLocalClient(int port, boolean udp) {
+        Map<String, String> mapping = getPortMapping(port, udp);
+        return localAddress.getHostAddress().equals(mapping.get("NewInternalClient"))
+              && Integer.toString(port).equals(mapping.get("NewInternalPort"));
+    }
+
+    private Map<String, String> getPortMapping(int port, boolean udp) {
         validatePort(port);
         Map<String, String> parameters = Map.of(
               "NewRemoteHost", "",
@@ -319,10 +359,10 @@ class Gateway {
               "NewExternalPort", Integer.toString(port));
         try {
             Map<String, String> result = command("GetSpecificPortMappingEntry", parameters);
-            return result.get("errorCode") == null && result.containsKey("NewInternalPort");
+            return result.get("errorCode") == null ? result : Map.of();
         } catch (IOException | ParserConfigurationException | SAXException exception) {
             LOGGER.debug("Could not check UPnP port mapping for port {}", port, exception);
-            return false;
+            return Map.of();
         }
     }
 

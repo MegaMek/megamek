@@ -41,22 +41,28 @@ import java.io.InputStreamReader;
 import java.io.Serial;
 import java.net.InetAddress;
 import java.net.URL;
+import java.util.concurrent.ExecutionException;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.SwingWorker;
 
 import megamek.client.ui.Messages;
 import megamek.client.ui.clientGUI.ClientGUI;
 import megamek.common.net.upnp.UPnP;
+import megamek.logging.MMLogger;
 
 /**
  * A JPanel that holds the networking information about the network information of the current session.
  */
 public class NetworkInformationDialog extends AbstractButtonDialog implements ActionListener {
+
+    private static final MMLogger LOGGER = MMLogger.create(NetworkInformationDialog.class);
 
     private JFrame frame;
 
@@ -69,15 +75,19 @@ public class NetworkInformationDialog extends AbstractButtonDialog implements Ac
     private JLabel remoteIP = new JLabel(Messages.getString("NetworkInformation.blankIP"));
     private final JLabel lblConnectedIP = new JLabel(Messages.getString("NetworkInformation.connectedIP"));
     private JLabel connectedIP = new JLabel(Messages.getString("NetworkInformation.blankIP"));
-    private JLabel lblUPnP = new JLabel(Messages.getString("NetworkInformation.upnp"));
+    private final JLabel lblUPnP = new JLabel(Messages.getString("NetworkInformation.upnpMustBeSetInGame"));
     private final JButton butShowLocalIPs = new JButton(" " + Messages.getString("NetworkInformation.buttonShowIPs"));
     private final JButton butShowRemoteIPs = new JButton(" " + Messages.getString("NetworkInformation.buttonShowIPs"));
     private final JButton butShowHostIPs = new JButton(" " + Messages.getString("NetworkInformation.buttonShowIPs"));
     private final JButton butEnableUPnP = new JButton(" " + Messages.getString("NetworkInformation.butEnableUpnp") +
           " ");
+    private final JCheckBox chkPersistUPnP = new JCheckBox(Messages.getString("NetworkInformation.persistUPnP"));
 
     private final JLabel lblBlank = new JLabel("");
     private ClientGUI clientGui;
+    private boolean upnpOperationInProgress;
+    private boolean upnpStatusCheckInProgress;
+    private SwingWorker<Boolean, Void> upnpStatusWorker;
 
     /**
      * Constructs the network overview panel; the given ClientGUI is used to access the game data.
@@ -95,8 +105,17 @@ public class NetworkInformationDialog extends AbstractButtonDialog implements Ac
 
     private void init(JFrame frame) {
         this.frame = frame;
+        chkPersistUPnP.setSelected((clientGui != null) && clientGui.isPersistUPnP());
         refresh();
         initialize();
+    }
+
+    @Override
+    public void setVisible(boolean visible) {
+        if (visible) {
+            checkExistingMapping();
+        }
+        super.setVisible(visible);
     }
 
     @Override
@@ -111,31 +130,51 @@ public class NetworkInformationDialog extends AbstractButtonDialog implements Ac
             connectedIP.setVisible(!connectedIP.isVisible());
         }
         if (e.getSource() == butEnableUPnP) {
-            if (clientGui != null) {
-                // Enable UPnP if it is not set, disable if it is
-                if (!clientGui.getClient().getGame().getUPnP()) {
-                    boolean successful = UPnP.openPortTCP(clientGui.getClient().getPort());
-                    if (successful) {
-                        JOptionPane.showMessageDialog(this,
-                              Messages.getString("NetworkInformation.upnpSuccess") + " " + clientGui.getClient()
-                                    .getPort());
-                        clientGui.getClient().getGame().setUPnP(true);
-                    } else {
-                        JOptionPane.showMessageDialog(this, Messages.getString("NetworkInformation.upnpFailure"));
+            if ((clientGui != null) && clientGui.isHostedLocally()
+                  && !upnpOperationInProgress && !upnpStatusCheckInProgress) {
+                boolean enabling = !clientGui.isUPnPEnabled();
+                ClientGUI targetClientGui = clientGui;
+                upnpOperationInProgress = true;
+                butEnableUPnP.setEnabled(false);
+                new SwingWorker<Boolean, Void>() {
+                    @Override
+                    protected Boolean doInBackground() {
+                        return enabling ? targetClientGui.enableUPnP() : targetClientGui.disableUPnP();
                     }
-                } else {
-                    boolean successful = UPnP.closePortTCP(clientGui.getClient().getPort());
-                    if (successful) {
-                        JOptionPane.showMessageDialog(this,
-                              Messages.getString("NetworkInformation.upnpDisableSuccess") + " " + clientGui.getClient()
-                                    .getPort());
-                        clientGui.getClient().getGame().setUPnP(false);
-                    } else {
-                        JOptionPane.showMessageDialog(this, Messages.getString("NetworkInformation"
-                              + ".upnpDisableFailure"));
+
+                    @Override
+                    protected void done() {
+                        upnpOperationInProgress = false;
+                        butEnableUPnP.setEnabled(targetClientGui.isHostedLocally());
+                        try {
+                            boolean successful = get();
+                            if (successful) {
+                                String message = enabling ? "NetworkInformation.upnpSuccess"
+                                      : "NetworkInformation.upnpDisableSuccess";
+                                JOptionPane.showMessageDialog(NetworkInformationDialog.this,
+                                      Messages.getString(message, targetClientGui.getClient().getPort()));
+                            } else {
+                                String message = enabling ? "NetworkInformation.upnpFailure"
+                                      : "NetworkInformation.upnpDisableFailure";
+                                JOptionPane.showMessageDialog(NetworkInformationDialog.this,
+                                      Messages.getString(message));
+                            }
+                        } catch (InterruptedException exception) {
+                            Thread.currentThread().interrupt();
+                            LOGGER.error("Interrupted while waiting for the UPnP operation to complete", exception);
+                            JOptionPane.showMessageDialog(NetworkInformationDialog.this,
+                                  Messages.getString(enabling ? "NetworkInformation.upnpFailure"
+                                        : "NetworkInformation.upnpDisableFailure"));
+                        } catch (ExecutionException exception) {
+                            LOGGER.error("UPnP operation failed", exception.getCause());
+                            JOptionPane.showMessageDialog(NetworkInformationDialog.this,
+                                  Messages.getString(enabling ? "NetworkInformation.upnpFailure"
+                                        : "NetworkInformation.upnpDisableFailure"));
+                        } finally {
+                            updateUPnPStatus();
+                        }
                     }
-                }
-                refresh();
+                }.execute();
             }
         }
     }
@@ -179,10 +218,18 @@ public class NetworkInformationDialog extends AbstractButtonDialog implements Ac
         row4.add(Box.createHorizontalGlue());
         row4.add(butEnableUPnP);
 
+        chkPersistUPnP.setEnabled((clientGui != null) && clientGui.isHostedLocally());
+        chkPersistUPnP.addActionListener(event -> {
+            if (clientGui != null) {
+                clientGui.setPersistUPnP(chkPersistUPnP.isSelected());
+            }
+        });
+
         mainPanel.add(row1);
         mainPanel.add(row2);
         mainPanel.add(row3);
         mainPanel.add(row4);
+        mainPanel.add(chkPersistUPnP);
 
         butEnableUPnP.addActionListener(this);
         butShowLocalIPs.addActionListener(this);
@@ -197,18 +244,66 @@ public class NetworkInformationDialog extends AbstractButtonDialog implements Ac
         remoteIP.setText(" " + getIPaddress(false));
         if (clientGui != null) {
             connectedIP.setText(" " + clientGui.getClient().getHost());
-            butEnableUPnP.setEnabled(true);
+            butEnableUPnP.setEnabled(clientGui.isHostedLocally()
+                  && !upnpOperationInProgress && !upnpStatusCheckInProgress);
+            chkPersistUPnP.setSelected(clientGui.isPersistUPnP());
+            chkPersistUPnP.setEnabled(clientGui.isHostedLocally());
         } else {
             butEnableUPnP.setEnabled(false);
+            chkPersistUPnP.setEnabled(false);
         }
-        if (clientGui != null) {
-            if (clientGui.getClient().getGame().getUPnP()) {
-                lblUPnP.setText(Messages.getString("NetworkInformation.upnp") + " enabled");
-            } else {
-                lblUPnP.setText(Messages.getString("NetworkInformation.upnp") + " not configured");
+        updateUPnPStatus();
+    }
+
+    private void checkExistingMapping() {
+        if ((clientGui == null) || !clientGui.isHostedLocally()
+              || ((upnpStatusWorker != null) && !upnpStatusWorker.isDone())) {
+            return;
+        }
+
+        ClientGUI targetClientGui = clientGui;
+        upnpStatusCheckInProgress = true;
+        butEnableUPnP.setEnabled(false);
+        upnpStatusWorker = new SwingWorker<>() {
+            @Override
+            protected Boolean doInBackground() {
+                return UPnP.isMappedTCPToLocalClient(targetClientGui.getClient().getPort());
             }
+
+            @Override
+            protected void done() {
+                boolean mapped;
+                try {
+                    mapped = get();
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    LOGGER.error("Interrupted while checking the UPnP port mapping", exception);
+                    mapped = false;
+                } catch (ExecutionException exception) {
+                    LOGGER.error("Could not check the UPnP port mapping", exception.getCause());
+                    mapped = false;
+                }
+                targetClientGui.setUPnPEnabledFromRouter(mapped);
+                upnpStatusCheckInProgress = false;
+                upnpStatusWorker = null;
+                butEnableUPnP.setEnabled(targetClientGui.isHostedLocally() && !upnpOperationInProgress);
+                updateUPnPStatus();
+            }
+        };
+        upnpStatusWorker.execute();
+    }
+
+    private void updateUPnPStatus() {
+        if ((clientGui != null) && clientGui.isHostedLocally()) {
+            if (clientGui.isUPnPEnabled()) {
+                lblUPnP.setText(Messages.getString("NetworkInformation.upnpEnabled"));
+            } else {
+                lblUPnP.setText(Messages.getString("NetworkInformation.upnpDisabled"));
+            }
+        } else if (clientGui != null) {
+            lblUPnP.setText(Messages.getString("NetworkInformation.upnpHostOnly"));
         } else {
-            lblUPnP.setText(Messages.getString("NetworkInformation.upnp") + " Must be set in game");
+            lblUPnP.setText(Messages.getString("NetworkInformation.upnpMustBeSetInGame"));
         }
     }
 

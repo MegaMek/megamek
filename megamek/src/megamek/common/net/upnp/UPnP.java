@@ -1,11 +1,13 @@
 /*
  * Portions of this file are derived from work by Federico Dossena
- * Copyright (C) 2015–2018 Federico Dossena
+ * Copyright (C) 2015-2018 Federico Dossena
  *
  * Originally licensed under the GNU Lesser General Public License v2.1 or later.
  * Relicensed under the GNU General Public License v3 or later as permitted.
  *
- * Copyright (C) 2026 The MegaMek Team.
+ * Original repository: https://github.com/adolfintel/WaifUPnP
+ *
+ * Copyright (C) 2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -17,6 +19,23 @@
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
  * See the GNU General Public License for more details.
+ *
+ * A copy of the GPL should have been included with this project;
+ * if not, see <https://www.gnu.org/licenses/>.
+ *
+ * NOTICE: The MegaMek organization is a non-profit group of volunteers
+ * creating free software for the BattleTech community.
+ *
+ * MechWarrior, BattleMech, `Mech and AeroTech are registered trademarks
+ * of The Topps Company, Inc. All Rights Reserved.
+ *
+ * Catalyst Game Labs and the Catalyst Game Labs logo are trademarks of
+ * InMediaRes Productions, LLC.
+ *
+ * MechWarrior Copyright Microsoft Corporation. MegaMek was created under
+ * Microsoft's "Game Content Usage Rules"
+ * <https://www.xbox.com/en-US/developers/rules> and it is not endorsed by or
+ * affiliated with Microsoft.
  */
 
 package megamek.common.net.upnp;
@@ -110,6 +129,16 @@ public final class UPnP {
      */
     public static boolean isMappedTCP(int port) {
         return isUPnPAvailable() && defaultGateway.isMapped(port, false);
+    }
+
+    /**
+     * Checks whether a TCP port is mapped to this machine's address and port.
+     *
+     * @param port TCP port (0-65535)
+     * @return {@code true} if the port maps to this machine
+     */
+    public static boolean isMappedTCPToLocalClient(int port) {
+        return isUPnPAvailable() && defaultGateway.isMappedToLocalClient(port, false);
     }
 
     /**

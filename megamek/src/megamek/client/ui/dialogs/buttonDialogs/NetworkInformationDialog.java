@@ -152,7 +152,8 @@ public class NetworkInformationDialog extends AbstractButtonDialog implements Ac
                                 String message = enabling ? "NetworkInformation.upnpSuccess"
                                       : "NetworkInformation.upnpDisableSuccess";
                                 JOptionPane.showMessageDialog(NetworkInformationDialog.this,
-                                      Messages.getString(message, targetClientGui.getClient().getPort()));
+                                      Messages.getString(message,
+                                            Integer.toString(targetClientGui.getClient().getPort())));
                             } else {
                                 String message = enabling ? "NetworkInformation.upnpFailure"
                                       : "NetworkInformation.upnpDisableFailure";

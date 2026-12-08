@@ -51,6 +51,10 @@ import megamek.logging.MMLogger;
  * lance that needs fast units, say - the new unit must leave the formation still meeting them. When nothing does, the
  * slot keeps the unit it had.</p>
  *
+ * <p>A formation that fields one design in every slot - an artillery battery, a company of one model - is no
+ * exception. Only the unit picked is swapped, so it no longer matches its formation-mates, which keep the design they
+ * share. The player asked for that unit to go, and redrawing the whole formation is what Change Formation is for.</p>
+ *
  * <p>The pilot stays: the slot's commander is put in the new unit. The slot is also brought back into the force if
  * it had been struck out, since striking a unit out and rerolling it both say the player did not want that unit.</p>
  */
@@ -70,7 +74,13 @@ public final class UnitReroller {
         NOT_A_UNIT("ForceGeneratorDialog.rerollUnit.notAUnit"),
         /** The node is a ship, which has its own reroll that keeps its bays and docked craft. */
         SHIP("ForceGeneratorDialog.rerollUnit.ship"),
-        /** The formation fields one design in every slot, such as an artillery battery. */
+        /**
+         * The formation fields one design in every slot, such as an artillery battery.
+         *
+         * @deprecated A unit in such a formation is now rerolled like any other, so this is never returned. Kept so
+         *       a host that switches over every refusal still compiles.
+         */
+        @Deprecated(since = "0.51.01", forRemoval = true)
         ONE_DESIGN_FORMATION("ForceGeneratorDialog.rerollUnit.oneDesign");
 
         private final String messageKey;
@@ -119,17 +129,6 @@ public final class UnitReroller {
             LOGGER.debug("[ForceGen][RerollUnit] '{}': has no pilot to put in a new unit", slot.parseName());
             return Refusal.NOT_A_UNIT;
         }
-        ForceDescriptor parent = slot.getParent();
-        if (parent == null) {
-            return null;
-        }
-        boolean parentPinsModel = !parent.getModels().isEmpty();
-        boolean parentPinsChassis = !parent.getChassis().isEmpty();
-        if (parentPinsModel || parentPinsChassis) {
-            LOGGER.debug("[ForceGen][RerollUnit] '{}': its formation '{}' fields one design (models={} chassis={})",
-                  slot.parseName(), parent.parseName(), parent.getModels(), parent.getChassis());
-            return Refusal.ONE_DESIGN_FORMATION;
-        }
         return null;
     }
 
@@ -150,6 +149,9 @@ public final class UnitReroller {
             return null;
         }
         String before = slot.getModelName();
+        // The slot's pins are lifted for the draw. In a formation that fields one design they are that shared design,
+        // copied down from the formation, and leaving them would let the slot draw nothing but the unit it is losing.
+        logSharedDesign(slot);
         Set<String> pinnedModels = new HashSet<>(slot.getModels());
         Set<String> pinnedChassis = new HashSet<>(slot.getChassis());
         Set<String> pinnedVariants = new HashSet<>(slot.getVariants());
@@ -192,6 +194,21 @@ public final class UnitReroller {
         slot.setIncludedRecursively(true);
         LOGGER.info("[ForceGen][RerollUnit] '{}' -> '{}' after {} draw(s)", before, picked.getKey(), draws);
         return new Outcome(before, picked.getKey(), draws);
+    }
+
+    /** Notes when the slot is leaving a design its whole formation shares, so the mismatch is explained in the log. */
+    private static void logSharedDesign(ForceDescriptor slot) {
+        ForceDescriptor parent = slot.getParent();
+        if (parent == null) {
+            return;
+        }
+        boolean parentPinsModel = !parent.getModels().isEmpty();
+        boolean parentPinsChassis = !parent.getChassis().isEmpty();
+        if (parentPinsModel || parentPinsChassis) {
+            LOGGER.info("[ForceGen][RerollUnit] '{}': its formation '{}' fields one design (models={} chassis={});"
+                        + " only this unit is swapped, the rest keep it", slot.parseName(), parent.parseName(),
+                  parent.getModels(), parent.getChassis());
+        }
     }
 
     /**

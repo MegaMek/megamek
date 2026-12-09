@@ -148,6 +148,8 @@ class MovePathHandler extends AbstractTWRuleHandler {
     // Track if we already sent a special report popup for EMP mines during this move
     private boolean sentEMPPopupThisMove = false;
     private boolean deploymentRefused = false;
+    private boolean movementAccepted = true;
+    private String movementRejectionReason;
 
     // get a list of coordinates that the unit passed through this turn
     // so that I can later recover potential bombing targets
@@ -337,7 +339,11 @@ class MovePathHandler extends AbstractTWRuleHandler {
         return deploymentRefused;
     }
 
-    void processMovement() {
+    String getMovementRejectionReason() {
+        return movementRejectionReason;
+    }
+
+    boolean processMovement() {
         // Do the deployment first, avoids future issues
         // Since the step DEPLOY is only used by WoD, just process if it has it.
         if (md.contains(MoveStepType.DEPLOY)) {
@@ -374,8 +380,10 @@ class MovePathHandler extends AbstractTWRuleHandler {
             boolean isLegalLocation = deploymentProcess.isLegalDeployment(position, boardId, entity, facing);
             if (!isLegalLocation) {
                 deploymentRefused = true;
+                movementRejectionReason = Messages.getString("DeploymentDisplay.cantDeployInto",
+                      entity.getShortName(), (position == null) ? "?" : position.getBoardNum());
                 deploymentProcess.refuseIllegalDeployment(entity.getOwnerId(), entity, position, entity.getOwnerId());
-                return;
+                return false;
             }
 
             // Under double blind the client cannot see enemy units, so it may deploy onto one (issue 9488)
@@ -383,9 +391,11 @@ class MovePathHandler extends AbstractTWRuleHandler {
                   entityElevation, assaultDrop);
             if (blocker != null) {
                 deploymentRefused = true;
+                movementRejectionReason = Messages.getString("DeploymentDisplay.stackingRefusedUnseen",
+                      entity.getShortName(), position.getBoardNum());
                 deploymentProcess.refuseStackedDeployment(entity.getOwnerId(), entity, blocker, position,
                       entity.getOwnerId());
-                return;
+                return false;
             }
 
             deploymentProcess.processDeployment(entity,
@@ -462,7 +472,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 entity.mpUsed = 0;
                 entity.delta_distance = 0;
                 gameManager.entityUpdate(entity.getId());
-                return;
+                return true;
             }
         }
 
@@ -611,7 +621,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 entity.mpUsed = levelsDescended * costPerLevel;
                 entity.delta_distance = 0;
                 gameManager.entityUpdate(entity.getId());
-                return;
+                return true;
             }
             // Standard EDGE DANGLE: 2 levels per turn, no PSR. Requires 2 functional arms
             // (canDangle). If a one-armed Mek's path somehow falls through to here (client
@@ -627,7 +637,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 entity.mpUsed = 0;
                 entity.delta_distance = 0;
                 gameManager.entityUpdate(entity.getId());
-                return;
+                return true;
             }
             int dangleElevation = cliffTopAlt - ClimbingHelper.DANGLE_LEVELS_PER_TURN - destHex.getLevel();
             dangleElevation = Math.max(0, dangleElevation);
@@ -663,7 +673,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
             entity.mpUsed = 0;
             entity.delta_distance = 0;
             gameManager.entityUpdate(entity.getId());
-            return;
+            return true;
         }
         if (canProcessDangle) {
             int downStepCount = (int) md.getStepVector().stream().filter(s -> s.getType() == MoveStepType.DOWN).count();
@@ -759,7 +769,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 entity.moved = EntityMovementType.MOVE_WALK;
                 entity.setDone(true);
                 gameManager.entityUpdate(entity.getId());
-                return;
+                return true;
             }
             boolean isDrop = (downStepCount >= 2);
 
@@ -779,7 +789,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
                     entity.mpUsed = 0;
                     entity.delta_distance = 0;
                     gameManager.entityUpdate(entity.getId());
-                    return;
+                    return true;
                 }
                 // From dangling: reduce modifiers by 2 (TO:AR p.20)
                 // From climbing (not dangling): standard leaping modifiers.
@@ -842,7 +852,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
                         entity.setDone(true);
                         entity.moved = EntityMovementType.MOVE_WALK;
                         gameManager.entityUpdate(entity.getId());
-                        return;
+                        return true;
                     }
                 }
 
@@ -861,7 +871,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 entity.setDone(true);
                 entity.moved = EntityMovementType.MOVE_WALK;
                 gameManager.entityUpdate(entity.getId());
-                return;
+                return true;
 
             } else if (!isDrop && ClimbingHelper.canDangle(entity)) {
                 // DANGLE: lower by 2 levels, spend full turn. The descent extends into water /
@@ -897,7 +907,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 entity.setDone(true);
                 entity.moved = EntityMovementType.MOVE_WALK;
                 gameManager.entityUpdate(entity.getId());
-                return;
+                return true;
             }
         }
 
@@ -930,7 +940,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
                                                       legalPos));
                 // If we're grounded or destroyed by crew loss, end movement
                 if (entity.isDoomed() || (!entity.isSpaceborne() && !entity.isAirborne())) {
-                    return;
+                    return true;
                 }
             } else if ((entity instanceof Mek) || (entity instanceof Aero)) {
                 report = new Report(2020);
@@ -939,14 +949,14 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 report.addDesc(entity);
                 addReport(report);
                 addReport(gameManager.ejectEntity(entity, false));
-                return;
+                return true;
             } else if ((entity instanceof Tank) && !entity.isCarcass()) {
                 report = new Report(2025);
                 report.subject = entity.getId();
                 report.addDesc(entity);
                 addReport(report);
                 addReport(gameManager.ejectEntity(entity, false));
-                return;
+                return true;
             }
         }
 
@@ -965,7 +975,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 // Mark entity's turn as complete so client advances to next unit
                 entity.setDone(true);
                 gameManager.entityUpdate(entity.getId());
-                return;
+                return true;
             }
         }
 
@@ -978,7 +988,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
             }
             entity.setDone(true);
             gameManager.entityUpdate(entity.getId());
-            return;
+            return true;
         }
 
         if (md.contains(MoveStepType.CAREFUL_STAND)) {
@@ -1025,7 +1035,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
             }
             entity.setDone(true);
             gameManager.entityUpdate(entity.getId());
-            return;
+            return true;
         }
 
         if (md.contains(MoveStepType.VERTICAL_TAKE_OFF) && entity.isAero() && (entity instanceof IAero aero)) {
@@ -1052,7 +1062,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
             }
             entity.setDone(true);
             gameManager.entityUpdate(entity.getId());
-            return;
+            return true;
         }
 
         if ((md.contains(MoveStepType.LAND) || md.contains(MoveStepType.VERTICAL_LAND)) && entity.isAero()) {
@@ -1087,7 +1097,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
                                                                                TaintedAtmosphereHandler.ExhaustWashMoment.LANDING);
             entity.setDone(true);
             gameManager.entityUpdate(entity.getId());
-            return;
+            return true;
         }
 
         // okay, proceed with movement calculations
@@ -1154,7 +1164,8 @@ class MovePathHandler extends AbstractTWRuleHandler {
             logger.warn(String.format("Attempted to skip turn for %s (%s) which is not on the board!",
                                       entity,
                                       entity.getOwner().getName()));
-            return;
+            movementRejectionReason = Messages.getString("MovementDisplay.serverRejectedMovement");
+            return false;
         }
 
         // check for starting in liquid magma
@@ -1203,7 +1214,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
             }
             entity.setDone(true);
             gameManager.entityUpdate(entity.getId());
-            return;
+            return true;
         }
 
         // iterate through steps
@@ -2202,6 +2213,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 addReport(report);
             }
         }
+        return movementAccepted;
     }
 
     /**

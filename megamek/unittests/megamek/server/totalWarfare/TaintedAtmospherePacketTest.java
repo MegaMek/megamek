@@ -34,6 +34,7 @@
 package megamek.server.totalWarfare;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 
@@ -44,6 +45,7 @@ import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.Packet;
 import megamek.common.planetaryConditions.AtmosphericTaint;
 import megamek.common.planetaryConditions.PlanetaryConditions;
+import megamek.server.PacketProcessingException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -104,7 +106,8 @@ class TaintedAtmospherePacketTest {
         sendConditionsAsPacket(AtmosphericTaint.TAINTED_CAUSTIC);
         game.setPhase(GamePhase.DEPLOYMENT);
 
-        sendConditionsAsPacket(AtmosphericTaint.TOXIC_FLAME);
+        assertThrows(PacketProcessingException.class,
+              () -> sendConditionsAsPacket(AtmosphericTaint.TOXIC_FLAME));
 
         assertEquals(AtmosphericTaint.TAINTED_CAUSTIC, game.getPlanetaryConditions().getAtmosphericTaint(),
               "the server should refuse a conditions change once deployment has begun");

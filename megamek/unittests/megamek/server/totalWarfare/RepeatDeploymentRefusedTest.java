@@ -33,6 +33,7 @@
 package megamek.server.totalWarfare;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.spy;
@@ -54,6 +55,7 @@ import megamek.common.units.Crew;
 import megamek.common.units.CrewType;
 import megamek.common.units.EntityMovementMode;
 import megamek.common.units.VTOL;
+import megamek.server.PacketProcessingException;
 import megamek.server.Server;
 import megamek.utils.ServerFactory;
 import org.junit.jupiter.api.AfterEach;
@@ -121,7 +123,8 @@ class RepeatDeploymentRefusedTest extends GameBoardTestCase {
         getGame().setTurnVector(List.of(new SpecificEntityTurn(PLAYER_ID, ENTITY_ID)));
         getGame().setTurnIndex(0, PLAYER_ID);
 
-        gameManager.handlePacket(PLAYER_ID, new Packet(PacketCommand.ENTITY_MOVE, ENTITY_ID, stalePath));
+        assertThrows(PacketProcessingException.class,
+              () -> gameManager.handlePacket(PLAYER_ID, new Packet(PacketCommand.ENTITY_MOVE, ENTITY_ID, stalePath)));
 
         assertEquals(CURRENT_HEX, unit.getPosition(), "A deployed unit must not be moved back to a DEPLOY step's hex");
         verify(gameManager).send(eq(PLAYER_ID), argThat(packet -> packet.command() == PacketCommand.SENDING_TURNS));

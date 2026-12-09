@@ -1395,6 +1395,13 @@ public class MoveStep implements Serializable {
     }
 
     /**
+     * @return {@code true} if this step ends in a hex that violates stacking rules.
+     */
+    public boolean isStackingViolation() {
+        return isStackingViolation;
+    }
+
+    /**
      * Update this step's status as the ending position of a path. See {@link #isLegalEndPos()},
      * {@link #isEndPos(MovePath)}, and {@link MovePath#addStep(MoveStep)} for additional information.
      *

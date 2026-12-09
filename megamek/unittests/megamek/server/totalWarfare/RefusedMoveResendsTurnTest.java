@@ -32,6 +32,7 @@
  */
 package megamek.server.totalWarfare;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.spy;
@@ -51,6 +52,7 @@ import megamek.common.units.Crew;
 import megamek.common.units.CrewType;
 import megamek.common.units.EntityMovementMode;
 import megamek.common.units.VTOL;
+import megamek.server.PacketProcessingException;
 import megamek.server.Server;
 import megamek.utils.ServerFactory;
 import org.junit.jupiter.api.AfterEach;
@@ -107,8 +109,8 @@ class RefusedMoveResendsTurnTest extends GameBoardTestCase {
         getGame().setTurnVector(List.of(new SpecificEntityTurn(PLAYER_ID, TURN_ENTITY_ID)));
         getGame().setTurnIndex(0, PLAYER_ID);
 
-        gameManager.handlePacket(PLAYER_ID,
-              new Packet(PacketCommand.ENTITY_MOVE, REFUSED_ENTITY_ID, new MovePath(getGame(), refused)));
+        assertThrows(PacketProcessingException.class, () -> gameManager.handlePacket(PLAYER_ID,
+              new Packet(PacketCommand.ENTITY_MOVE, REFUSED_ENTITY_ID, new MovePath(getGame(), refused))));
 
         verify(gameManager).send(eq(PLAYER_ID), argThat(packet -> packet.command() == PacketCommand.SENDING_TURNS));
         verify(gameManager).send(eq(PLAYER_ID), argThat(packet -> (packet.command() == PacketCommand.TURN)

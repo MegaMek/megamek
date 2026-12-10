@@ -93,7 +93,7 @@ public class PlasmaRifleHandler extends AmmoWeaponHandler {
     protected int damagePerHitAgainst(Entity entityTarget) {
         int damage = super.damagePerHitAgainst(entityTarget);
         if (takesPlasmaDamageInsteadOfHeat(entityTarget)) {
-            damage += rollPlasmaDamageInsteadOfHeat(numWeaponsHit);
+            damage += rollPlasmaDamageInsteadOfHeat(plasmaWeaponsInThisHit());
         }
         return damage;
     }

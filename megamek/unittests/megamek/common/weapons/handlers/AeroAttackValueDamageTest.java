@@ -633,6 +633,41 @@ class AeroAttackValueDamageTest extends GameBoardTestCase {
         assertEquals(1, countPlasmaDamageRollReports(reports), "the 1D6 roll is shown in the report");
     }
 
+    /**
+     * Under Aero Sanity a capital fighter's weapon group lands one weapon at a time, so each of three Plasma Rifles that
+     * hit rolls one die: 3 x (10 + 5) = 45 points, not three dice for every rifle.
+     */
+    @Test
+    void aeroSanityPlasmaRifleGroupRollsOneDiePerRifle() throws Exception {
+        game.getOptions().getOption(OptionsConstants.ADVANCED_AERO_RULES_AERO_SANITY).setValue(true);
+        makeTargetACapitalFighter();
+        AeroSpaceFighter fighter = addFighter();
+        Mounted<?> rifles = addFighterPlasmaWeapon(fighter, "ISPlasmaRifle");
+        rifles.setNWeapons(3);
+        putInASquadronOfOne(fighter);
+        int capitalArmorBefore = target.getCapArmor();
+
+        Vector<Report> reports;
+        try (var dice = Mockito.mockStatic(Compute.class, Mockito.CALLS_REAL_METHODS)) {
+            dice.when(Compute::d6).thenReturn(5);
+            dice.when(() -> Compute.missilesHit(Mockito.anyInt(), Mockito.anyInt())).thenReturn(3);
+            reports = fire(fighter, rifles);
+        }
+
+        assertEquals(45, capitalArmorBefore - target.getCapArmor(), "three rifles at 10 + 5 each");
+        assertEquals(3, countPlasmaDamageRollReports(reports), "one die shown for each rifle that hit");
+    }
+
+    private void putInASquadronOfOne(AeroSpaceFighter fighter) {
+        FighterSquadron squadron = new FighterSquadron("Attacker Squadron");
+        squadron.setGame(game);
+        squadron.setId(game.getNextEntityId());
+        squadron.setOwner(attackerOwner);
+        game.addEntity(squadron);
+        squadron.load(fighter, false);
+        assertTrue(fighter.isCapitalFighter());
+    }
+
     /** A lone fighter is not a capital fighter and takes plasma heat as before, so no 1D6 damage roll is reported. */
     @Test
     void plasmaRifleOnALoneFighterReportsNoDamageRoll() throws Exception {

@@ -209,7 +209,7 @@ public class PlasmaCannonHandler extends AmmoWeaponHandler {
     @Override
     protected int damagePerHitAgainst(Entity entityTarget) {
         if (takesPlasmaDamageInsteadOfHeat(entityTarget)) {
-            return rollPlasmaDamageInsteadOfHeat(numWeaponsHit);
+            return rollPlasmaDamageInsteadOfHeat(plasmaWeaponsInThisHit());
         }
         return super.damagePerHitAgainst(entityTarget);
     }

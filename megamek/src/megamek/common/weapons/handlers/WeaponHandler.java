@@ -1844,6 +1844,17 @@ public class WeaponHandler implements AttackHandler, Serializable {
     }
 
     /**
+     * How many plasma weapons one application of damage stands for. A capital fighter's weapon group usually lands as
+     * one block for every weapon that hit. Under Aero Sanity it lands one weapon at a time (a salvo), so each
+     * application is a single weapon and rolls a single die.
+     *
+     * @return {@code 1} when the hits are applied one weapon at a time, otherwise the number of weapons that hit
+     */
+    protected int plasmaWeaponsInThisHit() {
+        return bSalvo ? 1 : numWeaponsHit;
+    }
+
+    /**
      * Rolls the damage a capital fighter or squadron takes in place of plasma heat: 1D6 standard-scale points for each
      * plasma weapon that hit (SO:AAR p.30). Each die is shown in the report, so the player can see the roll.
      *

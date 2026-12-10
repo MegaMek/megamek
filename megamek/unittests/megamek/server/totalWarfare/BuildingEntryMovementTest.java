@@ -55,8 +55,10 @@ import megamek.common.board.Coords;
 import megamek.common.board.CubeCoords;
 import megamek.common.enums.BasementType;
 import megamek.common.enums.BuildingType;
+import megamek.common.enums.MoveStepType;
 import megamek.common.equipment.EquipmentType;
 import megamek.common.game.Game;
+import megamek.common.moves.MovePath;
 import megamek.common.net.packets.Packet;
 import megamek.common.units.BipedMek;
 import megamek.common.units.BuildingEntity;
@@ -209,5 +211,24 @@ class BuildingEntryMovementTest extends GameBoardTestCase {
         enterBuilding(mek);
 
         verify(gameManager, never()).vehicleMotiveDamage(any(Tank.class), anyInt());
+    }
+
+    @Test
+    void deploymentHexCollapseIsSkippedOnlyWhenJumpLandingIsElsewhere() {
+        BipedMek mek = addUnit(new BipedMek(), 50);
+        mek.setPosition(OUTSIDE_HEX);
+        mek.setFacing(OUTSIDE_HEX.direction(BUILDING_HEX));
+        MovePath jumpingPath = new MovePath(game, mek);
+        jumpingPath.addStep(MoveStepType.DEPLOY);
+        jumpingPath.addStep(MoveStepType.START_JUMP);
+        jumpingPath.addStep(MoveStepType.FORWARDS);
+        assertEquals(BUILDING_HEX, jumpingPath.getFinalCoords());
+        assertTrue(MovePathHandler.shouldSkipDeploymentHexCollapse(jumpingPath, OUTSIDE_HEX));
+        assertFalse(MovePathHandler.shouldSkipDeploymentHexCollapse(jumpingPath, BUILDING_HEX));
+
+        MovePath landingOnDeploymentHexPath = new MovePath(game, mek);
+        landingOnDeploymentHexPath.addStep(MoveStepType.DEPLOY);
+        landingOnDeploymentHexPath.addStep(MoveStepType.START_JUMP);
+        assertFalse(MovePathHandler.shouldSkipDeploymentHexCollapse(landingOnDeploymentHexPath, OUTSIDE_HEX));
     }
 }

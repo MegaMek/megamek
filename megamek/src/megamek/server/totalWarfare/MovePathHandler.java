@@ -339,6 +339,26 @@ class MovePathHandler extends AbstractTWRuleHandler {
         return deploymentRefused;
     }
 
+    /**
+     * Determines whether a deployment step in a jump path should skip the hex collapse check. This is as per Walk on Deployment
+     *
+     * @param movePath the movement path
+     * @param coords   coordinates to check
+     * @return true if we should skip.
+     */
+    static boolean shouldSkipDeploymentHexCollapse(MovePath movePath, Coords coords) {
+        if (!movePath.isJumping()) {
+            return false;
+        }
+        for (MoveStep step : movePath.getStepVector()) {
+            if (step.getType() == MoveStepType.DEPLOY) {
+                return !step.getPosition().equals(movePath.getFinalCoords())
+                       && step.getPosition().equals(coords);
+            }
+        }
+        return false;
+    }
+
     void processMovement() {
         // Do the deployment first, avoids future issues
         // Since the step DEPLOY is only used by WoD, just process if it has it.
@@ -397,7 +417,8 @@ class MovePathHandler extends AbstractTWRuleHandler {
                                                 entityElevation,
                                                 loadVector,
                                                 assaultDrop,
-                                                setDone);
+                                                setDone,
+                                                shouldSkipDeploymentHexCollapse(md, position));
             Hex hex = gameManager.getGame().getBoard(boardId).getHex(position);
             addReport(gameManager.doSetLocationsExposure(entity, hex, false, entity.getElevation()));
             // Update Aero sensors for a space or atmospheric game
@@ -4825,9 +4846,12 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 // TODO : what if a building collapses into rubble?
             }
 
-            if (stepMoveType != EntityMovementType.MOVE_JUMP && (step.getClearance() == 0 || (entity.getMovementMode()
-                                                                                                    .isWiGE() && (step.getClearance() == 1)) || curElevation == curHex.terrainLevel(
-                    Terrains.BLDG_ELEV) || curElevation == curHex.terrainLevel(Terrains.BRIDGE_ELEV))) {
+            if ((stepMoveType != EntityMovementType.MOVE_JUMP)
+                && !shouldSkipDeploymentHexCollapse(md, curPos)
+                && (step.getClearance() == 0 || (entity.getMovementMode()
+                                                      .isWiGE() && (step.getClearance() == 1))
+                    || curElevation == curHex.terrainLevel(Terrains.BLDG_ELEV)
+                    || curElevation == curHex.terrainLevel(Terrains.BRIDGE_ELEV))) {
                 IBuilding bldg = getGame().getBoard(curBoardId).getBuildingAt(curPos);
                 if ((bldg != null) && (entity.getElevation() >= 0)) {
                     boolean wigeFlyingOver = entity.getMovementMode() == EntityMovementMode.WIGE

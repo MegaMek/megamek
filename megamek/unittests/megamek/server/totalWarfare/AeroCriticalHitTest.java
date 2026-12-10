@@ -52,6 +52,7 @@ import megamek.common.options.IOption;
 import megamek.common.options.OptionsConstants;
 import megamek.common.units.AeroSpaceFighter;
 import megamek.common.units.Entity;
+import megamek.common.units.FighterSquadron;
 import megamek.server.Server;
 import megamek.utils.ServerFactory;
 import org.junit.jupiter.api.AfterEach;
@@ -112,6 +113,20 @@ class AeroCriticalHitTest {
         asf.setId(game.getNextEntityId());
         game.addEntity(asf);
         asf.setOwner(player);
+        return asf;
+    }
+
+    /**
+     * Loads a fighter and puts it in a squadron of one. A fighter in a squadron is a capital fighter whatever the rule
+     * for a fighter on its own, so the capital fighter tests use this (SO:AAR p.26).
+     */
+    AeroSpaceFighter loadSquadronFighter(String filename) throws EntityLoadingException {
+        AeroSpaceFighter asf = loadASF(filename);
+        FighterSquadron squadron = new FighterSquadron("Alpha");
+        squadron.setId(game.getNextEntityId());
+        squadron.setOwner(player);
+        game.addEntity(squadron);
+        squadron.load(asf, false);
         return asf;
     }
 
@@ -375,7 +390,7 @@ class AeroCriticalHitTest {
                   .getOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER);
             capitalFighterOption.setValue(true);
 
-            AeroSpaceFighter asf = loadASF("Cheetah F-11.blk");
+            AeroSpaceFighter asf = loadSquadronFighter("Cheetah F-11.blk");
             asf.setCapArmor(10);
 
             // 14 ER medium lasers: 70 standard damage in one block, each laser worth 5
@@ -400,7 +415,7 @@ class AeroCriticalHitTest {
                   .getOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER);
             capitalFighterOption.setValue(true);
 
-            AeroSpaceFighter asf = loadASF("Cheetah F-11.blk");
+            AeroSpaceFighter asf = loadSquadronFighter("Cheetah F-11.blk");
             asf.setCapArmor(10);
 
             // Two ER medium lasers and a small laser: 14 standard damage, 1 capital point
@@ -425,7 +440,7 @@ class AeroCriticalHitTest {
                   .getOption(OptionsConstants.ADVANCED_AERO_RULES_STRATOPS_CAPITAL_FIGHTER);
             capitalFighterOption.setValue(true);
 
-            AeroSpaceFighter asf = loadASF("Cheetah F-11.blk");
+            AeroSpaceFighter asf = loadSquadronFighter("Cheetah F-11.blk");
             asf.setCapArmor(1);
 
             HitData hit = new HitData(AeroSpaceFighter.LOC_LEFT_WING);

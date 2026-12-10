@@ -339,6 +339,13 @@ class MovePathHandler extends AbstractTWRuleHandler {
         return deploymentRefused;
     }
 
+    /**
+     * Determines whether a deployment step in a jump path should skip the hex collapse check. This is as per Walk on Deployment
+     *
+     * @param movePath the movement path
+     * @param coords   coordinates to check
+     * @return true if we should skip.
+     */
     static boolean shouldSkipDeploymentHexCollapse(MovePath movePath, Coords coords) {
         if (!movePath.isJumping()) {
             return false;

@@ -38,8 +38,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -76,13 +78,18 @@ import megamek.server.Server;
 import megamek.utils.ServerFactory;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.MockedStatic;
 
 class TWGameManagerTest {
+    private static final String BASE_ROLL = "base roll";
+    private static final int ONE_ROLL_REPORT = 2290;
+
     private TWGameManager gameManager;
     private Game game;
     private Server server;
@@ -113,7 +120,7 @@ class TWGameManagerTest {
         game.addControlRoll(new PilotingRollData(aero.getId(), 0, "avionics hit"));
         game.addControlRoll(new PilotingRollData(aero.getId(), 0, "threshold"));
         game.addControlRoll(new PilotingRollData(aero.getId(), 0, "highest damage threshold exceeded"));
-        gameManager.addControlWithAdvAtmospheric(aero, rolls, reasons);
+        gameManager.addControlWithAdvAtmospheric(aero, rolls, reasons, new PilotingRollData(aero.getId(), 5, BASE_ROLL));
         assertEquals(1, rolls.size());
     }
 
@@ -128,7 +135,7 @@ class TWGameManagerTest {
         game.addControlRoll(new PilotingRollData(aero.getId(), 0, "avionics hit"));
         game.addControlRoll(new PilotingRollData(aero.getId(), 0, "threshold"));
         game.addControlRoll(new PilotingRollData(aero.getId(), 0, "highest damage threshold exceeded"));
-        gameManager.addControlWithAdvAtmospheric(aero, rolls, reasons);
+        gameManager.addControlWithAdvAtmospheric(aero, rolls, reasons, new PilotingRollData(aero.getId(), 5, BASE_ROLL));
         assertTrue(reasons.toString().contains("critical hit"));
         assertTrue(reasons.toString().contains("avionics hit"));
         assertTrue(reasons.toString().contains("threshold"));
@@ -146,7 +153,7 @@ class TWGameManagerTest {
         game.addControlRoll(new PilotingRollData(mek.getId(), 0, "avionics hit"));
         game.addControlRoll(new PilotingRollData(mek.getId(), 0, "threshold"));
         game.addControlRoll(new PilotingRollData(mek.getId(), 0, "highest damage threshold exceeded"));
-        gameManager.addControlWithAdvAtmospheric(mek, rolls, reasons);
+        gameManager.addControlWithAdvAtmospheric(mek, rolls, reasons, new PilotingRollData(mek.getId(), 5, BASE_ROLL));
         assertEquals(1, rolls.size());
     }
 
@@ -161,10 +168,104 @@ class TWGameManagerTest {
         game.addControlRoll(new PilotingRollData(mek.getId(), 0, "avionics hit"));
         game.addControlRoll(new PilotingRollData(mek.getId(), 0, "threshold"));
         game.addControlRoll(new PilotingRollData(mek.getId(), 0, "highest damage threshold exceeded"));
-        gameManager.addControlWithAdvAtmospheric(mek, rolls, reasons);
+        gameManager.addControlWithAdvAtmospheric(mek, rolls, reasons, new PilotingRollData(mek.getId(), 5, BASE_ROLL));
         assertTrue(reasons.toString().contains("avionics hit"));
         assertTrue(reasons.toString().contains("threshold"));
         assertTrue(reasons.toString().contains("highest damage threshold exceeded"));
+    }
+
+    @Test
+    @DisplayName("#9654: a squadron fighter's avionics critical keeps its +1 (SO:AAR p.30)")
+    void testAddControlWithAdvAtmosphericKeepsTheTriggerModifier() {
+        AeroSpaceFighter aero = new AeroSpaceFighter();
+        game.addEntity(aero);
+        Vector<PilotingRollData> rolls = new Vector<>();
+        PilotingRollData target = new PilotingRollData(aero.getId(), 5, BASE_ROLL);
+
+        game.addControlRoll(new PilotingRollData(aero.getId(), 1, "avionics hit"));
+        gameManager.addControlWithAdvAtmospheric(aero, rolls, new StringBuilder(), target);
+
+        assertEquals(1, rolls.size());
+        assertEquals(6, target.getValue());
+    }
+
+    @Test
+    @DisplayName("#9654: critical hits on two squadron fighters are one roll at +2 (SO:AAR p.30)")
+    void testAddControlWithAdvAtmosphericAddsUpMergedTriggers() {
+        AeroSpaceFighter aero = new AeroSpaceFighter();
+        game.addEntity(aero);
+        Vector<PilotingRollData> rolls = new Vector<>();
+        PilotingRollData target = new PilotingRollData(aero.getId(), 5, BASE_ROLL);
+
+        game.addControlRoll(new PilotingRollData(aero.getId(), 1, "avionics hit"));
+        game.addControlRoll(new PilotingRollData(aero.getId(), 1, "critical hit"));
+        gameManager.addControlWithAdvAtmospheric(aero, rolls, new StringBuilder(), target);
+
+        assertEquals(1, rolls.size());
+        assertEquals(7, target.getValue());
+    }
+
+    @Test
+    @DisplayName("#9654: Easy to Pilot counts once when two triggers carry it")
+    void testAddControlWithAdvAtmosphericCountsAUnitModifierOnce() {
+        AeroSpaceFighter aero = new AeroSpaceFighter();
+        game.addEntity(aero);
+        Vector<PilotingRollData> rolls = new Vector<>();
+        PilotingRollData target = new PilotingRollData(aero.getId(), 5, BASE_ROLL);
+
+        PilotingRollData locationThreshold = new PilotingRollData(aero.getId(), 0, "damage threshold exceeded");
+        locationThreshold.addModifier(-1, "easy to pilot");
+        PilotingRollData highestThreshold = new PilotingRollData(aero.getId(), 0,
+              "highest damage threshold exceeded");
+        highestThreshold.addModifier(-1, "easy to pilot");
+        game.addControlRoll(locationThreshold);
+        game.addControlRoll(highestThreshold);
+        gameManager.addControlWithAdvAtmospheric(aero, rolls, new StringBuilder(), target);
+
+        assertEquals(1, rolls.size());
+        assertEquals(4, target.getValue());
+    }
+
+    @Test
+    @DisplayName("#9654: a roll the option does not merge keeps its modifier")
+    void testAddControlWithAdvAtmosphericKeepsOtherRollModifiers() {
+        AeroSpaceFighter aero = new AeroSpaceFighter();
+        game.addEntity(aero);
+        Vector<PilotingRollData> rolls = new Vector<>();
+        PilotingRollData target = new PilotingRollData(aero.getId(), 5, BASE_ROLL);
+
+        game.addControlRoll(new PilotingRollData(aero.getId(), 2, "missed a mace attack"));
+        game.addControlRoll(new PilotingRollData(aero.getId(), 1, "avionics hit"));
+        gameManager.addControlWithAdvAtmospheric(aero, rolls, new StringBuilder(), target);
+
+        assertEquals(2, rolls.size());
+        assertEquals(8, target.getValue());
+    }
+
+    @ParameterizedTest(name = "in space: {0}")
+    @DisplayName("#9654: triggers are merged in atmosphere, not in space")
+    @CsvSource({ "false, 1", "true, 2" })
+    void testAdvAtmosphericRollsAreNotMergedInSpace(boolean isInSpace, long expectedRolls) {
+        game.getOptions().getOption(OptionsConstants.ADVANCED_AERO_RULES_ATMOSPHERIC_CONTROL).setValue(true);
+        AeroSpaceFighter aero = spy(new AeroSpaceFighter());
+        doReturn(true).when(aero).isDeployed();
+        doReturn(isInSpace).when(aero).isSpaceborne();
+        doReturn(!isInSpace).when(aero).isAirborne();
+        doReturn(5).when(aero).getAltitude();
+        aero.setOwner(game.getPlayer(0));
+        game.addEntity(aero);
+        game.addControlRoll(new PilotingRollData(aero.getId(), 1, "avionics hit"));
+        game.addControlRoll(new PilotingRollData(aero.getId(), 1, "critical hit"));
+
+        Vector<Report> reports = gameManager.resolveControlRolls();
+
+        long rollsMade = 0;
+        for (Report report : reports) {
+            if (report.messageId == ONE_ROLL_REPORT) {
+                rollsMade++;
+            }
+        }
+        assertEquals(expectedRolls, rollsMade);
     }
 
     /**

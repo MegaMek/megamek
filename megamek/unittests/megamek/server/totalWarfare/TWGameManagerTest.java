@@ -37,11 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-<<<<<<< HEAD
-=======
-import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doReturn;
->>>>>>> ee12be2 (Fix Advanced Atmospheric Control Rolls dropping modifiers)
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.spy;
@@ -54,7 +50,6 @@ import java.util.Vector;
 
 import megamek.common.CriticalSlot;
 import megamek.common.GameBoardTestCase;
-import megamek.common.compute.Compute;
 import megamek.common.Hex;
 import megamek.common.Player;
 import megamek.common.Report;
@@ -62,6 +57,7 @@ import megamek.common.actions.ActivateBloodStalkerAction;
 import megamek.common.bays.CargoBay;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
+import megamek.common.compute.Compute;
 import megamek.common.enums.BasementType;
 import megamek.common.enums.GamePhase;
 import megamek.common.enums.MoveStepType;
@@ -373,7 +369,7 @@ class TWGameManagerTest {
         CriticalSlot gyroSlot1 = mek.getCritical(Mek.LOC_CENTER_TORSO, 3);
         gameManager.applyCriticalHit(mek, Mek.LOC_CENTER_TORSO, gyroSlot1, true, 0, false);
 
-        // Apply second gyro hit 
+        // Apply second gyro hit
         CriticalSlot gyroSlot2 = mek.getCritical(Mek.LOC_CENTER_TORSO, 4);
         gameManager.applyCriticalHit(mek, Mek.LOC_CENTER_TORSO, gyroSlot2, true, 0, false);
 

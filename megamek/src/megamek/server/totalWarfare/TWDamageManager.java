@@ -1647,8 +1647,6 @@ public class TWDamageManager implements IDamageManager {
         manager.checkAeroCrits(reportVec, aero, hit, damageThisAttack, critThresh, critSI, ammoExplosion, nukeS2S);
     }
 
-<<<<<<< HEAD
-=======
     /**
      * The damage a capital fighter's critical hit chance is tested with. A fighter in a squadron (a lone capital
      * fighter is a squadron of one) has a chance of a critical hit from "any single attack that destroys 2 points of
@@ -1671,17 +1669,6 @@ public class TWDamageManager implements IDamageManager {
         return Math.min(capitalDamage, capitalArmorBeforeHit);
     }
 
-    /** Core p.191 adds an independent ammo check using the struck location's aerospace critical (TW pp.237-239). */
-    private void checkAeroArmorPiercing(Vector<Report> reports, Aero aero, HitData hit, int damage, ModsInfo mods) {
-        if (hit.getSpecCrit() && hit.getGeneralDamageType() == HitDamageType.DAMAGE_ARMOR_PIERCING
-              && Game.rulesManager.getRulesAmmo().armorPiercingAffectsAerospace()
-              && Game.rulesManager.getRulesArmor().allowArmorPiercing(mods, hit.getGeneralDamageType())) {
-            reports.addAll(manager.criticalAero(aero, hit.getLocation(), hit.getSpecCritMod(),
-                  "Armor-piercing ammunition", 8, damage, hit.isCapital()));
-        }
-    }
-
->>>>>>> 286fc14 (Test capital fighter crits on the whole attack's damage)
     /**
      * @param reportVec     Vector of Reports containing prior reports; usually modded and returned
      * @param tank          Tank entity we are damaging

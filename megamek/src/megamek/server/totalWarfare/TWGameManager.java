@@ -2529,6 +2529,11 @@ public class TWGameManager extends AbstractGameManager {
                 }
             }
 
+            // A Land-Air Mek is not a fighter by isFighter(), in any mode, but flies as one in fighter mode
+            if (entity instanceof LandAirMek) {
+                CapitalFighterArmor.recalculateAtGameStart(entity);
+            }
+
             // if units were loaded in the chat lounge, I need to keep track of
             // it here because they can get dumped in the deployment phase
             if (!entity.getLoadedUnits().isEmpty()) {

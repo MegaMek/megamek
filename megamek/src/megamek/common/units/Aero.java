@@ -2746,7 +2746,9 @@ public abstract class Aero extends Entity implements IAero, IBomber, ActiveHeatS
         }
 
         // Move on to actual damage: the capital damage taken in play, not the damage the unit arrived with
-        int damage = capitalArmorAtGameStart - getCapArmor();
+        // 0 means a game saved before the game-start value was kept: capital armor is never below 1
+        int capitalArmorAtStart = (capitalArmorAtGameStart > 0) ? capitalArmorAtGameStart : getCap0Armor();
+        int damage = capitalArmorAtStart - getCapArmor();
         // Fix for #587. Only multiply if Aero Sanity is off
         if ((game != null) && !gameOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AERO_SANITY)) {
             damage *= 10;

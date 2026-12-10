@@ -1,10 +1,14 @@
 """Read-only planner tests: python -m unittest discover -s scripts -p 'test_suite_*.py'."""
 
 import copy
+import io
 import json
 import subprocess
+import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
+from unittest.mock import patch
 
 import suite_release_plan as release
 import suite_test_support as support
@@ -63,9 +67,30 @@ class FailureDetailTests(unittest.TestCase):
         detail = release.failure_detail(error)
         self.assertIn("Execution failed for task ':megamek:distTar'.", detail)
         self.assertIn("opaque [redacted]", detail)
+        self.assertIn("download https://[redacted]@example.invalid/file", detail)
         self.assertNotIn("credential-value", detail)
         self.assertNotIn("a" * 40, detail)
-        self.assertNotIn("https://", detail)
+
+    def test_urls_name_where_a_request_went_without_queries(self):
+        output = (
+            "* What went wrong:\n"
+            "A problem occurred evaluating project ':megameklab'.\n"
+            "> Could not find com.fasterxml.jackson.core:jackson-core:2.22.3.\n"
+            "  Searched in the following locations:\n"
+            "    - https://repo.maven.apache.org/maven2/com/fasterxml/jackson/core/"
+            "jackson-core/2.22.3/jackson-core-2.22.3.pom\n"
+            "* Try:\n"
+        )
+        gh = ("HTTP 502: Bad Gateway (https://api.github.com/repos/MegaMek/megamek/git/refs)\n"
+              "redirected to https://objects.example.invalid/asset?X-Amz-Signature=signed-value\n")
+        detail = release.failure_detail(subprocess.CalledProcessError(
+            1, ["gradlew"], output=output, stderr=gh))
+        self.assertIn("https://repo.maven.apache.org/maven2/com/fasterxml/jackson/core/"
+                      "jackson-core/2.22.3/jackson-core-2.22.3.pom", detail)
+        detail = release.failure_detail(subprocess.CalledProcessError(1, ["gh"], stderr=gh))
+        self.assertIn("(https://api.github.com/repos/MegaMek/megamek/git/refs)", detail)
+        self.assertIn("https://objects.example.invalid/asset?[redacted]", detail)
+        self.assertNotIn("signed-value", detail)
 
     def test_long_gradle_sections_and_lines_are_bounded(self):
         output = "* What went wrong:\n" + "".join(
@@ -75,14 +100,131 @@ class FailureDetailTests(unittest.TestCase):
         detail = release.failure_detail(error)
         self.assertLessEqual(len(detail), len("exit 1: ") + 20 * 200 + 19 * 3)
         self.assertIn("cause 0:", detail)
-        self.assertIn("cause 8:", detail)
-        self.assertNotIn("cause 9:", detail)
+        self.assertIn("cause 18:", detail)
+        self.assertNotIn("cause 19:", detail)
         self.assertNotIn("footer", detail)
 
     def test_missing_executable_remains_explicit(self):
         self.assertEqual(
             release.failure_detail(FileNotFoundError("private executable path")),
             "could not start executable (FileNotFoundError; check installation/PATH)")
+
+
+class RetryTests(unittest.TestCase):
+    def setUp(self):
+        sleep = patch.object(release.time, "sleep")
+        self.sleeps = sleep.start()
+        self.addCleanup(sleep.stop)
+        warnings = redirect_stderr(io.StringIO())
+        self.warnings = warnings.__enter__()
+        self.addCleanup(warnings.__exit__, None, None, None)
+
+    @staticmethod
+    def failed(stderr="", stdout=""):
+        return subprocess.CalledProcessError(1, ["tool"], output=stdout, stderr=stderr)
+
+    def test_gh_network_failures_server_errors_or_rate_limits_are_transient(self):
+        for stderr in ("unexpected end of JSON input", "dial tcp: connection reset by peer",
+                       'Post "https://api.github.com/graphql": EOF',
+                       "error connecting to api.github.com\ncheck your internet connection",
+                       "net/http: TLS handshake timeout",
+                       "HTTP 502: Bad Gateway (https://api.github.com/x)", "HTTP 429",
+                       "HTTP 403: You have exceeded a secondary rate limit"):
+            with self.subTest(stderr=stderr):
+                self.assertTrue(release.transient_gh_failure(self.failed(stderr.encode())))
+        for stderr in ("HTTP 404: Not Found", "HTTP 422: Reference already exists",
+                       "HTTP 403: Resource not accessible by integration",
+                       "To get started with GitHub CLI, please run:  gh auth login",
+                       "unknown flag: --methd", "invalid key: \"ref\"", ""):
+            with self.subTest(stderr=stderr):
+                self.assertFalse(release.transient_gh_failure(self.failed(stderr.encode())))
+        self.assertFalse(release.transient_gh_failure(FileNotFoundError("gh")))
+
+    def test_only_dependency_and_network_gradle_failures_are_transient(self):
+        resolution = ("* What went wrong:\nA problem occurred evaluating project ':megameklab'.\n"
+                      "> Could not resolve all files for configuration ':megameklab:runtime'.\n"
+                      "   > Could not find com.fasterxml.jackson.core:jackson-core:2.22.3.\n"
+                      "* Try:\n")
+        wrapper = ("Exception in thread \"main\" java.net.SocketTimeoutException: Read timed out\n"
+                   "\tat org.gradle.wrapper.Download.download(Download.java:1)\n")
+        tests = ("ServerTest > connects() FAILED\n    java.net.SocketTimeoutException\n"
+                 "* What went wrong:\nExecution failed for task ':megamek:test'.\n"
+                 "> There were failing tests. See the report.\n* Try:\n")
+        self.assertTrue(release.transient_gradle_failure(self.failed(stdout=resolution)))
+        self.assertTrue(release.transient_gradle_failure(self.failed(stderr=wrapper)))
+        self.assertFalse(release.transient_gradle_failure(self.failed(stdout=tests)))
+        self.assertFalse(release.transient_gradle_failure(FileNotFoundError("gradlew")))
+
+    def test_gh_get_repeats_a_transient_failure_and_warns(self):
+        answers = [self.failed(b"unexpected end of JSON input"),
+                   self.failed(b"HTTP 503: Service Unavailable"),
+                   subprocess.CompletedProcess([], 0, stdout=b'{"ok": true}')]
+        calls = []
+
+        def runner(command, **kwargs):
+            calls.append(command)
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        self.assertEqual(release.gh_get("repos/MegaMek/megamek/tags?per_page=100&page=1",
+                                        runner=runner), {"ok": True})
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([c.args[0] for c in self.sleeps.call_args_list],
+                         list(release.RETRY_DELAYS))
+        self.assertIn("::warning::gh API GET", self.warnings.getvalue())
+        self.assertIn("attempt 2", self.warnings.getvalue())
+
+    def test_gh_get_stops_after_three_attempts_or_a_permanent_failure(self):
+        for stderr, attempts in ((b"HTTP 502: Bad Gateway", 3), (b"HTTP 404: Not Found", 1)):
+            calls = []
+
+            def runner(command, **kwargs):
+                calls.append(command)
+                raise self.failed(stderr)
+
+            with self.subTest(stderr=stderr), self.assertRaisesRegex(
+                    release.UnsafeInventory, "gh API GET .* failed: exit 1: HTTP"):
+                release.gh_get("repos/MegaMek/megamek/tags?per_page=100&page=1", runner=runner)
+            self.assertEqual(len(calls), attempts)
+
+    def test_asset_download_repeats_and_keeps_only_the_complete_bytes(self):
+        attempts = [(b"partial", b"HTTP 502: Bad Gateway", 1), (b"complete", b"", 0)]
+
+        class Process:
+            def __init__(self, command, stdout, stderr):
+                data, diagnostics, self.code = attempts.pop(0)
+                stderr.write(diagnostics)
+                self.stdout = io.BytesIO(data)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def wait(self):
+                return self.code
+
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "asset"
+            release.download_asset("megamek", 7, destination, popen=Process)
+            self.assertEqual(destination.read_bytes(), b"complete")
+        self.assertEqual(attempts, [])
+
+    def test_run_gradle_repeats_with_fresh_dependency_resolution(self):
+        calls = []
+
+        def runner(command, **kwargs):
+            calls.append(command)
+            if len(calls) == 1:
+                raise self.failed(stderr="* What went wrong:\n> Could not GET 'x'.\n* Try:\n")
+            return subprocess.CompletedProcess(command, 0, stdout="")
+
+        release.run_gradle(["gradlew", ":megamek:test"], "MegaMek :megamek:test", runner=runner)
+        self.assertEqual(calls, [["gradlew", ":megamek:test"],
+                                 ["gradlew", ":megamek:test", "--refresh-dependencies"]])
 
 
 class VersionTests(unittest.TestCase):

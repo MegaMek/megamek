@@ -1,9 +1,13 @@
 """Publication tests against an in-memory GitHub; no network, Git or Gradle."""
 
+import io
 import json
+import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
+from unittest.mock import patch
 
 import suite_release_plan as release
 import suite_release_publish as publish
@@ -138,11 +142,11 @@ class PublishTests(unittest.TestCase):
 
         def failing(repo, release_id, path):
             if repo == "mekhq":
-                raise release.UnsafeInventory("write failed (do not retry)")
+                raise release.UnsafeInventory("write failed: exit 1: HTTP 422")
             return support.FakeGitHub.upload(fake, repo, release_id, path)
 
         fake.upload = failing
-        with self.assertRaisesRegex(release.UnsafeInventory, "do not retry"):
+        with self.assertRaisesRegex(release.UnsafeInventory, "write failed"):
             self.publish(inventory, archives)
         del fake.upload
         self.assertEqual(release.complete_records(fake.releases["megamek"], fake.fetch), [])
@@ -181,6 +185,32 @@ class WriterTests(unittest.TestCase):
         self.assertEqual(seen["payload"]["make_latest"], "false")
         self.assertIs(seen["payload"]["prerelease"], True)
         self.assertNotIn("b" * 1000, " ".join(seen["args"]))
+
+    def test_api_repeats_writes_only_after_transient_failures(self):
+        def runner_for(failures):
+            calls = []
+
+            def runner(args, **kwargs):
+                calls.append(args)
+                if failures:
+                    raise subprocess.CalledProcessError(1, args, stderr=failures.pop(0))
+                return subprocess.CompletedProcess(args, 0, stdout=b'{"ref": "refs/tags/v1"}')
+
+            return runner, calls
+
+        with patch.object(release.time, "sleep"), redirect_stderr(io.StringIO()) as warnings:
+            runner, calls = runner_for([b"unexpected end of JSON input"])
+            self.assertEqual(publish.api(["--method", "POST", "repos/MegaMek/megamek/git/refs"],
+                                         payload={"ref": "refs/tags/v1"}, runner=runner),
+                             {"ref": "refs/tags/v1"})
+            self.assertEqual(len(calls), 2)
+            self.assertIn("::warning::gh API write failed on attempt 1", warnings.getvalue())
+            runner, calls = runner_for([b"HTTP 422: Reference already exists"])
+            with self.assertRaisesRegex(release.UnsafeInventory,
+                                        "write failed: exit 1: HTTP 422: Reference already"):
+                publish.api(["--method", "POST", "repos/MegaMek/megamek/git/refs"],
+                            payload={"ref": "refs/tags/v1"}, runner=runner)
+            self.assertEqual(len(calls), 1)
 
 
 if __name__ == "__main__":

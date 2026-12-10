@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Guarded, single-attempt write phase. Not a workflow entry point.
+"""Guarded write phase. Not a workflow entry point.
 
 The caller must supply an approved inventory and the three archives from the pinned
-nonpublishing build. A failure may leave product tags and releases, but never a partial
-suite record; the next run allocates the next build number and starts over.
+nonpublishing build. Each GitHub call is repeated only after a transient failure; the phase
+itself never restarts or rolls back. A failure may leave product tags and releases, but never
+a partial suite record; the next run allocates the next build number and starts over.
 """
 
 import hashlib
@@ -16,11 +17,11 @@ from pathlib import Path
 from suite_release_plan import (
     REPOS, SOURCES, UnsafeInventory, canonical, complete_records, download_asset,
     failure_detail, gh_get, latest, parse_json, plan, release_details, release_inventory,
-    valid_sha, validate_record,
+    retrying, run_gradle, transient_gh_failure, valid_sha, validate_record,
 )
 
 from suite_archive_attestation import attest_archives
-from suite_pinned_build import clean, run, stage
+from suite_pinned_build import clean, stage
 
 # GitHub rejects release bodies over 125,000 characters; leave room for the suite header.
 NOTES_LIMIT = 100_000
@@ -39,7 +40,12 @@ def sha_size(path):
 
 
 def api(command, *, payload=None, input_file=None, runner=subprocess.run):
-    """Only fixed GitHub API write shapes; never retry a possibly successful POST."""
+    """Only fixed GitHub API write shapes, repeated only after transient failures.
+
+    Repeating a write cannot duplicate it: GitHub refuses a second ref, release or asset name,
+    and a contents update names the blob it replaces. If a lost response hid a success, the
+    repeat fails instead, as the single attempt would have.
+    """
     with tempfile.TemporaryDirectory(prefix="suite-api-") as temporary:
         if payload is not None:
             # A file keeps long release bodies off the command line.
@@ -49,9 +55,10 @@ def api(command, *, payload=None, input_file=None, runner=subprocess.run):
         if input_file is not None:
             args += ["--input", str(input_file)]
         try:
-            result = runner(args, capture_output=True, check=True)
+            result = retrying(lambda _: runner(args, capture_output=True, check=True),
+                              transient_gh_failure, "gh API write")
         except (OSError, subprocess.CalledProcessError) as error:
-            raise UnsafeInventory(f"write failed (do not retry): {failure_detail(error)}") from None
+            raise UnsafeInventory(f"write failed: {failure_detail(error)}") from None
     return parse_json(result.stdout)
 
 
@@ -200,7 +207,7 @@ def exact_asset(item, details, repo, fetch, directory, getter):
 
 def publish(inventory, archives, *, getter=gh_get, fetch=download_asset,
             writes=None, attest=None, validate=None):
-    """Publish after a successful pinned build, with no automatic retry or rollback.
+    """Publish after a successful pinned build, with no rollback or restart.
 
     `validate` must run :megamek:validateSuiteRecord from the pinned MegaMek
     checkout. The caller is responsible for the pinned archive attestation and for
@@ -332,9 +339,12 @@ def publish_approved(inventory, build_result, sources, *, getter=gh_get,
         def validate(record_path):
             directory = worktrees["MegaMek"]
             executable = directory / ("gradlew.bat" if os.name == "nt" else "gradlew")
-            run([str(executable), ":megamek:validateSuiteRecord", "--no-daemon",
-                 f"-PsuiteRecordFile={record_path}"],
-                cwd=directory)
+            try:
+                run_gradle([str(executable), ":megamek:validateSuiteRecord", "--no-daemon",
+                            f"-PsuiteRecordFile={record_path}"],
+                           "MegaMek :megamek:validateSuiteRecord", cwd=directory)
+            except (OSError, subprocess.CalledProcessError) as error:
+                raise UnsafeInventory(f"local command failed: {failure_detail(error)}") from None
             for repo in SOURCES:
                 clean(Path(temporary) / repo, inventory["commits"][repo], subprocess.run)
 

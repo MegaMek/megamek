@@ -107,7 +107,18 @@ jobs:
           git --version
           mkdir sources
           for repo in megamek megameklab mekhq mm-data; do
-            git clone "https://github.com/MegaMek/$repo.git" "sources/$repo"
+            for attempt in 1 2 3; do
+              if git clone "https://github.com/MegaMek/$repo.git" "sources/$repo"; then
+                break
+              fi
+              rm -rf "sources/$repo"
+              if [[ "$attempt" == 3 ]]; then
+                echo "::error::Cloning $repo failed three times"
+                exit 1
+              fi
+              echo "::warning::Cloning $repo failed on attempt $attempt, retrying in 30s"
+              sleep 30
+            done
           done
       - name: Freeze sources, allocate the version and build
         id: prepare

@@ -280,7 +280,7 @@ public class SharedUtility {
             }
 
             // check for leap
-            if (!lastPos.equals(curPos) && (moveType != EntityMovementType.MOVE_JUMP) && (entity instanceof Mek)
+            if (!lastPos.equals(curPos) && !md.isJumping() && moveType != EntityMovementType.MOVE_JUMP && (entity instanceof Mek)
                   && !entity.isAirborne() && (step.getClearance() <= 0) // Don't check airborne LAMs
                   && game.getOptions().booleanOption(OptionsConstants.ADVANCED_GROUND_MOVEMENT_TAC_OPS_LEAPING)) {
                 int leapDistance = (lastElevation + board.getHex(lastPos).getLevel())

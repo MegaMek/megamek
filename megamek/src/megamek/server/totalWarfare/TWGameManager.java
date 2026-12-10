@@ -21641,67 +21641,9 @@ public class TWGameManager extends AbstractGameManager {
                     }
                 }
             case Aero.CRIT_WEAPON:
-                // A squadron member's transport is its squadron. A lone fighter's transport may be a carrier or none.
-                if (aero.isCapitalFighter()
-                      && (game.getEntity(aero.getTransportId()) instanceof FighterSquadron squadron)) {
-                    boolean destroyAll = false;
-                    // CRIT_WEAPON damages the capital fighter/squadron's weapon groups
-                    // TODO: Go ahead and map damage for the fighters' weapon criticalSlots for MHQ
-                    // resolution.
-                    // (Currently this is not working as the Capital Fighter has no weapons of its
-                    // own, only groups.
-                    squadron.damageCapFighterWeapons(loc);
-                    if ((loc == Aero.LOC_NOSE) || (loc == Aero.LOC_AFT)) {
-                        destroyAll = true;
-                    }
-
-                    // Convert L/R wing location to wings, else wing weapons never get hit
-                    if (loc == Aero.LOC_LEFT_WING || loc == Aero.LOC_RIGHT_WING) {
-                        loc = Aero.LOC_WINGS;
-                    }
-
-                    if (loc == Aero.LOC_WINGS) {
-                        if (squadron.areWingsHit()) {
-                            destroyAll = true;
-                        } else {
-                            squadron.setWingsHit(true);
-                        }
-                    }
-                    for (WeaponMounted weapon : squadron.getWeaponList()) {
-                        if (weapon.getLocation() == loc) {
-                            if (destroyAll) {
-                                weapon.setHit(true);
-                            } else {
-                                weapon.setNWeapons(weapon.getNWeapons() / 2);
-                            }
-                        }
-                    }
-                    // also destroy any ECM or BAP in the location hit
-                    for (MiscMounted misc : squadron.getMisc()) {
-                        if ((misc.getType().hasFlag(MiscType.F_ECM) ||
-                              misc.getType().hasFlag(MiscType.F_ANGEL_ECM) ||
-                              misc.getType().hasFlag(MiscType.F_BAP)) && misc.getLocation() == loc) {
-                            misc.setHit(true);
-                            // Taharqa: We should also damage the critical slot, or
-                            // MM and MHQ won't remember that this weapon is damaged on the MUL
-                            // file
-                            for (int i = 0; i < squadron.getNumberOfCriticalSlots(loc); i++) {
-                                CriticalSlot slot1 = squadron.getCritical(loc, i);
-                                if ((slot1 == null) || (slot1.getType() == CriticalSlot.TYPE_SYSTEM)) {
-                                    continue;
-                                }
-                                Mounted<?> mounted = slot1.getMount();
-                                if (mounted.equals(misc)) {
-                                    squadron.hitAllCriticalSlots(loc, i);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    r = new Report(9152);
-                    r.subject = squadron.getId();
-                    r.add(squadron.getLocationName(loc));
-                    reports.add(r);
+                // A capital fighter, alone or in a squadron, loses only its own weapons (SO:AAR p.31)
+                if (aero.isCapitalFighter() && !(aero instanceof FighterSquadron)) {
+                    reports.add(CapitalFighterWeaponCritical.apply(game, aero, loc));
                     break;
                 }
                 r = new Report(9150);

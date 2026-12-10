@@ -840,7 +840,7 @@ public class MissileWeaponHandler extends AmmoWeaponHandler {
         // If this boolean is true, don't report
         // the miss later, as we already reported
         // it in doChecks
-        boolean missReported = doChecks(vPhaseReport);
+        boolean missReported = runChecks(vPhaseReport);
 
         // This is for firing ATM/LRM/MML/MRM/SRMs at a DropShip, but is ignored for
         // ground-to-air fire

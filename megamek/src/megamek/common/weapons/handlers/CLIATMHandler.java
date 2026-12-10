@@ -610,7 +610,7 @@ public class CLIATMHandler extends ATMHandler {
             // If this boolean is true, don't report
             // the miss later, as we already reported
             // it in doChecks
-            boolean missReported = doChecks(vPhaseReport);
+            boolean missReported = runChecks(vPhaseReport);
             if (missReported) {
                 bMissed = true;
             }
@@ -782,7 +782,7 @@ public class CLIATMHandler extends ATMHandler {
             // If this boolean is true, don't report
             // the miss later, as we already reported
             // it in doChecks
-            boolean missReported = doChecks(vPhaseReport);
+            boolean missReported = runChecks(vPhaseReport);
 
             nDamPerHit = calcDamagePerHit();
 

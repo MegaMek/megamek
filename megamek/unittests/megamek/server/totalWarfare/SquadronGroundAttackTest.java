@@ -33,6 +33,7 @@
 package megamek.server.totalWarfare;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -85,6 +86,7 @@ class SquadronGroundAttackTest extends GameBoardTestCase {
     private static final Pattern NEEDS = Pattern.compile("needs .*?>(\\d+)</a>");
     private static final String LASER = "ISERMediumLaser";
     private static final String PPC = "ISPPC";
+    private static final String PLASMA_RIFLE = "ISPlasmaRifle";
     private static final int PPC_DAMAGE = 10;
     private static final Coords TARGET_POSITION = new Coords(4, 4);
 
@@ -242,6 +244,78 @@ class SquadronGroundAttackTest extends GameBoardTestCase {
 
         assertEquals(12, wholeRun.size(), "six lasers at each of two strafed targets");
         assertEquals(groupHeat, squadron.heatBuildup);
+    }
+
+    @Test
+    @DisplayName("A group cut down by a critical hit fires no more weapons than it has left")
+    void groupCutByCriticalFiresWhatIsLeft() throws Exception {
+        FighterSquadron squadron = createSquadron(LASER, 2, 4, 4, 4);
+        BipedMek target = addMekTarget();
+        WeaponMounted group = groupOf(squadron, LASER);
+        group.setNWeapons(3);
+
+        List<AttackHandler> handlers = fire(squadron, group, target);
+
+        assertEquals(3, handlers.size(), "the squadron group has three lasers left");
+    }
+
+    @Test
+    @DisplayName("A jammed group cannot fire: its first shot is checked in full")
+    void jammedGroupDoesNotFire() throws Exception {
+        FighterSquadron squadron = createSquadron(LASER, 2, 4, 4, 4);
+        BipedMek target = addMekTarget();
+        WeaponMounted group = groupOf(squadron, LASER);
+        group.setJammedImmediately(true);
+
+        assertTrue(fire(squadron, group, target).isEmpty());
+    }
+
+    @Test
+    @DisplayName("A later shot of the group misses if the group's first shot left it jammed")
+    void laterShotMissesIfTheGroupJammed() throws Exception {
+        FighterSquadron squadron = createSquadron(LASER, 2, 4, 4);
+        WeaponMounted group = groupOf(squadron, LASER);
+        BipedMek workingTarget = addMekTarget();
+        int before = remainingArmorAndStructure(workingTarget);
+        laterShot(squadron, group, workingTarget).handle(GamePhase.FIRING, new Vector<>());
+        assertTrue(remainingArmorAndStructure(workingTarget) < before, "a working group's later shot hits");
+
+        // As an Ultra AC's jam roll on the group's first shot would leave it
+        group.setJammed(true);
+        BipedMek jammedTarget = addMekTarget();
+        before = remainingArmorAndStructure(jammedTarget);
+        laterShot(squadron, group, jammedTarget).handle(GamePhase.FIRING, new Vector<>());
+
+        assertEquals(before, remainingArmorAndStructure(jammedTarget), "a jammed group's later shot misses");
+    }
+
+    @Test
+    @DisplayName("A plasma rifle hit is not split into groupings, so its heat is rolled once")
+    void plasmaRifleHeatIsRolledOnce() throws Exception {
+        FighterSquadron squadron = createSquadron(PLASMA_RIFLE, 1, 4);
+        WeaponMounted group = groupOf(squadron, PLASMA_RIFLE);
+        for (int attempt = 0; attempt < 20; attempt++) {
+            BipedMek target = addMekTarget();
+            WeaponAttackAction attack = new WeaponAttackAction(squadron.getId(), target.getId(),
+                  squadron.getEquipmentNum(group));
+            attack.setSquadronFighterWeapon(squadron.getSubEntities().getFirst().getId(), true);
+            AttackHandler handler = ((Weapon) group.getType())
+                  .getCorrectHandler(new ToHitData(2, "test"), attack, game, gameManager);
+
+            handler.handle(GamePhase.FIRING, new Vector<>());
+
+            // One roll of 1D6 heat; two groupings would add a second roll (up to 12)
+            assertTrue(target.heatFromExternal <= 6, "plasma heat " + target.heatFromExternal + " is more than 1D6");
+            assertFalse(target.heatFromExternal == 0, "the plasma heat is applied");
+        }
+    }
+
+    /** A later single-weapon shot of the group that is sure to hit. */
+    private AttackHandler laterShot(FighterSquadron squadron, WeaponMounted group, Entity target) {
+        WeaponAttackAction attack = new WeaponAttackAction(squadron.getId(), target.getId(),
+              squadron.getEquipmentNum(group));
+        attack.setSquadronFighterWeapon(squadron.getSubEntities().get(1).getId(), false);
+        return ((Weapon) group.getType()).getCorrectHandler(new ToHitData(2, "test"), attack, game, gameManager);
     }
 
     /** One target of a strafing run, with the handlers marked the way the game manager marks them. */

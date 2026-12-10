@@ -96,15 +96,18 @@ final class SquadronGroundAttack {
         }
 
         WeaponMounted group = (WeaponMounted) attacker.getEquipment(attack.getWeaponId());
-        int weaponsWithAmmo = weaponsTheAmmoAllows(attacker, group);
+        // A weapon critical hit may have cut the squadron's group below what its fighters' own groups still show
+        int shotLimit = Math.min(weaponsTheAmmoAllows(attacker, group), group.getNWeapons());
         List<AttackHandler> handlers = new ArrayList<>();
         for (FighterWeapons share : sharesOf(attacker, group)) {
             int gunneryDifference = share.fighter().getCrew().getGunnery() - attacker.getCrew().getGunnery();
-            for (int shot = 0; (shot < share.weaponCount()) && (handlers.size() < weaponsWithAmmo); shot++) {
+            for (int shot = 0; (shot < share.weaponCount()) && (handlers.size() < shotLimit); shot++) {
                 WeaponAttackAction singleWeapon = new WeaponAttackAction(attack);
-                singleWeapon.setSquadronFighterWeapon(share.fighter().getId(), handlers.isEmpty());
-                // The earlier handlers have already marked the group as fired
-                ToHitData toHit = singleWeapon.toHit(game, true);
+                boolean isFirstShot = handlers.isEmpty();
+                singleWeapon.setSquadronFighterWeapon(share.fighter().getId(), isFirstShot);
+                // The first shot checks in full that the group can fire (destroyed, jammed, already fired, crew).
+                // The later shots are more weapons of the same group, so they skip those checks.
+                ToHitData toHit = isFirstShot ? singleWeapon.toHit(game) : singleWeapon.toHit(game, true);
                 if (toHit.getValue() == TargetRoll.IMPOSSIBLE) {
                     LOGGER.debug("[SquadronGroundAttack] {}: {} cannot be fired: {}", attacker.getShortName(),
                           group.getName(), toHit.getDesc());
@@ -147,7 +150,8 @@ final class SquadronGroundAttack {
     /**
      * Works out which fighters fire the group, and how many weapons each. A lone capital fighter fires its own group.
      * In a squadron, each active fighter that can still fire brings its own working weapons of that type in that arc,
-     * so a fighter whose weapons were destroyed or halved by a critical hit brings fewer.
+     * so a fighter whose weapons were destroyed or halved by a critical hit brings fewer. The caller also caps the total
+     * at the squadron group's own weapon count.
      */
     private static List<FighterWeapons> sharesOf(Entity attacker, WeaponMounted group) {
         List<FighterWeapons> shares = new ArrayList<>();

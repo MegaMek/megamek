@@ -75,6 +75,12 @@ public class PlasmaRifleHandler extends AmmoWeaponHandler {
         generalDamageType = HitDamageType.DAMAGE_HEAT;
     }
 
+    /** The plasma heat is rolled once per hit, so the hit is not split into 5-point groupings. */
+    @Override
+    protected boolean canSplitIntoFivePointGroupings() {
+        return false;
+    }
+
     @Override
     protected @Nullable Report applyHeatOnStrike(Entity entityTarget, int damageThatStrikes) {
         if (!entityTarget.tracksHeat()) {

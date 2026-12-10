@@ -172,7 +172,7 @@ public class LRMSwarmHandler extends LRMHandler {
         // If this boolean is true, don't report
         // the miss later, as we already reported
         // it in doChecks
-        boolean missReported = doChecks(vPhaseReport);
+        boolean missReported = runChecks(vPhaseReport);
 
         nDamPerHit = calcDamagePerHit();
 

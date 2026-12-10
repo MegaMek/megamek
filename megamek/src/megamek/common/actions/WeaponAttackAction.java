@@ -792,7 +792,8 @@ public class WeaponAttackAction extends AbstractAttackAction {
     }
 
     /**
-     * @return {@code true} if this single-weapon attack carries the heat of its whole weapon group
+     * @return {@code true} if this is the first single-weapon attack of its weapon group: it carries the heat of the
+     *       whole group and rolls the group's checks (jams, explosions)
      */
     public boolean carriesSquadronGroupHeat() {
         return carriesSquadronGroupHeat;
@@ -802,7 +803,8 @@ public class WeaponAttackAction extends AbstractAttackAction {
      * Marks this action as one weapon fired by one fighter of a squadron at a ground target. Server side only.
      *
      * @param fighterId        the id of the fighter firing the weapon
-     * @param carriesGroupHeat {@code true} for the one action of the group that adds the group's heat
+     * @param carriesGroupHeat {@code true} for the first action of the group, which adds the group's heat and rolls
+     *                         its checks
      */
     public void setSquadronFighterWeapon(int fighterId, boolean carriesGroupHeat) {
         squadronFighterId = fighterId;

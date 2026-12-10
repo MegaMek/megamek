@@ -511,6 +511,31 @@ public class WeaponHandler implements AttackHandler, Serializable {
     }
 
     /**
+     * Runs {@link #doChecks(Vector)}, except for a later shot of a squadron weapon group fired at a ground target. All
+     * the single-weapon shots of such an attack share the squadron's one weapon group, so a jam, an explosion or a
+     * spent Edge point from each shot would land on the whole group. The group rolls its checks once, on its first
+     * shot, as it did when it fired as one attack, and a later shot misses if that roll left the group unable to fire.
+     *
+     * @param vPhaseReport the phase report
+     *
+     * @return {@code true} if the attack misses because of a failed check that was already reported
+     */
+    protected final boolean runChecks(Vector<Report> vPhaseReport) {
+        boolean isLaterSquadronGroupShot = weaponAttackAction.isSquadronFighterWeapon()
+              && !weaponAttackAction.carriesSquadronGroupHeat();
+        if (!isLaterSquadronGroupShot) {
+            return doChecks(vPhaseReport);
+        }
+        // A jam rolled this phase only takes effect at the end of the phase, so it is checked as well
+        if (weapon.isJammed() || weapon.jammedThisPhase() || weapon.isDestroyed() || weapon.isHit()) {
+            LOGGER.debug("[SquadronGroundAttack] {}: {} can no longer fire after the group's first shot",
+                  attackingEntity.getShortName(), weapon.getName());
+            bMissed = true;
+        }
+        return false;
+    }
+
+    /**
      * Carries out a check to see if the weapon in question explodes due to the 'ammo feed problem' quirk Not the case
      * for weapons without ammo
      */
@@ -1152,7 +1177,7 @@ public class WeaponHandler implements AttackHandler, Serializable {
             // If this boolean is true, don't report
             // the miss later, as we already reported
             // it in doChecks
-            boolean missReported = doChecks(vPhaseReport);
+            boolean missReported = runChecks(vPhaseReport);
             if (missReported) {
                 bMissed = true;
             }

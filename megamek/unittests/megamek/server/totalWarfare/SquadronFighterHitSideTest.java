@@ -118,6 +118,29 @@ class SquadronFighterHitSideTest {
         assertTrue(potentialCriticals.contains(AeroSpaceFighter.CRIT_ENGINE), potentialCriticals.toString());
     }
 
+    @Test
+    @DisplayName("A random side (orbital bombardment) uses the front table and sets a new potential critical")
+    void randomSideUsesFrontTable() {
+        FighterSquadron squadron = createSquadron(1);
+        AeroSpaceFighter fighter = (AeroSpaceFighter) squadron.getSubEntities().getFirst();
+        Set<Integer> potentialCriticals = new HashSet<>();
+
+        for (int i = 0; i < ROLLS; i++) {
+            // A stale critical from an earlier hit; the new roll must replace it
+            fighter.setPotCrit(AeroSpaceFighter.CRIT_ENGINE);
+            HitData squadronHit = squadron.rollHitLocation(ToHitData.HIT_NORMAL, ToHitData.SIDE_RANDOM);
+            assertEquals(ToHitData.SIDE_FRONT, squadronHit.getAttackSide());
+            damageManager.damageSquadronFighter(new Vector<Report>(), squadron, squadronHit, 0, false,
+                  DamageType.NONE, false, false, false, false, false);
+            potentialCriticals.add(fighter.getPotCrit());
+        }
+
+        // Crew, Bomb and Engine are never on the front table
+        assertFalse(potentialCriticals.contains(AeroSpaceFighter.CRIT_ENGINE), potentialCriticals.toString());
+        assertFalse(potentialCriticals.contains(AeroSpaceFighter.CRIT_CREW), potentialCriticals.toString());
+        assertFalse(potentialCriticals.contains(AeroSpaceFighter.CRIT_BOMB), potentialCriticals.toString());
+    }
+
     private FighterSquadron createSquadron(int fighterCount) {
         FighterSquadron squadron = new FighterSquadron("Alpha");
         squadron.setOwner(player);

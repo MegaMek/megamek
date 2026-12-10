@@ -49,6 +49,7 @@ import megamek.client.ui.clientGUI.calculationReport.CalculationReport;
 import megamek.common.HitData;
 import megamek.common.LosEffects;
 import megamek.common.MPCalculationSetting;
+import megamek.common.ToHitData;
 import megamek.common.bays.CargoBay;
 import megamek.common.compute.Compute;
 import megamek.common.cost.CostCalculator;
@@ -321,8 +322,24 @@ public class FighterSquadron extends AeroSpaceFighter {
         int fighterIndex = (isDoomed() || (activeFighters.size() <= 1)) ? 0 : Compute.randomInt(activeFighters.size());
         HitData hit = new HitData(fighterIndex);
         // The attack side sets where on the fighter the hit and any critical land (SO:AAR p.30)
-        hit.setRolledTableAndSide(table, side);
+        hit.setRolledTableAndSide(table, fighterTableSide(side));
         return hit;
+    }
+
+    /**
+     * A fighter has a hit table for the front, the rear and each side only. Any other side, such as the random side an
+     * orbital bombardment passes, uses the front table, as every squadron hit did before. Otherwise the fighter's roll
+     * sets no potential critical and the one from its last hit would be kept.
+     *
+     * @param side the {@code ToHitData.SIDE_*} the attack came from
+     *
+     * @return {@code side} if it is the front, rear, left or right; {@code ToHitData.SIDE_FRONT} otherwise
+     */
+    private static int fighterTableSide(int side) {
+        return switch (side) {
+            case ToHitData.SIDE_FRONT, ToHitData.SIDE_REAR, ToHitData.SIDE_LEFT, ToHitData.SIDE_RIGHT -> side;
+            default -> ToHitData.SIDE_FRONT;
+        };
     }
 
     @Override

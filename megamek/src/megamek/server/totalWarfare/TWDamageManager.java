@@ -1348,6 +1348,9 @@ public class TWDamageManager implements IDamageManager {
      * against the single weapon value. This prevents unrealistic threshold criticals from massed small weapons like 22
      * medium lasers (110 damage total, but threshold check uses only 5 damage from one laser).</p>
      *
+     * <p>A capital fighter target is the exception: it has no Damage Threshold, and its critical hit chance comes from
+     * the armor points the whole attack destroys (see {@code capitalFighterCritDamage}).</p>
+     *
      * @param reportVec     the vector to add combat reports to
      * @param aero          the aerospace unit taking damage
      * @param hit           the hit location data, including singleAV for weapon groups
@@ -1457,6 +1460,7 @@ public class TWDamageManager implements IDamageManager {
 
         // Capital fighters receive damage differently
         if (aero.isCapitalFighter()) {
+            int capitalArmorBeforeHit = Math.max(aero.getCapArmor(), 0);
             aero.setCurrentDamage(aero.getCurrentDamage() + damage);
             aero.setCapArmor(aero.getCapArmor() - damage);
             report = new Report(9065);
@@ -1487,8 +1491,9 @@ public class TWDamageManager implements IDamageManager {
                     manager.creditKill(aero, game.getEntity(hit.getAttackerId()));
                 }
             }
-            // chance of critical hit if damage exceeds threshold
-            if (threshDamage > aero.getThresh(hit.getLocation())) {
+            // chance of critical hit if this one attack destroyed 2 or more points of the fighter's armor
+            if (capitalFighterCritDamage(damage, threshDamage, capitalArmorBeforeHit)
+                  > aero.getThresh(hit.getLocation())) {
                 critThresh = true;
                 aero.setCritThresh(true);
             }
@@ -1640,6 +1645,28 @@ public class TWDamageManager implements IDamageManager {
         }
 
         manager.checkAeroCrits(reportVec, aero, hit, damageThisAttack, critThresh, critSI, ammoExplosion, nukeS2S);
+    }
+
+    /**
+     * The damage a capital fighter's critical hit chance is tested with. A fighter in a squadron (a lone capital
+     * fighter is a squadron of one) has a chance of a critical hit from "any single attack that destroys 2 points of
+     * a fighter's armor" (SO:AAR p.30). That is the armor this attack took off, so damage past the fighter's last
+     * armor point does not count. The single-weapon limit on weapon groups (Maximum Damage Threshold, SO:AAR p.29)
+     * is written for exceeding a Damage Threshold (TW p.239), which these fighters do not use, so it is not applied.
+     *
+     * @param capitalDamage         the capital-scale damage of this attack
+     * @param singleWeaponDamage    the capital-scale damage used for Damage Threshold tests; one weapon's damage for
+     *                              a weapon group
+     * @param capitalArmorBeforeHit the fighter's capital armor before this attack
+     *
+     * @return the capital armor points this attack destroyed; under the unofficial Aero Sanity option, the Damage
+     *       Threshold damage as before
+     */
+    private int capitalFighterCritDamage(int capitalDamage, int singleWeaponDamage, int capitalArmorBeforeHit) {
+        if (game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_AERO_SANITY)) {
+            return singleWeaponDamage;
+        }
+        return Math.min(capitalDamage, capitalArmorBeforeHit);
     }
 
     /**

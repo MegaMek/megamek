@@ -32,6 +32,7 @@
  */
 package megamek.common.units;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -150,6 +151,31 @@ class CapitalFighterOptionsTest {
 
         assertTrue(FighterSquadron.canFlyInSquadron(fighter));
         assertTrue(fighter.canLoad(wingman));
+    }
+
+    @Test
+    @DisplayName("A lone fighter damaged in play keeps that damage as capital armor when it joins a squadron")
+    void damagedLoneFighterJoinsWithItsDamage() {
+        setCapitalFighterOption(true);
+        int[] facings = { Aero.LOC_NOSE, Aero.LOC_LEFT_WING, Aero.LOC_RIGHT_WING, Aero.LOC_AFT };
+        for (int facing : facings) {
+            fighter.initializeArmor(29, facing);
+        }
+        // As the unit loader sets them: 116 armor is capital armor 12, Fatal Threshold 3
+        fighter.autoSetCapArmor();
+        fighter.autoSetFatalThresh();
+        game.setPhase(GamePhase.MOVEMENT);
+        // Damage taken alone is standard scale: 58 armor left, and the capital armor still reads 12
+        int[] halfArmor = { 15, 14, 14, 15 };
+        for (int index = 0; index < facings.length; index++) {
+            fighter.setArmor(halfArmor[index], facings[index]);
+        }
+
+        addSquadronOf(fighter);
+
+        assertEquals(6, fighter.getCapArmor(), "58 armor is capital armor 6");
+        assertEquals(12, fighter.getCap0Armor(), "the full value is unchanged");
+        assertEquals(2, fighter.getFatalThresh());
     }
 
     @Test

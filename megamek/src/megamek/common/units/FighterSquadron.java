@@ -779,6 +779,12 @@ public class FighterSquadron extends AeroSpaceFighter {
             // Add the unit to our squadron.
             fighters.add(unit.getId());
             unit.setTransportId(id);
+            // A lone fighter is not a capital fighter, so damage it took on its own lowered its armor but never its
+            // capital armor. It becomes one now, so both are worked out again from the armor it has.
+            if (unit instanceof IAero aero) {
+                aero.autoSetCapArmor();
+                aero.autoSetFatalThresh();
+            }
         }
 
         if (!getGame().getPhase().isLounge()) {

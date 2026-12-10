@@ -6021,7 +6021,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
                     other.isDone() &&
                     other.canLoad(currentEntity) &&
                     (cmd.getFinalFacing() == other.getFacing()) &&
-                    !other.isCapitalFighter()) {
+                    !other.isCapitalFighter() &&
+                    !FighterSquadron.canFlyInSquadron(other)) {
+                    // A fighter that can take this one on forms a squadron through Join, not Recover
                     // now let's check velocity
                     // depends on movement rules
                     if (game.useVectorMove()) {

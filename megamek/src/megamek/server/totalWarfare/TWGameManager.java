@@ -26635,6 +26635,14 @@ public class TWGameManager extends AbstractGameManager {
         if (fighters.isEmpty() || fighterSquadron == null) {
             return;
         }
+        FighterSquadronRules.Refusal refusal = ServerLobbyHelper.checkSquadronFormation(game, fighters);
+        if (refusal != FighterSquadronRules.Refusal.NONE) {
+            LOGGER.warn("[SquadronForming] Refused squadron {} from connection {}: {} ({} units)",
+                  fighterSquadron.getDisplayName(), connectionId, refusal, fighters.size());
+            return;
+        }
+        LOGGER.debug("[SquadronForming] Forming squadron {} from {} fighters", fighterSquadron.getDisplayName(),
+              fighters.size());
 
         // Only assign an entity ID when the client hasn't.
         if (Entity.NONE == fighterSquadron.getId()) {

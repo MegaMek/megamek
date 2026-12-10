@@ -73,6 +73,7 @@ import megamek.common.equipment.enums.MiscTypeFlag;
 import megamek.common.event.GameToastEvent;
 import megamek.common.game.Game;
 import megamek.common.game.GameTurn;
+import megamek.common.interfaces.IEntityRemovalConditions;
 import megamek.common.moves.ClimbingHelper;
 import megamek.common.moves.MountPathHelper;
 import megamek.common.moves.MovePath;
@@ -140,6 +141,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
     private int thrustUsed = 0;
     private int j = 0;
     private boolean recovered = false;
+    private boolean mergedIntoSquadron = false;
     private Entity loader = null;
     private boolean continueTurnFromPBS = false;
     private boolean continueTurnFromFishtail = false;
@@ -2137,6 +2139,8 @@ class MovePathHandler extends AbstractTWRuleHandler {
                     gameManager.entityUpdate(fighterSquadron.getId());
                 }
                 loader.load(entity);
+                // A squadron that joined another has handed over its fighters; it is removed once the move is done
+                mergedIntoSquadron = entity instanceof FighterSquadron;
             } else {
                 loader.recover(entity);
                 entity.setRecoveryTurn(5);
@@ -2202,6 +2206,47 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 addReport(report);
             }
         }
+
+        if (mergedIntoSquadron) {
+            removeMergedSquadron();
+        }
+    }
+
+    /**
+     * Checks on the server that the moving unit may join the target fighter or squadron (see
+     * {@link FighterSquadronRules}). The client offers JOIN only when it is legal, so a refusal here means a client
+     * that disagrees with the server.
+     *
+     * @param joinTarget the fighter or squadron the moving unit wants to join, or {@code null} if it is not found
+     *
+     * @return {@code true} if the join may go ahead
+     */
+    private boolean isJoinAllowed(@Nullable Entity joinTarget) {
+        if (joinTarget == null) {
+            logger.warn("[SquadronForming] {}: join target not found, join ignored", entity.getShortName());
+            return false;
+        }
+        int maxSize = FighterSquadronRules.maxSize(getGame().getOptions());
+        FighterSquadronRules.Refusal refusal = FighterSquadronRules.checkJoin(joinTarget, entity, maxSize);
+        if (refusal != FighterSquadronRules.Refusal.NONE) {
+            logger.warn("[SquadronForming] {}: may not join {}: {}, join ignored", entity.getShortName(),
+                  joinTarget.getShortName(), refusal);
+            return false;
+        }
+        logger.debug("[SquadronForming] {} joins {}", entity.getShortName(), joinTarget.getShortName());
+        return true;
+    }
+
+    /**
+     * Removes a squadron whose fighters have all joined another squadron. It leaves the game as never joined: it was
+     * not destroyed, so no kill is credited and nothing goes to the graveyard.
+     */
+    private void removeMergedSquadron() {
+        int squadronId = entity.getId();
+        logger.info("[SquadronForming] {} merged into another squadron and is removed", entity.getShortName());
+        getGame().removeEntity(squadronId, IEntityRemovalConditions.REMOVE_NEVER_JOINED);
+        gameManager.send(gameManager.createRemoveEntityPacket(squadronId,
+              IEntityRemovalConditions.REMOVE_NEVER_JOINED));
     }
 
     /**
@@ -4593,8 +4638,11 @@ class MovePathHandler extends AbstractTWRuleHandler {
 
             // handle fighter squadron joining
             if (step.getType() == MoveStepType.JOIN) {
-                loader = getGame().getEntity(step.getRecoveryUnit());
-                recovered = true;
+                Entity joinTarget = getGame().getEntity(step.getRecoveryUnit());
+                if (isJoinAllowed(joinTarget)) {
+                    loader = joinTarget;
+                    recovered = true;
+                }
             }
 
             // Handle unloading units.

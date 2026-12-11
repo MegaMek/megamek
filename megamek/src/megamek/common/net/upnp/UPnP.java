@@ -42,6 +42,7 @@ package megamek.common.net.upnp;
 
 /**
  * Provides static access to UPnP port mappings on the default gateway.
+ * Very important for when UPnP mapping already exists.
  */
 public final class UPnP {
 

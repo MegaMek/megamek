@@ -499,6 +499,7 @@ public class ClientGUI extends AbstractClientGUI
     private final TilesetManager tilesetManager;
     private final boolean hostedLocally;
     private volatile boolean upnpEnabled;
+    private volatile boolean upnpStatusKnown;
     private boolean persistUPnP;
 
     // endregion Variable Declarations
@@ -572,7 +573,11 @@ public class ClientGUI extends AbstractClientGUI
 
     public void setUPnPEnabledFromRouter(boolean enabled) {
         if (hostedLocally) {
+            if (!upnpStatusKnown && enabled) {
+                persistUPnP = true;
+            }
             upnpEnabled = enabled;
+            upnpStatusKnown = true;
         }
     }
 
@@ -591,6 +596,7 @@ public class ClientGUI extends AbstractClientGUI
             return false;
         }
         upnpEnabled = UPnP.openPortTCP(client.getPort());
+        upnpStatusKnown = true;
         return upnpEnabled;
     }
 
@@ -601,6 +607,7 @@ public class ClientGUI extends AbstractClientGUI
         boolean successful = UPnP.closePortTCP(client.getPort());
         if (successful) {
             upnpEnabled = false;
+            upnpStatusKnown = true;
         }
         return successful;
     }

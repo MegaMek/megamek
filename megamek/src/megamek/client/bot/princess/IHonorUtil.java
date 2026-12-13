@@ -55,6 +55,26 @@ public interface IHonorUtil {
     boolean isEnemyBroken(int targetId, int playerId, boolean forcedWithdrawal);
 
     /**
+     * Saves which enemy units are broken right now, as the view to judge this turn's attacks against. Call it when
+     * weapon attacks are about to be declared, and again at the end of each turn so a turn with no firing phase is
+     * judged against how units stood when it began.
+     */
+    void rememberBrokenEnemiesAtDeclaration();
+
+    /**
+     * Indicates whether the identified unit was broken when this turn's attacks were declared. Use this, not
+     * {@link #isEnemyBroken(int, int, boolean)}, to judge an attack made this turn: a unit crippled by fire it
+     * exchanged this turn fired as a healthy unit, though it is broken by the end of the turn (issue #9867).
+     *
+     * @param entityId The unit that attacked.
+     * @param playerId The ID of the player owning the unit.
+     *
+     * @return {@code true} if the unit was crippled or surrendered at the last
+     *       {@link #rememberBrokenEnemiesAtDeclaration()} and its owner is not on the dishonored enemies list.
+     */
+    boolean wasEnemyBrokenWhenAttacking(int entityId, int playerId);
+
+    /**
      * Indicates whether the identified player is on the dishonored enemies list.
      *
      * @param playerId The ID of the player to be checked.

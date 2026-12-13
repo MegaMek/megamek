@@ -339,6 +339,9 @@ public abstract class ActionPhaseDisplay extends StatusBarPhaseDisplay {
      * packet so that the display moves on to a unit that can act instead of offering moves the server will refuse.
      * A selection that cannot act is dropped here, so a display that does not auto-select a unit is left with
      * none selected rather than with a dead one.
+     * <p>The selection is checked against this player's own turn. In a simultaneous phase the current turn slot
+     * often belongs to another player, and checking against that slot would drop a valid selection, and the attacks
+     * declared with it, every time a third player acts.</p>
      *
      * @return {@code true} if the display should begin the turn afresh and select a unit
      */
@@ -347,11 +350,12 @@ public abstract class ActionPhaseDisplay extends StatusBarPhaseDisplay {
             return true;
         }
         Entity selected = currentEntity();
-        GameTurn turn = game.getTurn();
+        GameTurn turn = clientgui.getClient().getMyTurn();
         boolean canTakeTurn = (selected != null) && (turn != null) && turn.isValidEntity(selected, game, false);
         if (!canTakeTurn) {
-            LOGGER.info("[GMTurn] {} can no longer take the current turn; selecting another unit",
-                  (selected == null) ? "the selected unit" : selected.getDisplayName());
+            LOGGER.info("[GMTurn] {} can no longer take this player's turn ({}); selecting another unit",
+                  (selected == null) ? "the selected unit" : selected.getDisplayName(),
+                  (turn == null) ? "no turn" : "turn owned by player " + turn.playerId());
             currentEntity = Entity.NONE;
         }
         return !canTakeTurn;

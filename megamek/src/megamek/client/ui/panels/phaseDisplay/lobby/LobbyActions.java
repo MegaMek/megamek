@@ -77,11 +77,11 @@ import megamek.common.game.Game;
 import megamek.common.icons.Camouflage;
 import megamek.common.interfaces.ForceAssignable;
 import megamek.common.net.packets.InvalidPacketDataException;
-import megamek.common.options.OptionsConstants;
 import megamek.common.strategicBattleSystems.SBFFormationConverter;
 import megamek.common.units.Crew;
 import megamek.common.units.Entity;
 import megamek.common.units.FighterSquadron;
+import megamek.common.units.FighterSquadronRules;
 import megamek.common.units.LandAirMek;
 import megamek.common.units.UnitType;
 import megamek.common.util.C3Util;
@@ -1298,26 +1298,38 @@ public class LobbyActions {
     }
 
     /**
-     * Creates a fighter squadron from the given list of entities. Checks if all entities are fighters and if the number
-     * of entities does not exceed squadron capacity. Asks for a squadron name.
+     * Creates a fighter squadron from the given list of entities. Checks that they may form a squadron (see
+     * {@link FighterSquadronRules}), warns about fighters without a same-type partner, and asks for a squadron name.
      */
     void createSquadron(Collection<Entity> entities) {
         if (!validateUpdate(entities)) {
-            return;
-        }
-        if (entities.stream().anyMatch(e -> !e.isFighter() || e instanceof FighterSquadron)) {
-            LobbyErrors.showOnlyFighter(frame());
             return;
         }
         if (!areAllied(entities)) {
             LobbyErrors.showLoadOnlyAllied(frame());
             return;
         }
-        boolean largeSquadrons = game().getOptions()
-              .booleanOption(OptionsConstants.ADVANCED_AERO_RULES_ALLOW_LARGE_SQUADRONS);
-        if ((!largeSquadrons && entities.size() > FighterSquadron.MAX_SIZE)
-              || entities.size() > FighterSquadron.ALTERNATE_MAX_SIZE) {
-            LobbyErrors.showSquadronTooMany(frame());
+        int maxSize = FighterSquadronRules.maxSize(game().getOptions());
+        switch (FighterSquadronRules.checkNewSquadron(entities, maxSize)) {
+            case NOT_A_FIGHTER -> {
+                LobbyErrors.showOnlyFighter(frame());
+                return;
+            }
+            case MIXED_KINDS -> {
+                LobbyErrors.showSquadronMixedKinds(frame());
+                return;
+            }
+            case TOO_MANY -> {
+                LobbyErrors.showSquadronTooMany(frame());
+                return;
+            }
+            case NONE -> {
+                // A legal squadron
+            }
+        }
+        List<String> unpairedTypes = FighterSquadronRules.unpairedTypes(entities);
+        if (!unpairedTypes.isEmpty() && !LobbyErrors.confirmSquadronUnpaired(frame(), unpairedTypes)) {
+            return;
         }
 
         // Ask for a squadron name

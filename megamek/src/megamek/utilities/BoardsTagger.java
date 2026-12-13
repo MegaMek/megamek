@@ -33,7 +33,6 @@
 
 package megamek.utilities;
 
-import static java.util.stream.Collectors.toSet;
 import static megamek.common.units.Terrains.*;
 
 import java.io.BufferedReader;
@@ -48,11 +47,9 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -82,7 +79,7 @@ public class BoardsTagger {
      * deleting tags that no longer apply to a board or that got renamed. If the suffix is changed, this tool will not
      * remove tags with the old suffix before applying new ones, so those must be handled manually.
      */
-    private static final String AUTO_SUFFIX = " (Auto)";
+    public static final String AUTO_SUFFIX = " (Auto)";
 
     public enum Tags {
         TAG_LIGHT_FOREST("LightForest"),
@@ -450,36 +447,12 @@ public class BoardsTagger {
             return;
         }
 
-        Set<String> toAdd = new HashSet<>(tagsFor(board));
-
-        // Remove (see below) any auto tags that might be present so that auto tags that
-        // no longer apply
-        // are not left in the board file.
-        Set<String> toRemove = board.getTags().stream().filter(t -> t.contains(AUTO_SUFFIX)).collect(toSet());
-
-        if (DEBUG) {
-            String message = String.format("----- Board: %s", boardFile);
-            logger.debug(message);
-            if (toRemove.equals(toAdd)) {
-                logger.debug("No changes.");
-            } else {
-                toAdd.forEach(logger::debug);
-            }
-        }
-
-        // Now, if there are actual changes in the auto tags, remove the former ones,
-        // add the new ones and save
-        if (!toRemove.equals(toAdd)) {
-            toRemove.forEach(board::removeTag);
-            toAdd.forEach(board::addTag);
-
-            // Re-save the board
-            try (OutputStream os = new FileOutputStream(boardFile)) {
-                board.save(os);
-            } catch (Exception ex) {
-                String message = String.format("Could not save board: %s", boardFile);
-                logger.error(ex, message);
-            }
+        // Re-save the board
+        try (OutputStream os = new FileOutputStream(boardFile)) {
+            board.save(os);
+        } catch (Exception ex) {
+            String message = String.format("Could not save board: %s", boardFile);
+            logger.error(ex, message);
         }
     }
 

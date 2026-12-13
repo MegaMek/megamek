@@ -33,6 +33,7 @@
 package megamek.client.ui.panels.phaseDisplay.lobby;
 
 import java.text.MessageFormat;
+import java.util.List;
 import javax.swing.JFrame;
 import javax.swing.JOptionPane;
 
@@ -127,6 +128,28 @@ public final class LobbyErrors {
 
     public static void showSquadronTooMany(JFrame owner) {
         JOptionPane.showMessageDialog(owner, Messages.getString("FighterSquadron.toomany"));
+    }
+
+    public static void showSquadronMixedKinds(JFrame owner) {
+        JOptionPane.showMessageDialog(owner, Messages.getString("FighterSquadron.mixedKinds"));
+    }
+
+    /**
+     * Warns that some fighters have no partner of the same type (SO:AAR p.25) and asks whether to form the squadron
+     * anyway.
+     *
+     * @param owner         the parent frame
+     * @param unpairedTypes the fighter types left without a partner
+     *
+     * @return {@code true} if the player chose to form the squadron anyway
+     */
+    public static boolean confirmSquadronUnpaired(JFrame owner, List<String> unpairedTypes) {
+        int choice = JOptionPane.showConfirmDialog(owner,
+              Messages.getString("FighterSquadron.unpaired", String.join(", ", unpairedTypes)),
+              Messages.getString("FighterSquadron.unpairedTitle"),
+              JOptionPane.YES_NO_OPTION,
+              JOptionPane.WARNING_MESSAGE);
+        return choice == JOptionPane.YES_OPTION;
     }
 
     public static void showOnlyFighter(JFrame owner) {

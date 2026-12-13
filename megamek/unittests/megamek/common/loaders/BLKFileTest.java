@@ -110,6 +110,25 @@ class BLKFileTest {
     }
 
     @Test
+    void masterUnitListIdsRoundTripIndependently() throws Exception {
+        Tank tank = createMinimalTank();
+        tank.setMul2Id("002JQKJ7MB");
+        BuildingBlock blk = BLKFile.getBlock(tank);
+        assertFalse(blk.exists(MtfFile.MUL_ID));
+        assertTrue(blk.exists("mul2_id"));
+        assertEquals("002JQKJ7MB", new BLKTankFile(blk).getEntity().getMul2Id());
+
+        tank.setMulId(123);
+        Entity loaded = new BLKTankFile(BLKFile.getBlock(tank)).getEntity();
+        assertEquals("002JQKJ7MB", loaded.getMul2Id());
+        assertEquals(123, loaded.getMulId());
+
+        loaded.setMul2Id(null);
+        assertFalse(BLKFile.getBlock(loaded).exists(BLKFile.MUL2_ID));
+        assertEquals(123, new BLKTankFile(BLKFile.getBlock(loaded)).getEntity().getMulId());
+    }
+
+    @Test
     void refitSourceRoundTripsAndCanBeRemoved() throws Exception {
         Tank tank = createMinimalTank();
         String sourceUUID = "019f6767-0dcb-7bb8-992f-000000000001";

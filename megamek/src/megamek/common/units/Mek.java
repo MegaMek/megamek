@@ -5208,6 +5208,9 @@ public abstract class Mek extends Entity implements Fortifiable, RubbleClearer, 
         if (hasMulId()) {
             sb.append(MtfFile.MUL_ID).append(mulId).append(newLine);
         }
+        if (hasMul2Id()) {
+            sb.append(MtfFile.MUL2_ID).append(getMul2Id()).append(newLine);
+        }
         sb.append(newLine);
 
         sb.append("Config:");

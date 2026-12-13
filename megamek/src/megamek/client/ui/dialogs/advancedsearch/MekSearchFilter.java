@@ -438,7 +438,8 @@ public class MekSearchFilter {
             return false;
         }
 
-        if ((!f.mulID.isEmpty()) && (mek.getMulId() != StringUtil.toInt(f.mulID, -2))) {
+        if (!f.mulID.isEmpty() && !f.mulID.equalsIgnoreCase(mek.getMul2Id())
+              && (mek.getMulId() != StringUtil.toInt(f.mulID, -2))) {
             return false;
         }
 
@@ -498,7 +499,7 @@ public class MekSearchFilter {
             return false;
         }
 
-        if (!isMatch(f.iOfficial, (mek.getMulId() != -1))) {
+        if (!isMatch(f.iOfficial, (mek.getMulId() != -1) || !mek.getMul2Id().isEmpty())) {
             return false;
         }
 

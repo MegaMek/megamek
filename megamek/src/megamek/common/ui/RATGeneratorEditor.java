@@ -105,7 +105,7 @@ public class RATGeneratorEditor extends JFrame {
 
     private final JTextField txtSearch = new JTextField(20);
     private final JButton butMUL = new JButton("Open MUL");
-    private int currentMulId = -1;
+    private String currentMul2Id = "";
     private final JTable tblMasterUnitList = new JTable();
     private MasterUnitListTableModel masterUnitListModel;
     private TableRowSorter<MasterUnitListTableModel> masterUnitListSorter;
@@ -310,7 +310,8 @@ public class RATGeneratorEditor extends JFrame {
         });
         unitSearchPanel.add(Box.createHorizontalStrut(15));
         unitSearchPanel.add(butMUL);
-        butMUL.addActionListener(e -> UIUtil.showMUL(currentMulId, this));
+        butMUL.setEnabled(false);
+        butMUL.addActionListener(e -> UIUtil.showMUL(currentMul2Id, this));
 
         tblMasterUnitList.setModel(masterUnitListModel);
         masterUnitListSorter = new TableRowSorter<>(masterUnitListModel);
@@ -330,14 +331,15 @@ public class RATGeneratorEditor extends JFrame {
             if (tblMasterUnitList.getSelectedRow() >= 0) {
                 ModelRecord rec = masterUnitListModel
                       .getUnitRecord(tblMasterUnitList.convertRowIndexToModel(tblMasterUnitList.getSelectedRow()));
-                currentMulId = rec.getMekSummary().getMulId();
+                currentMul2Id = rec.getMekSummary().getMul2Id();
                 unitModelEditorModel.setData(rec, UnitEditorTableModel.MODE_MODEL);
                 unitChassisEditorModel.setData(rec, UnitEditorTableModel.MODE_CHASSIS);
             } else {
-                currentMulId = -1;
+                currentMul2Id = "";
                 unitModelEditorModel.clearData();
                 unitChassisEditorModel.clearData();
             }
+            butMUL.setEnabled(!currentMul2Id.isEmpty());
         });
 
         JScrollPane scroll = new JScrollPane(tblMasterUnitList);

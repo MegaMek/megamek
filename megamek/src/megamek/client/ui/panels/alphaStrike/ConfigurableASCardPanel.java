@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2022-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -77,6 +77,8 @@ public class ConfigurableASCardPanel extends JPanel {
     private final ASCardPanel cardPanel = new ASCardPanel();
     private ASCardDisplayable element;
     private int mulId;
+    private String fullChassis = "";
+    private String model = "";
     private final JFrame parent;
     private final JPanel menuPanel;
 
@@ -107,8 +109,7 @@ public class ConfigurableASCardPanel extends JPanel {
         copyButton.addActionListener(ev -> copyCardToClipboard());
         copyStatsButton.addActionListener(ev -> copyStats());
         printButton.addActionListener(ev -> printCard());
-
-        mulButton.addActionListener(ev -> UIUtil.showMUL(mulId, this));
+        mulButton.addActionListener(ev -> UIUtil.showMUL(fullChassis, model, this));
         mulButton.setToolTipText("Show the Master Unit List entry for this unit. Opens a browser window.");
 
         conversionButton.addActionListener(e -> showConversionReport());
@@ -151,10 +152,13 @@ public class ConfigurableASCardPanel extends JPanel {
         this.element = element;
         cardPanel.setASElement(element);
         mulId = (element != null) ? element.getMulId() : -1;
+        fullChassis = (element != null) ? element.getFullChassis() : "";
+        model = (element != null) ? element.getModel() : "";
         mulButton.setEnabled(mulId > 0);
         copyStatsButton.setEnabled(element != null);
         copyButton.setEnabled(element != null);
         printButton.setEnabled(element != null);
+
         conversionButton.setEnabled(element instanceof AlphaStrikeElement);
     }
 

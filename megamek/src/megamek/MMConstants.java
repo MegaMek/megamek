@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2021-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2021-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -45,7 +45,15 @@ public final class MMConstants extends SuiteConstants {
 
     // region General Constants
     public static final String PROJECT_NAME = "MegaMek";
+    /**
+     * Old URL to the master unit list.
+     * @deprecated
+     * Since masterunitlist.info ist no longer online,
+     * <p> Use {@link MUL_UNIT_URL_PREFIX} instead.
+     */
+    @Deprecated(since = "0.51.02", forRemoval = true)
     public static final String MUL_URL_PREFIX = "http://www.masterunitlist.info/Unit/Details/";
+    public static final String MUL_UNIT_URL_PREFIX = "https://masterunitlist.battletech.com/units/";
     public static final String BT_URL_SHRAPNEL = "https://bg.battletech.com/shrapnel/";
     public static final String DISCORD_LINK = "https://discord.gg/megamek";
     /**

@@ -1257,7 +1257,7 @@ public class FiringDisplay extends AttackPhaseDisplay implements ListSelectionLi
               JOptionPane.QUESTION_MESSAGE, null, skillNames.keySet().toArray(), null);
 
         // unsafe, but since we're generating it right here, it should be fine.
-        if (skillNames.get(input)
+        if (skillNames.containsKey(input) && skillNames.get(input)
               .equals(OptionsConstants.GUNNERY_BLOOD_STALKER)) {// figure out when to clear Blood Stalker (when unit destroyed or flees or fly
             // off no return)
             ActivateBloodStalkerAction bloodStalkerAction = new ActivateBloodStalkerAction(currentEntity().getId(),

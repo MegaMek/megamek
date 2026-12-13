@@ -61,8 +61,8 @@ import megamek.client.ui.widget.RawImagePanel;
 import megamek.common.Player;
 import megamek.common.units.Entity;
 import megamek.common.units.TrainLayout;
+import megamek.common.util.MulUnitLink;
 import megamek.logging.MMLogger;
-import megamek.utilities.MulUnitLink;
 
 public final class UIUtil {
 
@@ -126,7 +126,7 @@ public final class UIUtil {
      * @param fullChassis expects a String consisting of chassis and optional clanChassisName e.g. {@code Highlander}
      * or {@code Mad Cat (Timber Wolf)}
      * @param model expects a String for the model e.g. {@code Prime}, {@code HGN-733P} or {@code null} or blank
-     * @param parent
+     * @param parent expects a {@code java.awt.Component} of any form. Usual {@code this} is what you want.
      */
     public static void showMUL(String fullChassis,  String model, Component parent) {
         browse(MulUnitLink.unitUrl(fullChassis,  model), parent);

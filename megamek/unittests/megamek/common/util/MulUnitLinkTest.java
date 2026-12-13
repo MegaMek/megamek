@@ -3,12 +3,12 @@
  *
  * This file is part of MegaMek.
  *
- * MegaMekLab is free software: you can redistribute it and/or modify
+ * MegaMek is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License (GPL),
  * version 3 or (at your option) any later version,
  * as published by the Free Software Foundation.
  *
- * MegaMekLab is distributed in the hope that it will be useful,
+ * MegaMek is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty
  * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
  * See the GNU General Public License for more details.
@@ -25,13 +25,13 @@
  * Catalyst Game Labs and the Catalyst Game Labs logo are trademarks of
  * InMediaRes Productions, LLC.
  *
- * MechWarrior Copyright Microsoft Corporation. MegaMekLab was created under
+ * MechWarrior Copyright Microsoft Corporation. MegaMek was created under
  * Microsoft's "Game Content Usage Rules"
  * <https://www.xbox.com/en-US/developers/rules> and it is not endorsed by or
  * affiliated with Microsoft.
  */
 
-package megamek.utilities;
+package megamek.common.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -84,9 +84,19 @@ class MulUnitLinkTest {
     }
 
     @Test
-    @DisplayName("AC/2 needs to become ac2 not ac-2!")
-    void autocannonWithSlash() {
+    @DisplayName("Slashes get deleted, not replaced by a hyphen.")
+    void deleteSlashes() {
         assertEquals(MMConstants.MUL_UNIT_URL_PREFIX + "ac2-carrier", MulUnitLink.unitUrl("AC/2 Carrier", null));
+        assertEquals(MMConstants.MUL_UNIT_URL_PREFIX + "grenadier-battle-armor-srmsl-sqd4", MulUnitLink.unitUrl("Grenadier Battle Armor", "[SRM/SL](Sqd4)"));
+    }
+
+    @Test
+    @DisplayName("German 'Umlaute' get properly replaced (öäü) become (oau). In 'No.' the dot gets deleted!")
+    void umlauteAndNumberDot() {
+        assertEquals(MMConstants.MUL_UNIT_URL_PREFIX + "motuo-che-shang-no2", MulUnitLink.unitUrl("Mótuö Chë Shang No.2", null));
+        assertEquals(MMConstants.MUL_UNIT_URL_PREFIX + "gotterdammerung-gtd-20s", MulUnitLink.unitUrl("Götterd"
+              + "ämmerung", "GTD-20S"));
+
     }
 
 

@@ -3,12 +3,12 @@
  *
  * This file is part of MegaMek.
  *
- * MegaMekLab is free software: you can redistribute it and/or modify
+ * MegaMek is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License (GPL),
  * version 3 or (at your option) any later version,
  * as published by the Free Software Foundation.
  *
- * MegaMekLab is distributed in the hope that it will be useful,
+ * MegaMek is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty
  * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
  * See the GNU General Public License for more details.
@@ -25,20 +25,20 @@
  * Catalyst Game Labs and the Catalyst Game Labs logo are trademarks of
  * InMediaRes Productions, LLC.
  *
- * MechWarrior Copyright Microsoft Corporation. MegaMekLab was created under
+ * MechWarrior Copyright Microsoft Corporation. MegaMek was created under
  * Microsoft's "Game Content Usage Rules"
  * <https://www.xbox.com/en-US/developers/rules> and it is not endorsed by or
  * affiliated with Microsoft.
  */
 
-package megamek.utilities;
+package megamek.common.util;
 
 import java.util.Locale;
 
 import jakarta.annotation.Nullable;
 import megamek.MMConstants;
 
-public class MulUnitLink {
+public final class MulUnitLink {
     private MulUnitLink() {}
 
     /**
@@ -68,8 +68,15 @@ public class MulUnitLink {
      * @return the name as it appears in the unit's address
      */
     static String slug(String name) {
-        String lowerCase = name.toLowerCase(Locale.ROOT).replace("'", "");
-        lowerCase = lowerCase.replace("ac/","ac");
+        String lowerCase = name.toLowerCase(Locale.ROOT);
+        lowerCase = lowerCase.replace("'", "");
+        lowerCase = lowerCase.replace("/","");
+        lowerCase = lowerCase.replace("ö","o");
+        lowerCase = lowerCase.replace("ä","a");
+        lowerCase = lowerCase.replace("ü","u");
+        lowerCase = lowerCase.replace("ó","o");
+        lowerCase = lowerCase.replace("ë","e");
+        lowerCase = lowerCase.replace("no.","no");
         String hyphenated = lowerCase.replaceAll("[^a-z0-9]+", "-");
         return hyphenated.replaceAll("^-+|-+$", "");
     }

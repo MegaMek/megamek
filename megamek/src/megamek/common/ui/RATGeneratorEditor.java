@@ -313,6 +313,7 @@ public class RATGeneratorEditor extends JFrame {
         unitSearchPanel.add(Box.createHorizontalStrut(15));
         unitSearchPanel.add(butMUL);
         butMUL.addActionListener(e -> UIUtil.showMUL(currentChassis, currentModel, this));
+        butMUL.setEnabled(false);
 
         tblMasterUnitList.setModel(masterUnitListModel);
         masterUnitListSorter = new TableRowSorter<>(masterUnitListModel);
@@ -334,12 +335,14 @@ public class RATGeneratorEditor extends JFrame {
                       .getUnitRecord(tblMasterUnitList.convertRowIndexToModel(tblMasterUnitList.getSelectedRow()));
                 var mekSummary = rec.getMekSummary();
                 currentMulId = mekSummary.getMulId();
+                butMUL.setEnabled(currentMulId>0);
                 currentChassis = mekSummary.getFullChassis();;
                 currentModel = mekSummary.getModel();
                 unitModelEditorModel.setData(rec, UnitEditorTableModel.MODE_MODEL);
                 unitChassisEditorModel.setData(rec, UnitEditorTableModel.MODE_CHASSIS);
             } else {
                 currentMulId = -1;
+                butMUL.setEnabled(false);
                 currentChassis = "";
                 currentModel = "";
                 unitModelEditorModel.clearData();

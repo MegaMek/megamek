@@ -34,6 +34,7 @@ Entity.chassis                                  KEEP        design
 Entity.model                                    KEEP        design
 Entity.clanChassisName                          KEEP        design
 Entity.mulId                                    KEEP        design
+Entity.mul2Id                                   KEEP        design
 Entity.year                                     KEEP        design
 Entity.techLevel                                KEEP        design
 Entity.compositeTechLevel                       KEEP        design

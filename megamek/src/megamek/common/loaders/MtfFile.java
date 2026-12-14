@@ -78,6 +78,7 @@ public class MtfFile implements IMekLoader {
     private String model;
     private String clanChassisName = "";
     private int mulId = -1;
+    private String mul2Id = "";
 
     private String chassisConfig;
     private String techBase;
@@ -202,6 +203,7 @@ public class MtfFile implements IMekLoader {
     public static final String UUID = "uuid:";
     public static final String REFIT_FROM_UUID = "refitfromuuid:";
     public static final String MUL_ID = "mul id:";
+    public static final String MUL2_ID = "mul2_id:";
     public static final String QUIRK = "quirk:";
     public static final String WEAPON_QUIRK = "weaponquirk:";
     public static final String ROLE = "role:";
@@ -348,6 +350,7 @@ public class MtfFile implements IMekLoader {
             mek.setRefitFromUUID(refitFromUUID);
             mek.storeOriginalUnitData();
             mek.setMulId(mulId);
+            mek.setMul2Id(mul2Id);
             mek.setYear(Integer.parseInt(techYear.substring(ERA.length()).trim()));
             String originalYearStr = originalTechYear.substring(ORIGINAL_ERA.length()).trim();
             if (!originalYearStr.isBlank()) {
@@ -1942,6 +1945,11 @@ public class MtfFile implements IMekLoader {
 
         if (lineLower.startsWith(REFIT_FROM_UUID)) {
             refitFromUUID = line.substring(REFIT_FROM_UUID.length()).trim();
+            return true;
+        }
+
+        if (lineLower.startsWith(MUL2_ID)) {
+            mul2Id = line.substring(MUL2_ID.length());
             return true;
         }
 

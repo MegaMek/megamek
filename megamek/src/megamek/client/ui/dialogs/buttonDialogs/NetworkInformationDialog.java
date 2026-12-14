@@ -285,6 +285,7 @@ public class NetworkInformationDialog extends AbstractButtonDialog implements Ac
                     mapped = false;
                 }
                 targetClientGui.setUPnPEnabledFromRouter(mapped);
+                chkPersistUPnP.setSelected(targetClientGui.isPersistUPnP());
                 upnpStatusCheckInProgress = false;
                 upnpStatusWorker = null;
                 butEnableUPnP.setEnabled(targetClientGui.isHostedLocally() && !upnpOperationInProgress);

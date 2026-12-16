@@ -49,6 +49,10 @@ public final class MMConstants extends SuiteConstants {
     public static final String BT_URL_SHRAPNEL = "https://bg.battletech.com/shrapnel/";
     public static final String DISCORD_LINK = "https://discord.gg/megamek";
     /**
+     * The #bug-reports channel, where players without a GitHub account report a bug by typing {@code /bug}.
+     */
+    public static final String DISCORD_BUG_REPORT_LINK = "https://discord.com/channels/458705327911731231/1579666389302644836";
+    /**
      * When this text is found in the source field, the Mek View will display a link to {@link #BT_URL_SHRAPNEL}
      */
     public static final String SOURCE_TEXT_SHRAPNEL = "Shrapnel";

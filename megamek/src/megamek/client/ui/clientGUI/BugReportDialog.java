@@ -169,6 +169,8 @@ public class BugReportDialog {
     private JComponent buttonPanel() {
         JPanel discordRow = new JPanel();
         discordRow.add(new UrlButton(I18N.get("discord.text"), MMConstants.DISCORD_LINK));
+        // Players without a GitHub account report through the bug bot in #bug-reports instead.
+        discordRow.add(new UrlButton(I18N.get("discordReport.text"), MMConstants.DISCORD_BUG_REPORT_LINK));
 
         JPanel gatherFilesRow = new JPanel();
         if (packageBugReportAction != null) {

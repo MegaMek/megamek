@@ -225,10 +225,19 @@ class BuildingEntryMovementTest extends GameBoardTestCase {
         assertEquals(BUILDING_HEX, jumpingPath.getFinalCoords());
         assertTrue(MovePathHandler.shouldSkipDeploymentHexCollapse(jumpingPath, OUTSIDE_HEX));
         assertFalse(MovePathHandler.shouldSkipDeploymentHexCollapse(jumpingPath, BUILDING_HEX));
+        assertFalse(MovePathHandler.shouldSkipDeploymentHexCollapse(jumpingPath, new Coords(99, 99)));
 
         MovePath landingOnDeploymentHexPath = new MovePath(game, mek);
         landingOnDeploymentHexPath.addStep(MoveStepType.DEPLOY);
         landingOnDeploymentHexPath.addStep(MoveStepType.START_JUMP);
+        assertEquals(OUTSIDE_HEX, landingOnDeploymentHexPath.getFinalCoords());
         assertFalse(MovePathHandler.shouldSkipDeploymentHexCollapse(landingOnDeploymentHexPath, OUTSIDE_HEX));
+        assertFalse(MovePathHandler.shouldSkipDeploymentHexCollapse(landingOnDeploymentHexPath, BUILDING_HEX));
+
+        MovePath walkingPath = new MovePath(game, mek);
+        walkingPath.addStep(MoveStepType.DEPLOY);
+        assertFalse(MovePathHandler.shouldSkipDeploymentHexCollapse(walkingPath, OUTSIDE_HEX));
+        assertFalse(MovePathHandler.shouldSkipDeploymentHexCollapse(null, OUTSIDE_HEX));
+        assertFalse(MovePathHandler.shouldSkipDeploymentHexCollapse(jumpingPath, null));
     }
 }

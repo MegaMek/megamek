@@ -78,6 +78,7 @@ public class MtfFile implements IMekLoader {
     private String model;
     private String clanChassisName = "";
     private int mulId = -1;
+    private String mul2Id = "";
 
     private String chassisConfig;
     private String techBase;
@@ -202,6 +203,7 @@ public class MtfFile implements IMekLoader {
     public static final String UUID = "uuid:";
     public static final String REFIT_FROM_UUID = "refitfromuuid:";
     public static final String MUL_ID = "mul id:";
+    public static final String MUL2_ID = "mul2_id:";
     public static final String QUIRK = "quirk:";
     public static final String WEAPON_QUIRK = "weaponquirk:";
     public static final String ROLE = "role:";
@@ -220,7 +222,7 @@ public class MtfFile implements IMekLoader {
     /**
      * A critical row may end with a mount tag to tell which mount of its equipment it belongs to, as in
      * {@code Autocannon/20#1}. The tags number the mounts of that equipment from 1. They are only written for
-     * equipment that is split over two locations, where the rows alone do not tell the mounts apart.
+     * split equipment where the rows alone cannot reliably identify the mount.
      */
     private record MountTag(EquipmentType type, String number) {}
 
@@ -348,6 +350,7 @@ public class MtfFile implements IMekLoader {
             mek.setRefitFromUUID(refitFromUUID);
             mek.storeOriginalUnitData();
             mek.setMulId(mulId);
+            mek.setMul2Id(mul2Id);
             mek.setYear(Integer.parseInt(techYear.substring(ERA.length()).trim()));
             String originalYearStr = originalTechYear.substring(ORIGINAL_ERA.length()).trim();
             if (!originalYearStr.isBlank()) {
@@ -1223,7 +1226,7 @@ public class MtfFile implements IMekLoader {
     }
 
     /**
-     * Adds a critical row to a mount that can be split over two locations.
+     * Adds a critical row to a splittable mount.
      *
      * @param mount The mount of the row, or null to make a new one
      *
@@ -1280,9 +1283,9 @@ public class MtfFile implements IMekLoader {
     }
 
     /**
-     * Finds the mount tags that the critical rows of a Mek need in its unit file: rows alone can't tell a split mount
-     * from another mount of its equipment in a location they share, so such a split mount tags its rows. Other unit
-     * files are written without tags.
+     * A split mount needs tags if it shares a location with another mount of the same equipment or spans more than
+     * two locations. For example, the Uni ArtilleryMech's side torsos would start separate mounts before the center
+     * torso is read.
      *
      * @return The mount tag that follows the critical rows of a mount, for the mounts that need one
      */
@@ -1301,7 +1304,7 @@ public class MtfFile implements IMekLoader {
                 continue;
             }
             for (Mounted<?> mount : rowMounts(mek, location)) {
-                if (!tags.containsKey(mount) && sharesALocationWithItsEquipment(mount, locations)) {
+                if (!tags.containsKey(mount) && needsMountTag(mount, locations)) {
                     tags.put(mount, "#" + ids.merge(mount.getType(), 1, Integer::sum));
                 }
             }
@@ -1309,12 +1312,13 @@ public class MtfFile implements IMekLoader {
         return tags;
     }
 
-    /** @return True for a split mount that has a location in common with another mount of its equipment */
-    private static boolean sharesALocationWithItsEquipment(Mounted<?> mount,
-          Map<Mounted<?>, Set<Integer>> locations) {
+    private static boolean needsMountTag(Mounted<?> mount, Map<Mounted<?>, Set<Integer>> locations) {
         Set<Integer> mountLocations = locations.get(mount);
-        return (mountLocations.size() > 1) && !mount.getType().isSpreadable()
-              && locations.entrySet().stream().anyMatch(other -> (other.getKey() != mount)
+        if ((mountLocations.size() < 2) || !mount.isSplitable() || mount.getType().isSpreadable()) {
+            return false;
+        }
+        return (mountLocations.size() > 2)
+              || locations.entrySet().stream().anyMatch(other -> (other.getKey() != mount)
                     && (other.getKey().getType() == mount.getType())
                     && !Collections.disjoint(mountLocations, other.getValue()));
     }
@@ -1941,6 +1945,11 @@ public class MtfFile implements IMekLoader {
 
         if (lineLower.startsWith(REFIT_FROM_UUID)) {
             refitFromUUID = line.substring(REFIT_FROM_UUID.length()).trim();
+            return true;
+        }
+
+        if (lineLower.startsWith(MUL2_ID)) {
+            mul2Id = line.substring(MUL2_ID.length());
             return true;
         }
 

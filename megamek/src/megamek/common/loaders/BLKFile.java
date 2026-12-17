@@ -93,6 +93,7 @@ public class BLKFile {
     public static final int EXTERNAL = 13;
 
     private static final String COMSTAR_BAY = "c*";
+    static final String MUL2_ID = "mul2_id";
 
     /** Force Generator availability block, e.g. a line of "FS:5,LA:3". One entry per line. */
     private static final String BLOCK_AVAILABILITY = "availability";
@@ -154,6 +155,9 @@ public class BLKFile {
 
         if (dataFile.exists(MtfFile.MUL_ID)) {
             entity.setMulId(dataFile.getDataAsInt(MtfFile.MUL_ID)[0]);
+        }
+        if (dataFile.exists(MUL2_ID)) {
+            entity.setMul2Id(dataFile.getDataAsString(MUL2_ID)[0]);
         }
 
         if (dataFile.exists("role")) {
@@ -797,6 +801,9 @@ public class BLKFile {
         blk.writeBlockData("Model", t.getModel());
         if (t.hasMulId()) {
             blk.writeBlockData(MtfFile.MUL_ID, t.getMulId());
+        }
+        if (t.hasMul2Id()) {
+            blk.writeBlockData(MUL2_ID, t.getMul2Id());
         }
         blk.writeBlockData("year", t.getYear());
         if (t.getOriginalBuildYear() > 0 && t.getOriginalBuildYear() != t.getYear()) {

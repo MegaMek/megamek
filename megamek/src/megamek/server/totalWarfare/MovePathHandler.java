@@ -150,7 +150,6 @@ class MovePathHandler extends AbstractTWRuleHandler {
     // Track if we already sent a special report popup for EMP mines during this move
     private boolean sentEMPPopupThisMove = false;
     private boolean deploymentRefused = false;
-    private boolean movementAccepted = true;
     private String movementRejectionReason;
 
     // get a list of coordinates that the unit passed through this turn
@@ -1190,8 +1189,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
             logger.warn(String.format("Attempted to skip turn for %s (%s) which is not on the board!",
                                       entity,
                                       entity.getOwner().getName()));
-            movementRejectionReason = Messages.getString("MovementDisplay.serverRejectedMovement");
-            return false;
+            return true;
         }
 
         // check for starting in liquid magma
@@ -2241,12 +2239,12 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 addReport(report);
             }
         }
-        
+
         if (mergedIntoSquadron) {
             removeMergedSquadron();
         }
-      
-      return movementAccepted;
+
+      return true;
     }
 
     /**

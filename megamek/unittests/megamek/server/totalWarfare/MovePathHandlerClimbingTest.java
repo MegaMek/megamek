@@ -266,6 +266,27 @@ public class MovePathHandlerClimbingTest extends GameBoardTestCase {
     // -----------------------------------------------------------------------
 
     @Test
+    void unitWithoutStartingHexIsAcceptedAsASkippedTurn() throws Exception {
+        setBoard("BOARD_5_FLOOR_BUILDING");
+
+        TWGameManager gameManager = spy(new TWGameManager());
+        gameManager.setGame(getGame());
+        ServerFactory.createServer(gameManager);
+        Player player = new Player(0, "Test");
+        getGame().addPlayer(0, player);
+
+        Mek mek = createClimbableMek();
+        mek.setOwner(player);
+        MovePath movePath = getMovePathFor(mek, 0, EntityMovementMode.BIPED);
+        mek.setPosition(new Coords(5, 5));
+
+        MovePathHandler handler = new MovePathHandler(gameManager, mek, movePath, null);
+
+        assertTrue(handler.processMovement(),
+              "A unit off the board must still complete its turn instead of being rejected and requeued");
+    }
+
+    @Test
     void partialClimbAtWaterSurfacePreservesClimbingFlag() throws Exception {
         setBoard("BOARD_BRIDGE_OVER_DEEP_WATER");
         enableTacOpsClimbing();

@@ -122,6 +122,7 @@ import megamek.common.moves.MountPathHelper;
 import megamek.common.moves.MovePath;
 import megamek.common.moves.MoveStep;
 import megamek.common.net.enums.PacketCommand;
+import megamek.common.net.enums.PacketFailureCode;
 import megamek.common.net.packets.Packet;
 import megamek.common.options.GameOptions;
 import megamek.common.options.IGameOptions;
@@ -275,6 +276,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
     // considering movement data
     private MovePath cmd;
     private boolean movementSubmissionPending;
+    private GameTurnChangeEvent pendingTurnChange;
 
     // Gate for the "cannot climb" toast so updateMove() doesn't re-toast the same
     // notice on every step add/redraw while the player plots a path. Reset whenever
@@ -2642,6 +2644,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             clientgui.getClient().sendUpdateEntity(currentEntity);
         }
         movementSubmissionPending = true;
+        pendingTurnChange = null;
         clientgui.getClient().moveEntity(this.currentEntity, cmd, response ->
               SwingUtilities.invokeLater(() -> handleMovementResponse(response)));
         if (currentEntity.isWeaponOrderChanged()) {
@@ -2650,12 +2653,22 @@ public class MovementDisplay extends ActionPhaseDisplay {
     }
 
     private synchronized void handleMovementResponse(Packet response) {
-        movementSubmissionPending = false;
-        if (response.command() == PacketCommand.PACKET_CONFIRMATION) {
-            endMyTurn();
+        if (response.getObject(2) == PacketFailureCode.TIMEOUT) {
             return;
         }
 
+        movementSubmissionPending = false;
+        if (response.command() == PacketCommand.PACKET_CONFIRMATION) {
+            GameTurnChangeEvent turnChange = pendingTurnChange;
+            pendingTurnChange = null;
+            endMyTurn();
+            if (turnChange != null) {
+                gameTurnChange(turnChange);
+            }
+            return;
+        }
+
+        pendingTurnChange = null;
         String failureMessage = (response.getObject(1) instanceof String message)
               ? message : Messages.getString("MovementDisplay.serverRejectedMovement");
         clientgui.addToast(ToastLevel.ERROR, failureMessage, currentEntity());
@@ -6936,8 +6949,12 @@ public class MovementDisplay extends ActionPhaseDisplay {
     //
     @Override
     public void gameTurnChange(GameTurnChangeEvent e) {
+        if (movementSubmissionPending) {
+            pendingTurnChange = e;
+            return;
+        }
         // Are we ignoring events?
-        if (isIgnoringEvents() || movementSubmissionPending) {
+        if (isIgnoringEvents()) {
             return;
         }
         // On simultaneous phases, each player ending their turn will generate a turn

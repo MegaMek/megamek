@@ -27215,7 +27215,7 @@ public class TWGameManager extends AbstractGameManager {
             boolean boobyTrapInitiation = (equipmentType instanceof MiscType miscType)
                   && miscType.isBoobyTrap() && mode != 0 && entity.hasBoobyTrap();
             if (boobyTrapInitiation) {
-                if (!setModeWithFallback(entity, mounted, mode)) {
+                if (!mounted.setMode(mode)) {
                     rejectEntityModeChange(entity, "Server.packet.modeChangeRejected");
                 }
             }
@@ -27238,7 +27238,7 @@ public class TWGameManager extends AbstractGameManager {
             } else if ((equipmentType instanceof WeaponType) && mounted.isDWPMounted() && (mode <= 0)) {
                 mounted.setPendingDump(mode == -1);
             } else if (!boobyTrapInitiation) {
-                if (!setModeWithFallback(entity, mounted, mode)) {
+                if (!mounted.setMode(mode)) {
                     rejectEntityModeChange(entity, "Server.packet.modeChangeRejected");
                 }
             }
@@ -27276,23 +27276,6 @@ public class TWGameManager extends AbstractGameManager {
     private void rejectBlockedEntityModeChange(Entity entity) {
         entityUpdate(entity.getId());
         throw PacketProcessingException.ruleBlocked(Messages.getString("Server.packet.modeChangeBlocked"));
-    }
-
-    private boolean setModeWithFallback(Entity entity, Mounted<?> mounted, int mode) {
-        if (mounted.setMode(mode)) {
-            return true;
-        }
-
-        EQUIP_OFF_LOGGER.warn("[EquipOff] {}: {} mode change to index {} failed; retrying once",
-              entity.getShortName(), mounted.getName(), mode);
-
-        if (mounted.setMode(mode)) {
-            return true;
-        }
-
-        EQUIP_OFF_LOGGER.error("[EquipOff] {}: {} mode change to index {} failed after retry",
-              entity.getShortName(), mounted.getName(), mode);
-        return false;
     }
 
     /**

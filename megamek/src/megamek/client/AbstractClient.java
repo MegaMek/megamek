@@ -39,9 +39,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.Vector;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 
@@ -110,7 +107,6 @@ public abstract class AbstractClient implements IClient {
     public String roundReport;
 
     protected final UnitNameTracker unitNameTracker = new UnitNameTracker();
-    private final Map<Long, Packet> synchronizationResponses = new ConcurrentHashMap<>();
 
     /**
      * The bots controlled by the local player; maps a bot's name String to a bot's client.
@@ -474,13 +470,6 @@ public abstract class AbstractClient implements IClient {
     private boolean dispatchPacket(Packet packet) {
         boolean succeeded = true;
         String failureMessage = null;
-        if (packet.command() == PacketCommand.SENDING_GAME_SETTINGS && packet.packetNumber() != 0) {
-            Packet previousResponse = synchronizationResponses.get(packet.packetNumber());
-            if (previousResponse != null) {
-                send(previousResponse);
-                return true;
-            }
-        }
         try {
             if (packet.command() == PacketCommand.MULTI_PACKET) {
                 // TODO gather any fired events and fire them only at the end of the packets,
@@ -526,11 +515,6 @@ public abstract class AbstractClient implements IClient {
         } else {
             response = new Packet(PacketCommand.PACKET_FAILURE, packet.packetNumber(),
                   failureMessage == null ? "Packet handling failed" : failureMessage);
-        }
-        if (packet.command() == PacketCommand.SENDING_GAME_SETTINGS) {
-            synchronizationResponses.put(packet.packetNumber(), response);
-            CompletableFuture.delayedExecutor(60, TimeUnit.SECONDS).execute(
-                  () -> synchronizationResponses.remove(packet.packetNumber(), response));
         }
         send(response);
     }

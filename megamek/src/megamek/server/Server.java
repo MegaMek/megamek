@@ -52,11 +52,9 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.Map.Entry;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.zip.GZIPInputStream;
@@ -187,7 +185,6 @@ public class Server implements Runnable {
 
     // game info
     private final List<AbstractConnection> connections = new CopyOnWriteArrayList<>();
-    private final Map<InboundPacketKey, Packet> synchronizationResponses = new ConcurrentHashMap<>();
 
     private final Map<Integer, ConnectionHandler> connectionHandlers = new ConcurrentHashMap<>();
 
@@ -200,9 +197,6 @@ public class Server implements Runnable {
     private final Map<Integer, AbstractConnection> connectionIds = new ConcurrentHashMap<>();
 
     private int connectionCounter;
-
-    private record InboundPacketKey(int connectionId, long packetNumber) {
-    }
 
     // listens for and connects players
     private Thread connector;
@@ -1462,14 +1456,6 @@ public class Server implements Runnable {
             LOGGER.error("Got null packet");
             return;
         }
-        if (isRetryableSynchronizationPacket(packet.command()) && packet.packetNumber() != 0) {
-            Packet previousResponse = synchronizationResponses.get(new InboundPacketKey(connId, packet.packetNumber()));
-            if (previousResponse != null) {
-                send(connId, previousResponse);
-                return;
-            }
-        }
-
         Player player = getGame().getPlayer(connId);
 
         // Check player. Please note, the connection may be pending.
@@ -1624,22 +1610,12 @@ public class Server implements Runnable {
                   : new Packet(PacketCommand.PACKET_FAILURE, packet.packetNumber(),
                         failureMessage == null ? "Packet handling failed" : failureMessage, failureCode);
         }
-        if (isRetryableSynchronizationPacket(packet.command())) {
-            InboundPacketKey key = new InboundPacketKey(connId, packet.packetNumber());
-            synchronizationResponses.put(key, response);
-            CompletableFuture.delayedExecutor(60, TimeUnit.SECONDS)
-                  .execute(() -> synchronizationResponses.remove(key, response));
-        }
         AbstractConnection connection = getConnection(connId);
         if (connection != null) {
             connection.send(response);
         } else {
             sendToPending(connId, response);
         }
-    }
-
-    private boolean isRetryableSynchronizationPacket(PacketCommand command) {
-        return command == PacketCommand.LOAD_GAME || command == PacketCommand.SENDING_GAME_SETTINGS;
     }
 
     private void wargamesResponse() {

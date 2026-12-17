@@ -1608,8 +1608,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // dialog and isn't a leap. Drop paths intentionally lack the CLIMB_MODE_ON prefix
         // so they still hit the warning (drop IS a leap).
         MoveStep currentLastStep = (cmd != null) ? cmd.getLastStep() : null;
-        boolean isJumpStep = (currentLastStep != null)
-                             && (currentLastStep.getMovementType(true) == EntityMovementType.MOVE_JUMP);
+        boolean isJumpStep = isJumpStep(cmd, currentLastStep);
         boolean isEdgeDescentPath = false;
         if ((cmd != null) && (currentLastStep != null)
             && currentLastStep.getType() == MoveStepType.FORWARDS) {
@@ -1668,6 +1667,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         updateFleeButton();
         updateDonePanel();
+    }
+
+    static boolean isJumpStep(MovePath path, MoveStep step) {
+        return (step != null) && ((path != null && path.isJumping()) || step.isJumping());
     }
 
     private void updateFleeButton() {

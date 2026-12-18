@@ -34,6 +34,7 @@ package megamek.server.totalWarfare;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
@@ -61,6 +62,7 @@ import megamek.common.units.CrewType;
 import megamek.common.units.EntityMovementMode;
 import megamek.common.units.Mek;
 import megamek.common.units.Tank;
+import megamek.server.PacketProcessingException;
 import megamek.server.Server;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -157,8 +159,8 @@ class DeploymentRefusalPacketTest extends GameBoardTestCase {
 
     /** Sends the deployment the way a client does, and returns every packet the server sent that player back. */
     private List<Packet> deployOntoTheBlocker() {
-        gameManager.handlePacket(PLAYER_ID,
-              new Packet(PacketCommand.ENTITY_DEPLOY, DEPLOYING_MEK_ID, TARGET_HEX, 0, 0, 0, 0, false));
+        assertThrows(PacketProcessingException.class, () -> gameManager.handlePacket(PLAYER_ID,
+              new Packet(PacketCommand.ENTITY_DEPLOY, DEPLOYING_MEK_ID, TARGET_HEX, 0, 0, 0, 0, false)));
         return packetsSentToThePlayer();
     }
 
@@ -173,7 +175,8 @@ class DeploymentRefusalPacketTest extends GameBoardTestCase {
         deployingMek.setPosition(null);
         deployingMek.setDeployed(false);
 
-        gameManager.handlePacket(PLAYER_ID, new Packet(PacketCommand.ENTITY_MOVE, DEPLOYING_MEK_ID, walkOnPath));
+        assertThrows(PacketProcessingException.class, () -> gameManager.handlePacket(PLAYER_ID,
+              new Packet(PacketCommand.ENTITY_MOVE, DEPLOYING_MEK_ID, walkOnPath)));
         return packetsSentToThePlayer();
     }
 

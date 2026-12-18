@@ -121,6 +121,9 @@ import megamek.common.moves.ClimbingHelper;
 import megamek.common.moves.MountPathHelper;
 import megamek.common.moves.MovePath;
 import megamek.common.moves.MoveStep;
+import megamek.common.net.enums.PacketCommand;
+import megamek.common.net.enums.PacketFailureCode;
+import megamek.common.net.packets.Packet;
 import megamek.common.options.GameOptions;
 import megamek.common.options.IGameOptions;
 import megamek.common.options.OptionsConstants;
@@ -272,6 +275,8 @@ public class MovementDisplay extends ActionPhaseDisplay {
     // let's keep track of what we're moving, too
     // considering movement data
     private MovePath cmd;
+    private boolean movementSubmissionPending;
+    private GameTurnChangeEvent pendingTurnChange;
 
     // Gate for the "cannot climb" toast so updateMove() doesn't re-toast the same
     // notice on every step add/redraw while the player plots a path. Reset whenever
@@ -2606,6 +2611,9 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
     @Override
     public synchronized void ready() {
+        if (movementSubmissionPending) {
+            return;
+        }
         Entity currentEntity = currentEntity();
         if (currentEntity == null) {
             return;
@@ -2635,16 +2643,40 @@ public class MovementDisplay extends ActionPhaseDisplay {
             isUsingChaff = false;
         }
 
-        clientgui.clearTemporarySprites();
-        clearMovementSprites();
         if (currentEntity.hasUMU()) {
             clientgui.getClient().sendUpdateEntity(currentEntity);
         }
-        clientgui.getClient().moveEntity(this.currentEntity, cmd);
+        movementSubmissionPending = true;
+        pendingTurnChange = null;
+        clientgui.getClient().moveEntity(this.currentEntity, cmd, response ->
+              SwingUtilities.invokeLater(() -> handleMovementResponse(response)));
         if (currentEntity.isWeaponOrderChanged()) {
             clientgui.getClient().sendEntityWeaponOrderUpdate(currentEntity);
         }
-        endMyTurn();
+    }
+
+    private synchronized void handleMovementResponse(Packet response) {
+        if (response.getObject(2) == PacketFailureCode.TIMEOUT) {
+            return;
+        }
+
+        movementSubmissionPending = false;
+        if (response.command() == PacketCommand.PACKET_CONFIRMATION) {
+            GameTurnChangeEvent turnChange = pendingTurnChange;
+            pendingTurnChange = null;
+            endMyTurn();
+            if (turnChange != null) {
+                gameTurnChange(turnChange);
+            }
+            return;
+        }
+
+        pendingTurnChange = null;
+        String failureMessage = (response.getObject(1) instanceof String message)
+              ? message : Messages.getString("MovementDisplay.serverRejectedMovement");
+        clientgui.addToast(ToastLevel.ERROR, failureMessage, currentEntity());
+        updateButtons();
+        updateDonePanel();
     }
 
     /**
@@ -6920,6 +6952,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
     //
     @Override
     public void gameTurnChange(GameTurnChangeEvent e) {
+        if (movementSubmissionPending) {
+            pendingTurnChange = e;
+            return;
+        }
         // Are we ignoring events?
         if (isIgnoringEvents()) {
             return;
@@ -6976,7 +7012,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
     public void gamePhaseChange(GamePhaseChangeEvent e) {
         // In case of a /reset command, ensure the state gets reset
         markDeploymentHexes(null);
-        if (game.getPhase().isLounge()) {
+        if (game.getPhase().isLounge() && !movementSubmissionPending) {
             endMyTurn();
         }
 
@@ -6985,7 +7021,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
             return;
         }
 
-        if (clientgui.getClient().isMyTurn() && !game.getPhase().isMovement()) {
+        if (!movementSubmissionPending && clientgui.getClient().isMyTurn() && !game.getPhase().isMovement()) {
             endMyTurn();
         }
 

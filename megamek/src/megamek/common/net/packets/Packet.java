@@ -89,12 +89,20 @@ import megamek.server.SmokeCloud;
 /**
  * Application layer data packet used to exchange information between client and server.
  */
-public record Packet(PacketCommand command, Object... data) implements Serializable {
+public record Packet(PacketCommand command, Object[] data, long packetNumber) implements Serializable {
 
     /**
      * Creates a <code>Packet</code> with a command and an array of objects
      */
+    public Packet(PacketCommand command, Object... data) {
+        this(command, data, 0);
+    }
+
     public Packet {
+    }
+
+    public Packet withPacketNumber(long packetNumber) {
+        return new Packet(command, data, packetNumber);
     }
 
     /**

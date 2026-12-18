@@ -34,6 +34,8 @@
 
 package megamek.common.net.marshalling;
 
+import java.io.EOFException;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
@@ -48,12 +50,15 @@ import megamek.common.net.packets.Packet;
 class NativeSerializationMarshaller extends PacketMarshaller {
     protected static final PacketCommand[] PACKET_COMMANDS = PacketCommand.values();
     private static final SanityInputFilter SANITY_INPUT_FILTER = new SanityInputFilter();
+    private static final int PACKET_NUMBER_MARKER = 0x4D4D504B;
 
     @Override
     public void marshall(final Packet packet, final OutputStream stream) throws Exception {
         ObjectOutputStream out = new ObjectOutputStream(stream);
         out.writeInt(packet.command().ordinal());
         out.writeObject(packet.data());
+        out.writeInt(PACKET_NUMBER_MARKER);
+        out.writeLong(packet.packetNumber());
         out.flush();
     }
 
@@ -65,7 +70,19 @@ class NativeSerializationMarshaller extends PacketMarshaller {
         final int command = in.readInt();
 
         if (command >= 0 && command < PACKET_COMMANDS.length) {
-            return new Packet(PACKET_COMMANDS[command], (Object[]) in.readObject());
+            Object[] data = (Object[]) in.readObject();
+            final int marker;
+            try {
+                marker = in.readInt();
+            } catch (EOFException ignored) {
+                // A packet from an older peer has no packet-number metadata.
+                return new Packet(PACKET_COMMANDS[command], data, 0);
+            }
+            if (marker != PACKET_NUMBER_MARKER) {
+                throw new IOException("Invalid packet-number metadata marker");
+            }
+            long packetNumber = in.readLong();
+            return new Packet(PACKET_COMMANDS[command], data, packetNumber);
         } else {
             throw new InvalidPacketCommandReceivedException(command);
         }

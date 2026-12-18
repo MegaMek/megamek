@@ -51,6 +51,7 @@ import megamek.common.game.InitiativeRoll;
 import megamek.common.interfaces.PlanetaryConditionsUsing;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.Packet;
+import megamek.common.options.GameOptions;
 import megamek.common.planetaryConditions.PlanetaryConditions;
 
 /**
@@ -107,7 +108,7 @@ public record GameManagerPacketHelper(AbstractGameManager gameManager) {
      *       that the Client's packet will also contain a password
      */
     public Packet createGameSettingsPacket() {
-        return new Packet(SENDING_GAME_SETTINGS, game().getOptions());
+        return new Packet(SENDING_GAME_SETTINGS, game().getOptions(), GameOptions.checksumOf(game().getOptions()));
     }
 
     /**

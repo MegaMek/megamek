@@ -71,6 +71,26 @@ class GameOptionsTest {
     }
 
     @Test
+    void checksumIsStableAndChangesWithOptionValues() {
+        String initialChecksum = testMe.getChecksum();
+        assertEquals(initialChecksum, testMe.getChecksum());
+
+        IOption option = testMe.getOptionsList().iterator().next();
+        Object originalValue = option.getValue();
+        option.setValue(switch (option.getType()) {
+            case IOption.BOOLEAN -> !option.booleanValue();
+            case IOption.INTEGER -> option.intValue() + 1;
+            case IOption.FLOAT -> option.floatValue() + 1.0f;
+            case IOption.STRING, IOption.CHOICE -> option.stringValue() + "-changed";
+            default -> throw new IllegalStateException("Unsupported option type " + option.getType());
+        });
+
+        assertFalse(initialChecksum.equals(testMe.getChecksum()));
+        option.setValue(originalValue);
+        assertEquals(initialChecksum, testMe.getChecksum());
+    }
+
+    @Test
     void testSaveAndLoadOptions() throws IOException {
         assertTrue(Files.isDirectory(tempDirectory));
         final Path createdFilePath = Files.createFile(tempDirectory.resolve("test-game-options.xml"));

@@ -423,6 +423,7 @@ tasks.register('stageDataImages', Sync) {
     group = 'build'
     from("${mmDataDir}/data/images") {
         suiteDataRules.MegaMek.images.each { category -> include "${category}/**/*.*" }
+        include suiteDataRules.MegaMek.defaultPortrait
     }
     into "${mmDataOut}/images"
 }
@@ -678,7 +679,13 @@ distributions {
             }
 
             from(jar)
-            from fileStagingDir
+            from(fileStagingDir) {
+                // Non-suite Copy staging can retain files from an older distribution.
+                exclude { entry ->
+                    entry.path.startsWith('data/images/portraits/') &&
+                            entry.path != "data/images/${suiteDataRules.MegaMek.defaultPortrait}"
+                }
+            }
             if (suiteReleaseVersion != null) {
                 from(tasks.named('generateSuiteBuildProperties'))
             }

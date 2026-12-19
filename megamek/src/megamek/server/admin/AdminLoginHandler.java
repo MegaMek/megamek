@@ -43,6 +43,7 @@ import megamek.common.net.AdminLoginProof;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.Packet;
 import megamek.logging.MMLogger;
+import megamek.server.IGameManager;
 import megamek.server.Server;
 
 /**
@@ -119,6 +120,7 @@ public final class AdminLoginHandler {
                     server.sendServerChat(connId, Messages.getString("AdminLogin.usingDefault",
                           AdminLoginProof.DEFAULT_PASSWORD));
                 }
+                tellGameManager(connId);
             }
             case WRONG -> {
                 LOGGER.warn("[Admin] Wrong admin password from {} (connection {}, {})", name, connId, address);
@@ -247,6 +249,14 @@ public final class AdminLoginHandler {
 
     private static long minutes(long seconds) {
         return Math.max(1, (seconds + 59) / 60);
+    }
+
+    /** Lets the game ask the new admin about anything waiting for one, such as the force of a player who left. */
+    private void tellGameManager(int connId) {
+        IGameManager gameManager = server.getGameManager();
+        if (gameManager != null) {
+            gameManager.serverAdminLoggedIn(connId);
+        }
     }
 
     private String playerName(int connId) {

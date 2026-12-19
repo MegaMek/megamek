@@ -32,6 +32,7 @@
  */
 package megamek.client.ui.dialogs;
 
+import java.awt.Component;
 import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
@@ -39,12 +40,15 @@ import java.awt.Insets;
 import java.util.Arrays;
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
@@ -54,6 +58,10 @@ import javax.swing.UIManager;
 import megamek.client.Client;
 import megamek.client.ui.Messages;
 import megamek.client.ui.util.UIUtil;
+import megamek.common.Player;
+import megamek.common.event.GameListener;
+import megamek.common.event.GameListenerAdapter;
+import megamek.common.event.player.GamePlayerChangeEvent;
 import megamek.common.net.AdminLoginProof;
 
 /**
@@ -89,6 +97,15 @@ public class ServerAdminDialog extends JDialog {
     private final JButton applyPasswordButton = new JButton(Messages.getString("ServerAdminDialog.applyPassword"));
     private final JButton resetGameButton = new JButton(Messages.getString("ServerAdminDialog.resetGame"));
 
+    private final JComboBox<Player> leftPlayerChoice = new JComboBox<>();
+    private final JButton decideButton = new JButton(Messages.getString("ServerAdminDialog.decide"));
+    private final GameListener playerListener = new GameListenerAdapter() {
+        @Override
+        public void gamePlayerChange(GamePlayerChangeEvent event) {
+            SwingUtilities.invokeLater(ServerAdminDialog.this::refreshState);
+        }
+    };
+
     public ServerAdminDialog(JFrame owner, Client client) {
         super(owner, Messages.getString("ServerAdminDialog.title"), false);
         this.client = client;
@@ -101,6 +118,7 @@ public class ServerAdminDialog extends JDialog {
         content.add(createAdminPasswordSection());
         content.add(createServerPasswordSection());
         content.add(createGameSection());
+        content.add(createPlayersLeftSection());
 
         JButton closeButton = new JButton(Messages.getString("ServerAdminDialog.close"));
         closeButton.addActionListener(event -> dispose());
@@ -112,6 +130,7 @@ public class ServerAdminDialog extends JDialog {
         addToolTips();
         wireActions();
         client.addAdminStatusListener(statusListener);
+        client.getGame().addGameListener(playerListener);
         refreshState();
         pack();
         setMinimumSize(UIUtil.scaleForGUI(420, 0));
@@ -121,6 +140,7 @@ public class ServerAdminDialog extends JDialog {
     @Override
     public void dispose() {
         client.removeAdminStatusListener(statusListener);
+        client.getGame().removeGameListener(playerListener);
         clear(masterPasswordField);
         clear(currentAdminPasswordField);
         clear(newAdminPasswordField);
@@ -174,6 +194,22 @@ public class ServerAdminDialog extends JDialog {
         return section;
     }
 
+    private JPanel createPlayersLeftSection() {
+        JPanel section = titledSection("ServerAdminDialog.playersLeftSection");
+        GridBagConstraints constraints = rowConstraints();
+        addRow(section, constraints, 0, "ServerAdminDialog.playerLeft", leftPlayerChoice);
+        section.add(decideButton, at(constraints, 1, 1));
+        leftPlayerChoice.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                  boolean isSelected, boolean cellHasFocus) {
+                String text = (value instanceof Player player) ? player.getName() : "";
+                return super.getListCellRendererComponent(list, text, index, isSelected, cellHasFocus);
+            }
+        });
+        return section;
+    }
+
     private void addToolTips() {
         masterPasswordField.setToolTipText(Messages.getString("ServerAdminDialog.masterPassword.tooltip",
               AdminLoginProof.DEFAULT_PASSWORD));
@@ -204,6 +240,11 @@ public class ServerAdminDialog extends JDialog {
         changeAdminPasswordButton.addActionListener(event -> changeAdminPassword());
         applyPasswordButton.addActionListener(event -> applyServerPassword());
         resetGameButton.addActionListener(event -> resetGame());
+        decideButton.addActionListener(event -> {
+            if (leftPlayerChoice.getSelectedItem() instanceof Player player) {
+                client.requestPlayerLeftPrompt(player.getId());
+            }
+        });
     }
 
     private void logIn() {
@@ -323,9 +364,41 @@ public class ServerAdminDialog extends JDialog {
         showServerPassword.setEnabled(isAdmin);
         applyPasswordButton.setEnabled(isAdmin);
         resetGameButton.setEnabled(isAdmin);
+        refreshPlayersLeft(isAdmin);
         if (isDisplayable()) {
             pack();
         }
+    }
+
+    /**
+     * Lists the players who left with units still in play; the Game Master or the admin can reopen the question.
+     */
+    private void refreshPlayersLeft(boolean isAdmin) {
+        Object selected = leftPlayerChoice.getSelectedItem();
+        leftPlayerChoice.removeAllItems();
+        for (Player player : client.getGame().getPlayersList()) {
+            if (player.isGhost() && (client.getGame().getEntitiesOwnedBy(player) > 0)) {
+                leftPlayerChoice.addItem(player);
+            }
+        }
+        if (selected != null) {
+            leftPlayerChoice.setSelectedItem(selected);
+        }
+        Player localPlayer = client.getLocalPlayer();
+        boolean canDecide = isAdmin || ((localPlayer != null) && localPlayer.isGameMaster());
+        boolean hasPlayersLeft = leftPlayerChoice.getItemCount() > 0;
+        String tipKey;
+        if (!canDecide) {
+            tipKey = "ServerAdminDialog.playerLeft.notAllowed";
+        } else if (!hasPlayersLeft) {
+            tipKey = "ServerAdminDialog.playerLeft.none";
+        } else {
+            tipKey = "ServerAdminDialog.playerLeft.tooltip";
+        }
+        leftPlayerChoice.setToolTipText(Messages.getString(tipKey));
+        decideButton.setToolTipText(Messages.getString(tipKey));
+        leftPlayerChoice.setEnabled(canDecide && hasPlayersLeft);
+        decideButton.setEnabled(canDecide && hasPlayersLeft);
     }
 
     private void showText(boolean show, JPasswordField... fields) {

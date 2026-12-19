@@ -2055,6 +2055,13 @@ public class ChatLounge extends AbstractPhaseDisplay
         if (isIgnoringEvents()) {
             return;
         }
+        // When the server swaps in a new game (a scenario started from the lobby), the other players can arrive
+        // before this client's own player. Every refresh below needs that player, so wait for its own update.
+        if (localPlayer() == null) {
+            LOGGER.debug("[ScenarioList] lobby refresh skipped: player {} has not arrived yet",
+                  clientgui.getClient().getLocalPlayerNumber());
+            return;
+        }
         refreshDoneButton();
         clientgui.getClient().getGame().setupTeams();
         refreshPlayerTable();

@@ -6,14 +6,71 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from suite_pinned_data import prepare
+from suite_pinned_data import portrait_blobs, prepare, prepare_portraits, verify_portraits
 from suite_archive_verifier import GENERATED, pinned_tree, verify_zip_data
 
 
 class PinnedDataTests(unittest.TestCase):
+    def test_portrait_pack_uses_pinned_bytes_and_user_directory_layout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            root = "data/images/portraits/"
+            story = "data/storyarcs/young_wolves/" + root
+            contents = {
+                root + "default.gif": b"default",
+                root + "Male/Tech/pilot.png": b"\x00pinned",
+                root + "The Learning Ropes/crew.jpg": b"crew",
+                story + "Mel.jpg": b"story",
+                "data/storyarcs/young_wolves/data/images/title.png": b"title",
+            }
+            for name, data in contents.items():
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            git = ["git", "-C", str(repo), "-c", "user.name=Fixture",
+                   "-c", "user.email=fixture@example.invalid"]
+            subprocess.run([*git, "init", "-q"], check=True)
+            subprocess.run([*git, "add", "data"], check=True)
+            subprocess.run([*git, "commit", "-qm", "pin"], check=True)
+            pin = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+            (repo / story / "Mel.jpg").write_bytes(b"newer")
+            subprocess.run([*git, "commit", "-qam", "later"], check=True)
+            (repo / root / "untracked.png").write_bytes(b"local")
+            (repo / root / "Male/Tech/pilot.png").unlink()
+            first, second = repo / "first.zip", repo / "second.zip"
+            prepare_portraits(repo, pin, first)
+            prepare_portraits(repo, pin, second)
+            self.assertEqual(first.read_bytes(), second.read_bytes())
+            with zipfile.ZipFile(first) as archive:
+                self.assertEqual({name: archive.read(name) for name in archive.namelist()}, {
+                    root + "Male/Tech/pilot.png": b"\x00pinned",
+                    root + "The Learning Ropes/crew.jpg": b"crew",
+                    root + "Mel.jpg": b"story",
+                })
+            head = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+            with self.assertRaisesRegex(ValueError, "differs from pinned"):
+                verify_portraits(first, portrait_blobs(repo, head))
+
+    def test_unsafe_incomplete_or_colliding_portrait_trees_fail_closed(self):
+        root = "data/images/portraits/"
+        story = "data/storyarcs/young_wolves/" + root
+        blobs = {root + "default.gif": "a", root + "Male/pilot.png": "b", story + "Mel.jpg": "c"}
+        for name in ("Mel.jpg", "mel.jpg", "Default.gif", "male/other.png", "../other.png",
+                     "NUL.jpg", "bad\\path.png", "secret.txt"):
+            with self.subTest(path=name), \
+                    patch("suite_pinned_data.pinned_tree", return_value={**blobs, root + name: "d"}), \
+                    self.assertRaises(ValueError):
+                portrait_blobs(None, None)
+        for missing in blobs:
+            partial = {name: oid for name, oid in blobs.items() if name != missing}
+            with self.subTest(missing=missing), patch("suite_pinned_data.pinned_tree", return_value=partial), \
+                    self.assertRaisesRegex(ValueError, "empty pinned|missing pinned"):
+                portrait_blobs(None, None)
+
     def test_gradle_python_preflight_accepts_supported_and_rejects_missing_and_old_interpreters(self):
         root = Path(__file__).resolve().parents[1]
         gradle = root / ("gradlew.bat" if os.name == "nt" else "gradlew")

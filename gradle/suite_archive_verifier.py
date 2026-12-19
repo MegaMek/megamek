@@ -118,7 +118,7 @@ def _pax(payload):
     return result
 
 
-def _portable_path(path, directory, paths, *, raw_name_length):
+def portable_path(path, directory, paths, *, raw_name_length):
     require(raw_name_length <= 512, "non-portable archive path length")
     parts = path.split("/")
     for part in parts:
@@ -223,8 +223,8 @@ def scan(archive, product, version, *, keep_jars=False, capture=(), portable=Tru
                         "duplicate or excessive tar entries")
                 seen.add(path)
                 if portable:
-                    _portable_path(path, kind == b"5", paths,
-                                   raw_name_length=len(raw_name.encode("utf-16-le")) // 2)
+                    portable_path(path, kind == b"5", paths,
+                                  raw_name_length=len(raw_name.encode("utf-16-le")) // 2)
                 pending = {}
                 extensions = extension_bytes = 0
                 if kind == b"5":
@@ -463,17 +463,23 @@ def verify_zip_data(jar_path, prefix, blobs):
     if prefix == "data/mekfiles/":
         expected = {name: blob for name, blob in expected.items()
                     if not ("/" not in name and name.endswith((".txt", ".xml", ".cache")))}
+    verify_zip_contents(jar_path, expected, prefix)
+
+
+def verify_zip_contents(jar_path, expected, prefix, *, allow_directories=True):
     found = {}
     seen = set()
     expanded = 0
     with zip_members(jar_path) as jar:
         for item in jar.infolist():
+            require(item.orig_filename == item.filename, "noncanonical ZIP entry")
             safe_zip_name(item.filename)
             safe_zip_type(item)
             require(item.filename not in seen and len(seen) < MAX_ENTRIES,
                     "duplicate or excessive generated ZIP entry")
             seen.add(item.filename)
             if item.is_dir():
+                require(allow_directories, "unexpected ZIP directory")
                 continue
             expanded += item.file_size
             require(item.filename not in found and 0 <= item.file_size <= MAX_ENTRY

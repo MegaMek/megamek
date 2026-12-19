@@ -111,6 +111,7 @@ import megamek.client.ui.dialogs.minimap.MinimapPanel;
 import megamek.client.ui.dialogs.phaseDisplay.AutomaticEjectionWarning;
 import megamek.client.ui.dialogs.phaseDisplay.NovaNetworkViewDialog;
 import megamek.client.ui.dialogs.randomArmy.RandomArmyDialog;
+import megamek.client.ui.dialogs.scenario.ServerScenarioPicker;
 import megamek.client.ui.dialogs.unitDisplay.IHasUnitDisplay;
 import megamek.client.ui.dialogs.unitDisplay.UnitDisplayDialog;
 import megamek.client.ui.dialogs.unitDisplay.UnitDisplayPanel;
@@ -1534,7 +1535,7 @@ public class ClientGUI extends AbstractClientGUI
                 loadOnServer("/listSaves", "/load", "ClientGUI.LoadServerDialog");
                 break;
             case FILE_GAME_SCENARIO_SERVER:
-                loadOnServer("/listScenarios", "/loadScenario", "ClientGUI.ScenarioServerDialog");
+                ServerScenarioPicker.open(frame, client);
                 break;
             case FILE_GAME_SERVER_ADMIN:
                 new ServerAdminDialog(frame, client).setVisible(true);

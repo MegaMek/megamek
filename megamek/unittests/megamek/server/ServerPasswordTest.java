@@ -41,6 +41,8 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import megamek.client.ui.Messages;
+import megamek.common.net.ScenarioListPacket;
+import megamek.common.net.packets.InvalidPacketDataException;
 import megamek.server.admin.AdminAccess;
 import megamek.server.admin.MasterPasswordKey;
 import megamek.server.totalWarfare.TWGameManager;
@@ -126,5 +128,15 @@ class ServerPasswordTest {
 
         assertFalse(server.passwordAccepted(1, "wrong"));
         assertTrue(server.passwordAccepted(1, "secret"));
+    }
+
+    @Test
+    void theScenarioListAsksForTheServerPasswordOnlyWhenTheServerHasOne() throws IOException,
+          InvalidPacketDataException {
+        startServer("secret");
+        assertTrue(ScenarioListPacket.read(server.scenarioListPacket(1)).passwordNeeded());
+
+        server.setPassword(null);
+        assertFalse(ScenarioListPacket.read(server.scenarioListPacket(1)).passwordNeeded());
     }
 }

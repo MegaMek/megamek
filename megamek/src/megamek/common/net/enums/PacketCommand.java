@@ -386,7 +386,18 @@ public enum PacketCommand {
      * A Server to Client packet saying the question about a player who left is settled, because a choice was made or
      * the player came back: the player's id. Clients close any open prompt for that player.
      */
-    PLAYER_LEFT_CLOSED;
+    PLAYER_LEFT_CLOSED,
+    /**
+     * A Client to Server packet asking for the scenarios the server can start, for the scenario chooser. It carries
+     * nothing; the server answers with {@link #SCENARIO_LIST}.
+     */
+    SCENARIO_LIST_REQUEST,
+    /**
+     * A Server to Client packet answering {@link #SCENARIO_LIST_REQUEST}: the scenarios' paths below the server's
+     * scenarios folder, their titles and their descriptions (three {@code String[]} of the same length), and whether
+     * this player must give the server password to start one ({@code boolean}).
+     */
+    SCENARIO_LIST;
     //endregion Enum Declarations
 
     //region Boolean Comparison Methods

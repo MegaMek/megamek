@@ -69,6 +69,7 @@ import megamek.common.game.InGameObject;
 import megamek.common.loaders.MekFileParser;
 import megamek.common.loaders.MekSummaryCache;
 import megamek.common.net.AdminLoginProof;
+import megamek.common.net.ScenarioListPacket;
 import megamek.common.net.connections.AbstractConnection;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.enums.PlayerLeftChoice;
@@ -121,6 +122,8 @@ public abstract class AbstractClient implements IClient {
          */
         void playerLeftQuestionClosed(int playerId);
     }
+    /** Waits for the server's scenario list; set by {@link #requestServerScenarios}, used once. */
+    private volatile @Nullable Consumer<ScenarioListPacket.Contents> pendingScenarioList;
 
     // Server connection information
     protected AbstractConnection connection;
@@ -449,6 +452,27 @@ public abstract class AbstractClient implements IClient {
         int playerId = packet.getIntValue(0);
         for (PlayerLeftListener listener : playerLeftListeners) {
             listener.playerLeftQuestionClosed(playerId);
+        }
+    }
+
+    /**
+     * Asks the server for the scenarios it can start, for the scenario chooser. A later request replaces an earlier
+     * one that has had no answer yet.
+     *
+     * @param onReply called once (on the network thread) with the server's answer
+     */
+    public void requestServerScenarios(Consumer<ScenarioListPacket.Contents> onReply) {
+        pendingScenarioList = onReply;
+        send(new Packet(PacketCommand.SCENARIO_LIST_REQUEST));
+    }
+
+    private void receiveScenarioList(Packet packet) throws InvalidPacketDataException {
+        Consumer<ScenarioListPacket.Contents> onReply = pendingScenarioList;
+        pendingScenarioList = null;
+        ScenarioListPacket.Contents contents = ScenarioListPacket.read(packet);
+        logger.debug("[ScenarioList] the server offers {} scenarios", contents.scenarios().size());
+        if (onReply != null) {
+            onReply.accept(contents);
         }
     }
 
@@ -816,6 +840,9 @@ public abstract class AbstractClient implements IClient {
                     break;
                 case PLAYER_LEFT_CLOSED:
                     receivePlayerLeftClosed(packet);
+                    break;
+                case SCENARIO_LIST:
+                    receiveScenarioList(packet);
                     break;
                 case PLAYER_UPDATE:
                 case PLAYER_ADD:

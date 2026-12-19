@@ -36,6 +36,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.stream.Stream;
@@ -49,6 +50,7 @@ import megamek.common.game.GameType;
 import megamek.common.game.IGame;
 import megamek.common.scenario.Scenario;
 import megamek.common.scenario.ScenarioLoader;
+import megamek.common.scenario.ScenarioSummary;
 import megamek.common.util.SaveGameFiles;
 import megamek.logging.MMLogger;
 import megamek.server.totalWarfare.TWGameManager;
@@ -171,6 +173,57 @@ public final class ScenarioFiles {
      */
     public static List<String> list(File directory) {
         return SaveGameFiles.sortedNames(directory.listFiles(file -> file.isFile() && isScenarioName(file.getName())));
+    }
+
+    /**
+     * Reads every scenario the server can start, for the scenario chooser a player opens in the lobby: the Total
+     * Warfare scenarios in the directory and its folders, each with its path below the directory, its title and its
+     * description. A file that cannot be read, or that holds another game type, is left out.
+     *
+     * @param directory the scenarios directory
+     *
+     * @return the scenarios, sorted by path (ignoring case); empty when the directory cannot be read
+     */
+    public static List<ScenarioSummary> describeAll(File directory) {
+        List<File> files;
+        try (Stream<Path> paths = Files.walk(directory.toPath(), SEARCH_DEPTH)) {
+            files = paths.map(Path::toFile).filter(File::isFile).filter(file -> isScenarioName(file.getName()))
+                  .toList();
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("Could not read the scenarios directory {}: {}", directory, e.getMessage());
+            return List.of();
+        }
+        List<ScenarioSummary> summaries = new ArrayList<>();
+        int skipped = 0;
+        for (File file : files) {
+            ScenarioSummary summary = describe(directory, file);
+            if (summary == null) {
+                skipped++;
+            } else {
+                summaries.add(summary);
+            }
+        }
+        summaries.sort((first, second) -> String.CASE_INSENSITIVE_ORDER.compare(first.fileName(), second.fileName()));
+        LOGGER.debug("[ScenarioList] {} scenarios listed from {}, {} left out", summaries.size(), directory, skipped);
+        return summaries;
+    }
+
+    /**
+     * @return the scenario's path below the directory, title and description, or {@code null} when it cannot be read
+     *       or is not a Total Warfare scenario
+     */
+    private static @Nullable ScenarioSummary describe(File directory, File file) {
+        try {
+            Scenario scenario = new ScenarioLoader(file).load();
+            if (scenario.getGameType() != GameType.TW) {
+                LOGGER.debug("[ScenarioList] {} left out: it is a {} scenario", file, scenario.getGameType());
+                return null;
+            }
+            return ScenarioSummary.of(SaveGameFiles.displayName(directory, file), scenario);
+        } catch (Exception e) {
+            LOGGER.debug("[ScenarioList] {} left out: {}", file, e.getMessage());
+            return null;
+        }
     }
 
     /**

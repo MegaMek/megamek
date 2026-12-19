@@ -5,7 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from suite_release_plan import REPOS, UnsafeInventory, failure_detail, validate_record, valid_sha
+from suite_release_plan import (REPOS, UnsafeInventory, failure_detail, run_gradle,
+                                validate_record, valid_sha)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gradle"))
 import suite_archive_verifier as shared
 
@@ -105,7 +106,8 @@ def attest_archives(record, paths, runner=subprocess.run, worktrees=WORKTREES, *
         command = [str(executable), task, "--no-daemon"]
         command += [f"-P{key}={value}" for key, value in flags.items()]
         try:
-            runner(command, cwd=directory, check=True, capture_output=True, text=True)
+            run_gradle(command, f"{product} external archive verifier",
+                       runner=runner, cwd=directory)
         except (OSError, subprocess.CalledProcessError) as error:
             raise UnsafeInventory(
                 f"{product} external archive verifier failed: "

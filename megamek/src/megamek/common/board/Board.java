@@ -36,6 +36,7 @@
 package megamek.common.board;
 
 import static java.util.stream.Collectors.toList;
+import static java.util.stream.Collectors.toSet;
 import static megamek.common.SpecialHexDisplay.Type.BOMB_DRIFT;
 import static megamek.common.SpecialHexDisplay.Type.BOMB_HIT;
 import static megamek.common.SpecialHexDisplay.Type.BOMB_MISS;
@@ -72,6 +73,7 @@ import megamek.common.units.Terrains;
 import megamek.common.units.TrainLayout;
 import megamek.common.util.fileUtils.MegaMekFile;
 import megamek.logging.MMLogger;
+import megamek.utilities.BoardsTagger;
 
 public class Board implements Serializable {
 
@@ -1375,6 +1377,8 @@ public class Board implements Serializable {
      */
     public void save(OutputStream os,
                      boolean includeLicense) {
+        updateTags();
+
         try (Writer w = new OutputStreamWriter(os)) {
             if (includeLicense) {
                 int currentYear = Calendar.getInstance().get(Calendar.YEAR);
@@ -1437,6 +1441,25 @@ public class Board implements Serializable {
             w.flush();
         } catch (IOException ex) {
             logger.error("I/O Error: {}", String.valueOf(ex));
+        }
+    }
+
+    /**
+     * update board tags by running the board tagger
+     */
+    public void updateTags() {
+        Set<String> toAdd = new HashSet<>(BoardsTagger.tagsFor(this));
+
+        // Remove (see below) any auto tags that might be present so that auto tags that
+        // no longer apply
+        // are not left in the board file.
+        Set<String> toRemove = getTags().stream().filter(t -> t.contains(BoardsTagger.AUTO_SUFFIX)).collect(toSet());
+
+        // Now, if there are actual changes in the auto tags, remove the former ones,
+        // add the new ones and save
+        if (!toRemove.equals(toAdd)) {
+            toRemove.forEach(this::removeTag);
+            toAdd.forEach(this::addTag);
         }
     }
 

@@ -881,6 +881,7 @@ public class MekSummaryCache {
             ms.setLinkedUnitId(asset.getLinkedUnitId());
         }
         ms.setMulId(e.getMulId());
+        ms.setMul2Id(e.getMul2Id());
         ms.setUnitType(UnitType.getTypeName(e.getUnitType()));
         ms.setFullAccurateUnitType(Entity.getEntityTypeName(e.getEntityType()));
         ms.setEntityType(e.getEntityType());

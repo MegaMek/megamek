@@ -80,6 +80,9 @@ public interface ASCardDisplayable extends BattleForceSUAFormatter, BTObject, Co
     /** @return This AS element's MUL ID if it has one, -1 otherwise. */
     int getMulId();
 
+    /** @return The current Master Unit List ID, or an empty string if absent. */
+    String getMul2Id();
+
     /** @return The AS element's Point Value (PV). This is not adjusted for damage on the element. */
     int getPointValue();
 

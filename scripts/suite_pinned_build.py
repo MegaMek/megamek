@@ -12,7 +12,7 @@ from pathlib import Path
 
 from suite_archive_attestation import archive_identity
 from suite_release_plan import (REPOS, SOURCES, UnsafeInventory, branch_line, failure_detail,
-                                parse_json, plan)
+                                parse_json, plan, run_gradle)
 
 TASKS = {
     "MegaMek": (":megamek:test", ":megamek:buildMegaMekPackage",
@@ -106,10 +106,11 @@ def gradle(product, task, worktrees, properties, runner):
     if not executable.is_file():
         raise UnsafeInventory(f"missing pinned Gradle wrapper: {product}")
     try:
-        run([str(executable), task, "--no-daemon", *properties],
-            runner, cwd=directory)
-    except UnsafeInventory as error:
-        raise UnsafeInventory(f"{product} {task} failed: {error}") from None
+        run_gradle([str(executable), task, "--no-daemon", *properties], f"{product} {task}",
+                   runner=runner, cwd=directory)
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise UnsafeInventory(
+            f"{product} {task} failed: local command failed: {failure_detail(error)}") from None
 
 
 def build(inventory, sources, output, *, runner=subprocess.run):

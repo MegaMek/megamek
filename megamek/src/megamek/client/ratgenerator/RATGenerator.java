@@ -1871,11 +1871,18 @@ public class RATGenerator {
         boolean newEntry = false;
         ModelRecord modelRecord = models.get(modelKey);
         if (modelRecord == null) {
-            newEntry = true;
             MekSummary mekSummary = MekSummaryCache.getInstance().getMek(modelKey);
             if (mekSummary != null) {
-                modelRecord = new ModelRecord(mekSummary);
-                modelRecord.setOmni(chassisRecord.isOmni());
+                // A name_changes alias resolves to a unit that may already have a record under its canonical name
+                // (e.g. "Avanti Aerospace Airliner ACL-800" in a later era than "Comet Airliner ACL-800"). Reuse that
+                // record: a second record with the same key would replace the first in the map, and a chassis
+                // holding both would count the unit twice and list it twice at half weight each.
+                modelRecord = models.get(mekSummary.getName());
+                if (modelRecord == null) {
+                    newEntry = true;
+                    modelRecord = new ModelRecord(mekSummary);
+                    modelRecord.setOmni(chassisRecord.isOmni());
+                }
                 // Store under both the RAT-XML key and the MekSummary's canonical name.
                 // The canonical name is what ModelRecord.getKey() returns, so any caller
                 // that does a lookup via getKey() (e.g., ChassisRecord.totalModelWeight)

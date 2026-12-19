@@ -76,7 +76,7 @@ public class ConfigurableASCardPanel extends JPanel {
     private final JButton conversionButton = new JButton(Messages.getString("CASCardPanel.conversionReport"));
     private final ASCardPanel cardPanel = new ASCardPanel();
     private ASCardDisplayable element;
-    private int mulId;
+    private String mul2Id = "";
     private final JFrame parent;
     private final JPanel menuPanel;
 
@@ -108,7 +108,7 @@ public class ConfigurableASCardPanel extends JPanel {
         copyStatsButton.addActionListener(ev -> copyStats());
         printButton.addActionListener(ev -> printCard());
 
-        mulButton.addActionListener(ev -> UIUtil.showMUL(mulId, this));
+        mulButton.addActionListener(ev -> UIUtil.showMUL(mul2Id, this));
         mulButton.setToolTipText("Show the Master Unit List entry for this unit. Opens a browser window.");
 
         conversionButton.addActionListener(e -> showConversionReport());
@@ -150,8 +150,8 @@ public class ConfigurableASCardPanel extends JPanel {
     public void setASElement(@Nullable ASCardDisplayable element) {
         this.element = element;
         cardPanel.setASElement(element);
-        mulId = (element != null) ? element.getMulId() : -1;
-        mulButton.setEnabled(mulId > 0);
+        mul2Id = (element != null) ? element.getMul2Id() : "";
+        mulButton.setEnabled(!mul2Id.isEmpty());
         copyStatsButton.setEnabled(element != null);
         copyButton.setEnabled(element != null);
         printButton.setEnabled(element != null);

@@ -255,6 +255,7 @@ public record TWPhasePreparationManager(TWGameManager gameManager) {
                 gameManager.addReport(gameManager.handleFlyOffs());
                 gameManager.addReport(gameManager.resolveControlRolls());
                 gameManager.addReport(gameManager.checkForTraitors());
+                gameManager.addReport(gameManager.resolveForceHandovers());
                 // write End Phase header
                 gameManager.addReport(new Report(5005, Report.PUBLIC));
                 gameManager.reportGhostTargetModeChanges();

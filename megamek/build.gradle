@@ -307,6 +307,9 @@ application {
             '--add-opens',
             'java.base/java.util.concurrent=ALL-UNNAMED',
             '-Dsun.awt.disablegrab=true',
+            // Windows: draw glyphs with the JDK rasterizer, not GDI, so letter spacing stays even at fractional font
+            // sizes (MekHQ #11387). See FontRenderingDefaults.
+            '-Dsun.java2d.font.scaler=jdk',
             // See mmJvmOptions for why
             '-XX:-UseBASE64Intrinsics'
     ]
@@ -320,6 +323,9 @@ ext {
             '--add-opens',
             'java.base/java.util.concurrent=ALL-UNNAMED',
             '-Dsun.awt.disablegrab=true',
+            // Windows: draw glyphs with the JDK rasterizer, not GDI, so letter spacing stays even at fractional font
+            // sizes (MekHQ #11387). See FontRenderingDefaults.
+            '-Dsun.java2d.font.scaler=jdk',
             // Java4Shell (CVE-2026-114938): the JIT's fast Base64 decoder can write past its buffer on AVX-512 CPUs,
             // and unit icons from other players are Base64. This uses the plain decoder instead. Base64 decoding is
             // rare in MegaMek, so there is no noticeable cost. Remove once Java 21 builds before the fix are no

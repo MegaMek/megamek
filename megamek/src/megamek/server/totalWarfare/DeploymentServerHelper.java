@@ -83,6 +83,18 @@ public class DeploymentServerHelper {
                                   Vector<Entity> loadVector,
                                   boolean assaultDrop,
                                   boolean setDone) {
+        processDeployment(entity, coords, boardId, nFacing, elevation, loadVector, assaultDrop, setDone, false);
+    }
+
+    void processDeployment(Entity entity,
+                           Coords coords,
+                           int boardId,
+                           int nFacing,
+                           int elevation,
+                           Vector<Entity> loadVector,
+                           boolean assaultDrop,
+                           boolean setDone,
+                           boolean skipBuildingCollapse) {
         for (Entity loaded : loadVector) {
             if (loaded.getTransportId() != Entity.NONE) {
                 // we probably already loaded this unit in the chat lounge
@@ -214,10 +226,12 @@ public class DeploymentServerHelper {
                 buildings.add(bldg);
                 gameManager.sendChangedBuildings(buildings);
             }
-            boolean collapse = gameManager.checkBuildingCollapseWhileMoving(bldg, entity, entity.getPosition());
-            if (collapse) {
-                // A WiGE deployed flying over the building is dropped over the rubble by the collapse (TW p.55)
-                gameManager.addAffectedBldg(bldg, true);
+            if (!skipBuildingCollapse) {
+                boolean collapse = gameManager.checkBuildingCollapseWhileMoving(bldg, entity, entity.getPosition());
+                if (collapse) {
+                    // A WiGE deployed flying over the building is dropped over the rubble by the collapse (TW p.55)
+                    gameManager.addAffectedBldg(bldg, true);
+                }
             }
         }
 

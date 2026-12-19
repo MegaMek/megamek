@@ -107,6 +107,23 @@ class MtfFileTest {
     }
 
     @Test
+    void masterUnitListIdsRoundTripIndependently() throws Exception {
+        Mek mek = new BipedMek();
+        mek.setMulId(174);
+        assertFalse(toMtfFile(mek).getEntity().hasMul2Id());
+
+        mek.setMul2Id("RH6GF7K36W");
+        assertTrue(mek.getMtf().contains("mul2_id:RH6GF7K36W"));
+        Mek loaded = (Mek) toMtfFile(mek).getEntity();
+        assertEquals("RH6GF7K36W", loaded.getMul2Id());
+        assertEquals(174, loaded.getMulId());
+
+        loaded.setMul2Id("");
+        assertFalse(loaded.getMtf().contains("mul2_id:"));
+        assertEquals(174, toMtfFile(loaded).getEntity().getMulId());
+    }
+
+    @Test
     void refitSourceRoundTripsAndCanBeRemoved() throws Exception {
         Mek mek = new BipedMek();
         String sourceUUID = "019f6767-0dcb-7bb8-992f-000000000001";

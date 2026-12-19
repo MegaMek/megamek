@@ -312,11 +312,9 @@ public abstract class Entity extends TurnOrdered
      */
     protected String clanChassisName = "";
 
-    /**
-     * If this is a unit from an official source, the MUL ID links it to its corresponding entry in the online Master
-     * Unit List.
-     */
+    /** Numeric ID from the original Master Unit List, retained for legacy data. */
     protected int mulId = -1;
+    private String mul2Id = "";
 
     protected int year = 3071;
     protected int techLevel;
@@ -19187,10 +19185,7 @@ public abstract class Entity extends TurnOrdered
         }
     }
 
-    /**
-     * Returns this entity's MUL ID linking it to a unit on the online Master Unit List. Use hasMulID() to check if the
-     * entity has a valid MUL ID.
-     */
+    /** Returns the legacy numeric Master Unit List ID, or -1 if absent. */
     public int getMulId() {
         return mulId;
     }
@@ -19199,12 +19194,26 @@ public abstract class Entity extends TurnOrdered
         mulId = newId;
     }
 
-    /**
-     * Returns true when this entity has a useful MUL ID, meaning it is a unit from an official source and can be linked
-     * to a unit on the online Master Unit List.
-     */
     public boolean hasMulId() {
         return mulId > 0;
+    }
+
+    /** The alphanumeric ID used by the current Master Unit List, or an empty string if unlisted. */
+    public String getMul2Id() {
+        return Objects.requireNonNullElse(mul2Id, "");
+    }
+
+    public void setMul2Id(@Nullable String id) {
+        String value = Objects.requireNonNullElse(id, "").trim();
+        mul2Id = isValidMul2Id(value) ? value : "";
+    }
+
+    public static boolean isValidMul2Id(String id) {
+        return id.matches("[A-Za-z0-9]+");
+    }
+
+    public boolean hasMul2Id() {
+        return !getMul2Id().isEmpty();
     }
 
     /**
@@ -19431,7 +19440,7 @@ public abstract class Entity extends TurnOrdered
     }
 
     public boolean canonUnitWithInvalidBuild() {
-        if (isCanon() && mulId > -1) {
+        if (isCanon() && ((mulId > -1) || hasMul2Id())) {
             return !getInvalidSourceBuildReasons().isEmpty();
         }
         return false;

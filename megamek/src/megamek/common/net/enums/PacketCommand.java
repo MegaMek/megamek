@@ -364,7 +364,18 @@ public enum PacketCommand {
      * A Client to Server packet answering {@link #ADMIN_PASSWORD_CHANGE_CHALLENGE}: the new master password key sealed
      * with a key made from the current one (Base64). Neither password is sent.
      */
-    ADMIN_PASSWORD_CHANGE;
+    ADMIN_PASSWORD_CHANGE,
+    /**
+     * A Client to Server packet asking for the scenarios the server can start, for the scenario chooser. It carries
+     * nothing; the server answers with {@link #SCENARIO_LIST}.
+     */
+    SCENARIO_LIST_REQUEST,
+    /**
+     * A Server to Client packet answering {@link #SCENARIO_LIST_REQUEST}: the scenarios' paths below the server's
+     * scenarios folder, their titles and their descriptions (three {@code String[]} of the same length), and whether
+     * this player must give the server password to start one ({@code boolean}).
+     */
+    SCENARIO_LIST;
     //endregion Enum Declarations
 
     //region Boolean Comparison Methods

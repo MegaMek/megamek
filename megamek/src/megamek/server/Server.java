@@ -77,6 +77,7 @@ import megamek.common.game.Game;
 import megamek.common.game.IGame;
 import megamek.common.icons.Camouflage;
 import megamek.common.loaders.MapSettings;
+import megamek.common.net.ScenarioListPacket;
 import megamek.common.net.connections.AbstractConnection;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.events.DisconnectedEvent;
@@ -593,6 +594,15 @@ public class Server implements Runnable {
      */
     public boolean isDefaultAdminPassword() {
         return adminAccess.isDefaultPassword();
+    }
+
+    /**
+     * @return the {@link PacketCommand#SCENARIO_LIST} answer for this connection: the scenarios the server can start,
+     *       and whether this player must give the server password to start one (the admin never does)
+     */
+    Packet scenarioListPacket(int connId) {
+        boolean passwordNeeded = isPassworded() && !isAdmin(connId);
+        return ScenarioListPacket.create(ScenarioFiles.describeAll(ScenarioFiles.scenarioDirectory()), passwordNeeded);
     }
 
     /**
@@ -1569,6 +1579,9 @@ public class Server implements Runnable {
                     break;
                 case ADMIN_PASSWORD_CHANGE:
                     adminLoginHandler.change(connId, addressOf(connId), packet.getObject(0));
+                    break;
+                case SCENARIO_LIST_REQUEST:
+                    send(connId, scenarioListPacket(connId));
                     break;
                 case CHAT:
                     String chat = packet.getStringValue(0);

@@ -69,6 +69,7 @@ import megamek.common.game.InGameObject;
 import megamek.common.loaders.MekFileParser;
 import megamek.common.loaders.MekSummaryCache;
 import megamek.common.net.AdminLoginProof;
+import megamek.common.net.ScenarioListPacket;
 import megamek.common.net.connections.AbstractConnection;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.events.DisconnectedEvent;
@@ -101,6 +102,8 @@ public abstract class AbstractClient implements IClient {
     private char[] pendingCurrentPassword;
     private char[] pendingNewPassword;
     private final List<Runnable> adminStatusListeners = new CopyOnWriteArrayList<>();
+    /** Waits for the server's scenario list; set by {@link #requestServerScenarios}, used once. */
+    private volatile @Nullable Consumer<ScenarioListPacket.Contents> pendingScenarioList;
 
     // Server connection information
     protected AbstractConnection connection;
@@ -378,6 +381,27 @@ public abstract class AbstractClient implements IClient {
 
     public void removeAdminStatusListener(Runnable listener) {
         adminStatusListeners.remove(listener);
+    }
+
+    /**
+     * Asks the server for the scenarios it can start, for the scenario chooser. A later request replaces an earlier
+     * one that has had no answer yet.
+     *
+     * @param onReply called once (on the network thread) with the server's answer
+     */
+    public void requestServerScenarios(Consumer<ScenarioListPacket.Contents> onReply) {
+        pendingScenarioList = onReply;
+        send(new Packet(PacketCommand.SCENARIO_LIST_REQUEST));
+    }
+
+    private void receiveScenarioList(Packet packet) throws InvalidPacketDataException {
+        Consumer<ScenarioListPacket.Contents> onReply = pendingScenarioList;
+        pendingScenarioList = null;
+        ScenarioListPacket.Contents contents = ScenarioListPacket.read(packet);
+        logger.debug("[ScenarioList] the server offers {} scenarios", contents.scenarios().size());
+        if (onReply != null) {
+            onReply.accept(contents);
+        }
     }
 
     private synchronized void answerAdminChallenge(Packet packet) throws InvalidPacketDataException {
@@ -738,6 +762,9 @@ public abstract class AbstractClient implements IClient {
                     break;
                 case ADMIN_PASSWORD_CHANGE_CHALLENGE:
                     answerAdminChangeChallenge(packet);
+                    break;
+                case SCENARIO_LIST:
+                    receiveScenarioList(packet);
                     break;
                 case PLAYER_UPDATE:
                 case PLAYER_ADD:

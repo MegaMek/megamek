@@ -54,6 +54,10 @@ class SuiteArchiveTests(unittest.TestCase):
             "data/names/first.txt": b"name",
             "data/images/fluff/banner.png": b"fluff",
             "data/images/misc/megameklab.ico": b"icon",
+            "data/images/portraits/default.gif": b"default",
+            "data/images/portraits/Female/pilot.png": b"portrait",
+            "data/storyarcs/young_wolves/data/images/portraits/Mel.jpg": b"story",
+            "data/storyarcs/young_wolves/data/images/title.png": b"title",
             "data/images/universe/factions/logo.png": b"faction",
             "data/boards/arena.board": b"board",
             "data/mekfiles/units.blk": b"unit",
@@ -168,6 +172,30 @@ class SuiteArchiveTests(unittest.TestCase):
                     self.check(product, external=True, older_successors=True)
                     self.assertTrue(all(call.args[0][0] == "git" for call in
                                         runner.call_args_list))
+
+    def test_only_pinned_placeholder_and_nonportrait_story_data_ship(self):
+        default = "data/images/portraits/default.gif"
+        title = "data/storyarcs/young_wolves/data/images/title.png"
+        for product in verifier.PRODUCTS:
+            files = self.entries(product)
+            self.assertEqual(title in files, product == "MekHQ")
+            self.assertEqual(default in files, product != "MegaMekLab")
+            for path in ("data/images/portraits/Female/pilot.png",
+                         "data/storyarcs/young_wolves/data/images/portraits/Mel.jpg"):
+                with self.subTest(product=product, path=path):
+                    self.assertNotIn(path, files)
+                    self.write(product, {**files, path: self.payload[path]})
+                    with self.assertRaisesRegex(verifier.VerificationError, "extra data"):
+                        self.check(product)
+            if product != "MegaMekLab":
+                self.write(product, {**files, default: b"wrong"})
+                with self.assertRaisesRegex(verifier.VerificationError, "differs from pinned"):
+                    self.check(product)
+                del files[default]
+                self.write(product, files)
+                with self.assertRaisesRegex(verifier.VerificationError, "missing default"):
+                    self.check(product)
+            self.write(product)
 
     def test_portable_namespace_rejects_aliases_and_invalid_components(self):
         cases = (

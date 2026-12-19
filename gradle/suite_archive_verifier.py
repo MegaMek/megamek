@@ -49,6 +49,8 @@ MAX_TOTAL = 8 * 1024**3
 MAX_ZIP_DIRECTORY = 32 * 1024**2
 DATA_RULES = json.loads(Path(__file__).with_name("suite_data_rules.json").read_text(
     encoding="utf-8"))
+PORTRAITS = "data/images/portraits/"
+DEFAULT_PORTRAIT = "data/images/" + DATA_RULES["MegaMek"]["defaultPortrait"]
 
 
 class VerificationError(ValueError):
@@ -116,7 +118,7 @@ def _pax(payload):
     return result
 
 
-def _portable_path(path, directory, paths, *, raw_name_length):
+def portable_path(path, directory, paths, *, raw_name_length):
     require(raw_name_length <= 512, "non-portable archive path length")
     parts = path.split("/")
     for part in parts:
@@ -221,8 +223,8 @@ def scan(archive, product, version, *, keep_jars=False, capture=(), portable=Tru
                         "duplicate or excessive tar entries")
                 seen.add(path)
                 if portable:
-                    _portable_path(path, kind == b"5", paths,
-                                   raw_name_length=len(raw_name.encode("utf-16-le")) // 2)
+                    portable_path(path, kind == b"5", paths,
+                                  raw_name_length=len(raw_name.encode("utf-16-le")) // 2)
                 pending = {}
                 extensions = extension_bytes = 0
                 if kind == b"5":
@@ -412,6 +414,11 @@ def pinned_tree(repo, pin):
     return blobs
 
 
+def portrait_path(path):
+    return (path.startswith(PORTRAITS)
+            or (path.startswith("data/storyarcs/") and "/images/portraits/" in path))
+
+
 def selected(path, product):
     """Mirror the products' split Sync include rules and common staging exclusions."""
     if (any(p in path.split("/") for p in (".DS_Store", "Thumbs.db", ".gitignore"))
@@ -419,6 +426,8 @@ def selected(path, product):
         return False
     if path in GENERATED:
         return False
+    if portrait_path(path):
+        return product != "MegaMekLab" and path == DEFAULT_PORTRAIT
     if path.startswith(("data/fonts/", "data/boards/")):
         return product != "MegaMekLab" or path.startswith("data/fonts/")
     if path.startswith("data/images/"):
@@ -454,17 +463,23 @@ def verify_zip_data(jar_path, prefix, blobs):
     if prefix == "data/mekfiles/":
         expected = {name: blob for name, blob in expected.items()
                     if not ("/" not in name and name.endswith((".txt", ".xml", ".cache")))}
+    verify_zip_contents(jar_path, expected, prefix)
+
+
+def verify_zip_contents(jar_path, expected, prefix, *, allow_directories=True):
     found = {}
     seen = set()
     expanded = 0
     with zip_members(jar_path) as jar:
         for item in jar.infolist():
+            require(item.orig_filename == item.filename, "noncanonical ZIP entry")
             safe_zip_name(item.filename)
             safe_zip_type(item)
             require(item.filename not in seen and len(seen) < MAX_ENTRIES,
                     "duplicate or excessive generated ZIP entry")
             seen.add(item.filename)
             if item.is_dir():
+                require(allow_directories, "unexpected ZIP directory")
                 continue
             expanded += item.file_size
             require(item.filename not in found and 0 <= item.file_size <= MAX_ENTRY
@@ -589,6 +604,8 @@ def verify(archive, product, version, pins, versions, data_repo, companions=None
         # The producer replaces correctly-sized unit/hex images with atlases;
         # its manifest is mandatory and cannot excuse missing fonts/names/etc.
         if product in ("MegaMek", "MekHQ"):
+            require(DEFAULT_PORTRAIT in blobs and DEFAULT_PORTRAIT in files,
+                    "missing default portrait")
             require("data/images/imgFileAtlasMap.yml" in files,
                     "missing image atlas map")
             replaced, atlases = atlas_replacements(

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage exact pinned mm-data blobs and derived ZIPs for suite producers only.
+"""Stage exact pinned mm-data blobs and derived ZIPs for suite builds.
 
 Never read a working-tree data file. The ordinary mm-data Gradle ZIP tasks and
 consumer staging paths remain in use outside suite builds.
@@ -15,26 +15,19 @@ import tempfile
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gradle"))
-from suite_archive_verifier import GENERATED, pinned_tree  # noqa: E402
+from suite_archive_verifier import (  # noqa: E402
+    DEFAULT_PORTRAIT, GENERATED, PORTRAITS, pinned_tree, portable_path, require,
+    safe_zip_name, verify_zip_contents,
+)
 
 
-def prepare(repo, pin, destination):
-    repo, destination = Path(repo), Path(destination)
-    blobs = pinned_tree(repo, pin)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = Path(tempfile.mkdtemp(prefix="pinned-data-", dir=destination.parent))
+def copy_blobs(repo, blobs, open_output):
+    """Stream regular Git blobs in stable order, without checkout or archive filters."""
     child = subprocess.Popen(["git", "-C", str(repo), "cat-file", "--batch"],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE)
     try:
         for name, oid in sorted(blobs.items()):
-            parts = name.split("/")
-            if (not all(part and part not in (".", "..") for part in parts)
-                    or parts[0] != "data" or "\\" in name or "\x00" in name
-                    or name in GENERATED):
-                raise ValueError(f"unsafe or generated pinned data path: {name}")
-            target = temporary.joinpath(*parts)
-            target.parent.mkdir(parents=True, exist_ok=True)
             child.stdin.write((oid + "\n").encode("ascii"))
             child.stdin.flush()
             header = child.stdout.readline()
@@ -42,7 +35,7 @@ def prepare(repo, pin, destination):
             if not match or match.group(1).decode("ascii") != oid:
                 raise ValueError(f"invalid Git blob response for {name}")
             remaining = int(match.group(2))
-            with target.open("wb") as output:
+            with open_output(name) as output:
                 while remaining:
                     chunk = child.stdout.read(min(1024 * 1024, remaining))
                     if not chunk:
@@ -54,7 +47,82 @@ def prepare(repo, pin, destination):
         child.stdin.close()
         if child.wait() != 0:
             raise ValueError(f"Git cat-file failed: {child.stderr.read().decode(errors='replace')}")
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        child.stdin.close()
+        child.stdout.close()
+        child.stderr.close()
 
+
+def portrait_blobs(repo, pin):
+    try:
+        blobs = pinned_tree(repo, pin)
+    except subprocess.CalledProcessError as error:
+        raise ValueError("unavailable pinned portrait tree") from error
+    require(DEFAULT_PORTRAIT in blobs, "missing pinned default portrait")
+    story = "data/storyarcs/young_wolves/" + PORTRAITS
+    members = {}
+    paths = {}
+    # Reserve the placeholder even though it is never written to the pack.
+    portable_path(DEFAULT_PORTRAIT, False, paths, raw_name_length=len(DEFAULT_PORTRAIT))
+    for prefix in (PORTRAITS, story):
+        before = len(members)
+        for name, oid in blobs.items():
+            if not name.startswith(prefix) or name == DEFAULT_PORTRAIT:
+                continue
+            member = PORTRAITS + name[len(prefix):]
+            safe_zip_name(member)
+            portable_path(member, False, paths, raw_name_length=len(member.encode("utf-16-le")) // 2)
+            require(member.lower().endswith((".gif", ".png", ".jpg", ".jpeg", ".webp"))
+                    and not re.search(r'[\x00-\x1f<>"|?*]', member),
+                    f"unexpected portrait path: {name}")
+            members[member] = oid
+        require(len(members) > before, f"empty pinned portrait set: {prefix}")
+    return members
+
+
+def verify_portraits(path, members):
+    require(0 < path.stat().st_size < 2 * 1024**3, "portrait pack outside release asset size limit")
+    try:
+        verify_zip_contents(path, members, PORTRAITS, allow_directories=False)
+    except zipfile.BadZipFile as error:
+        raise ValueError("invalid portrait pack") from error
+
+
+def prepare_portraits(repo, pin, destination):
+    members = portrait_blobs(repo, pin)
+    # The images are already compressed. Stored entries keep the bytes reproducible.
+    with zipfile.ZipFile(destination, "x") as archive:
+        def output(name):
+            info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            return archive.open(info, "w")
+
+        copy_blobs(repo, members, output)
+    verify_portraits(destination, members)
+
+
+def prepare(repo, pin, destination):
+    repo, destination = Path(repo), Path(destination)
+    blobs = pinned_tree(repo, pin)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = Path(tempfile.mkdtemp(prefix="pinned-data-", dir=destination.parent))
+
+    def output(name):
+        parts = name.split("/")
+        if (not all(part and part not in (".", "..") for part in parts)
+                or parts[0] != "data" or "\\" in name or "\x00" in name
+                or name in GENERATED):
+            raise ValueError(f"unsafe or generated pinned data path: {name}")
+        target = temporary.joinpath(*parts)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        return target.open("wb")
+
+    try:
+        copy_blobs(repo, blobs, output)
         for output_name, prefix in GENERATED.items():
             target = temporary / "generated" / output_name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -77,12 +145,6 @@ def prepare(repo, pin, destination):
             shutil.rmtree(destination)
         temporary.rename(destination)
     finally:
-        if child.poll() is None:
-            child.kill()
-            child.wait()
-        child.stdin.close()
-        child.stdout.close()
-        child.stderr.close()
         shutil.rmtree(temporary, ignore_errors=True)
 
 

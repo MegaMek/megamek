@@ -39,7 +39,8 @@ remains available and is not part of the release record version.
 Build with `./gradlew :megamek:buildMegaMekPackage
 -PsuiteReleaseVersion=0.51.01 -PsuiteMegaMekCommit=<sha>
 -PsuiteMegaMekLabCommit=<sha> -PsuiteMekHQCommit=<sha>
--PsuiteMmDataCommit=<sha>` (on one command line). Each pin is a lowercase
+-PsuiteMmDataCommit=<sha> -PsuiteReleaseChannel=experimental` (on one command
+line; use `core` for Core). Each pin is a lowercase
 40-character SHA-1. Before any packaging tasks run, the suite tar task checks
 that MegaMek, sibling `megameklab`, `mekhq`, and `mm-data` are separate Git
 checkouts at the supplied HEADs with no tracked changes or unknown untracked
@@ -76,9 +77,11 @@ their own build directories, including all four generated ZIPs; the
 mm-data working tree is not rewritten. Non-suite builds continue to stage
 the working checkout and its usual mm-data ZIP tasks. External archive
 verification does not stage data or schedule any producer. The product
-Sync image/loose-data patterns (HQ's unrestricted image copy is
-implicit) and the verifier's expected pinned mm-data selection share
-`megamek/gradle/suite_data_rules.json`; the verifier
+Sync image/loose-data patterns and the verifier's expected pinned mm-data
+selection share `megamek/gradle/suite_data_rules.json`. MegaMek and MekHQ
+retain only the pinned `data/images/portraits/default.gif`; MekHQ also omits
+story-arc portrait trees, without dropping other story data. MegaMekLab
+continues to ship no portraits. The verifier
 also checks generated ZIP members against the pinned source tree and accounts
 for the product's image-atlas substitutions. TAR headers/extensions and JAR
 ZIP directories are bounded before parsing; payloads are streamed, never
@@ -108,9 +111,11 @@ satisfy the current portable-path, identity and dependency-closure checks.
 
 
 **Merge prerequisite:** land MegaMek's shared `gradle/` verifier, adapter
-and data rules before merging Lab or HQ changes that reference sibling
-`../megamek/gradle/`. Keep all three suite adapters together when releasing;
-normal non-suite distribution tasks retain their existing names and behavior.
+and data rules together with the corresponding product staging changes in
+each release line. The coordinator runs from `main` even for Core; the
+producer tasks and Gradle verification run from the frozen branch. Backport
+both products' portrait exclusions and the shared verifier before releasing
+an older Core line. The coordinator rejects archives with the old layout.
 
 ### JSON record and local validation
 
@@ -164,12 +169,23 @@ The coordinator (`scripts/suite_release_*.py`, driven by the
 `game-suite-*` workflows) freezes one commit per repository from a single
 branch (`main` for Experimental, `releases/<line>` for Core), builds all
 three products from those commits, and allocates the version as the highest
-build number on the line across the three repositories' tags and releases
-(drafts included) plus one. It checks the real tags and GitHub release IDs,
+build number on the line across the three repositories' tags and published
+releases plus one (a draft occupying the candidate tag blocks publication).
+It checks the real tags and GitHub release IDs,
 inspects each uploaded asset's ID and name, and verifies its SHA-256 and byte
 size against the built bytes.
 
-Only after all three product assets exist and pass those checks does the
+For both channels, the pinned build also produces `Portraits-<version>.zip`
+from the same mm-data Git blobs. It preserves the paths under
+`data/images/portraits/` except `default.gif`, and maps
+`data/storyarcs/young_wolves/data/images/portraits/` directly into that
+portrait root. There is no enclosing version directory. The build checks
+the member inventory and bytes and seals the ZIP separately, including in a
+dry run. Publication rechecks it against the pin, attaches it only to the
+MegaMek release, and verifies the uploaded identity, size and SHA-256 as for
+the product archives. It is not a product or a field in the launcher record.
+
+Only after all three product assets and the ZIP pass those checks does the
 coordinator attach **one complete JSON record** to the MegaMek GitHub Release
 as its last publication step. A partial record or mutable "latest" pointer
 must not be published. The website and launcher use these records

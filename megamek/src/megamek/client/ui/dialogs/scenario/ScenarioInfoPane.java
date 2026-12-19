@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2024-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -41,29 +41,29 @@ import javax.swing.JScrollPane;
 import javax.swing.ListSelectionModel;
 
 import jakarta.annotation.Nullable;
-import megamek.common.scenario.Scenario;
+import megamek.common.scenario.ScenarioSummary;
 
 /**
  * This panel displays a scrollable vertical list of ScenarioInfo panels.
  */
 class ScenarioInfoPane extends JScrollPane {
 
-    private JList<Scenario> presets;
-    private final List<Scenario> scenarioInfoList = new ArrayList<>();
+    private JList<ScenarioSummary> presets;
+    private final List<ScenarioSummary> scenarioInfoList = new ArrayList<>();
 
-    public ScenarioInfoPane(List<Scenario> scenarioInfoList) {
+    public ScenarioInfoPane(List<ScenarioSummary> scenarioInfoList) {
         this.scenarioInfoList.addAll(scenarioInfoList);
         setBorder(null);
         getVerticalScrollBar().setUnitIncrement(16);
         initialize();
     }
 
-    public @Nullable Scenario getSelectedPreset() {
+    public @Nullable ScenarioSummary getSelectedPreset() {
         return presets.getSelectedValue();
     }
 
     protected void initialize() {
-        final DefaultListModel<Scenario> listModel = new DefaultListModel<>();
+        final DefaultListModel<ScenarioSummary> listModel = new DefaultListModel<>();
         listModel.addAll(scenarioInfoList);
         presets = new JList<>(listModel);
         presets.setName("ScenarioInfoList");

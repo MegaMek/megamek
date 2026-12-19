@@ -326,12 +326,13 @@ public abstract class AbstractClient implements IClient {
         if (response.command() != PacketCommand.PACKET_FAILURE) {
             return;
         }
-        String message = (response.getObject(2) == PacketFailureCode.TIMEOUT)
+        boolean timedOut = response.getObject(2) == PacketFailureCode.TIMEOUT;
+        String message = timedOut
               ? Messages.getString("AbstractClient.packetTimeoutMessage")
               : (response.getObject(1) instanceof String failureMessage)
                     ? failureMessage : Messages.getString("AbstractClient.packetRequestFailed");
         logger.error("Server rejected or did not confirm a packet: {}", message);
-        if (!isBot()) {
+        if (!isBot() && !timedOut) {
             SwingUtilities.invokeLater(() -> getGame().fireGameEvent(new GameToastEvent(this,
                   GameToastEvent.Level.ERROR, message, Entity.NONE)));
         }

@@ -2658,9 +2658,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
         }
 
         movementSubmissionPending = false;
+        GameTurnChangeEvent turnChange = pendingTurnChange;
+        pendingTurnChange = null;
+
         if (response.command() == PacketCommand.PACKET_CONFIRMATION) {
-            GameTurnChangeEvent turnChange = pendingTurnChange;
-            pendingTurnChange = null;
             endMyTurn();
             if (turnChange != null) {
                 gameTurnChange(turnChange);
@@ -2668,11 +2669,18 @@ public class MovementDisplay extends ActionPhaseDisplay {
             return;
         }
 
-        pendingTurnChange = null;
         String failureMessage = (response.getObject(1) instanceof String message)
               ? message : Messages.getString("MovementDisplay.serverRejectedMovement");
         clientgui.addToast(ToastLevel.ERROR, failureMessage, currentEntity());
-        updateButtons();
+        endMyTurn();
+        if (turnChange != null) {
+            gameTurnChange(turnChange);
+        } else if (game.getPhase().isMovement() && clientgui.getClient().isMyTurn()) {
+            beginMyTurn();
+        }
+        if (clientgui.getClient().isMyTurn() && currentEntity() != null) {
+            updateButtons();
+        }
         updateDonePanel();
     }
 
@@ -6949,6 +6957,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
     //
     @Override
     public void gameTurnChange(GameTurnChangeEvent e) {
+        if (movementSubmissionPending && !game.getPhase().isMovement()) {
+            movementSubmissionPending = false;
+            pendingTurnChange = null;
+        }
         if (movementSubmissionPending) {
             pendingTurnChange = e;
             return;
@@ -7007,6 +7019,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
     @Override
     public void gamePhaseChange(GamePhaseChangeEvent e) {
+        if (movementSubmissionPending) {
+            movementSubmissionPending = false;
+            pendingTurnChange = null;
+        }
         // In case of a /reset command, ensure the state gets reset
         markDeploymentHexes(null);
         if (game.getPhase().isLounge() && !movementSubmissionPending) {

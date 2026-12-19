@@ -34,6 +34,7 @@
 package megamek.server;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -46,6 +47,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 
 import megamek.client.ui.Messages;
 import megamek.common.Player;
@@ -168,6 +170,29 @@ class ServerPacketHandlingTest {
                     && response.getObject(0).equals(packetNumber)
                     && response.getObject(1).equals(Messages.getString("Server.packet.modeChangeBlocked"))
                     && response.getObject(2) == PacketFailureCode.RULE_BLOCKED));
+    }
+
+    @Test
+    void packetsDiscardedByALobbyResetReceiveFailureResponses() throws Exception {
+        server = spy(server);
+        AbstractConnection sendingConnection = mock(AbstractConnection.class);
+        doReturn(sendingConnection).when(server).getConnection(TEST_CONNECTION_ID);
+        Field pauseGateField = Server.class.getDeclaredField("pauseGate");
+        pauseGateField.setAccessible(true);
+        PacketPauseGate pauseGate = (PacketPauseGate) pauseGateField.get(server);
+        pauseGate.pause();
+
+        long packetNumber = 47L;
+        Packet heldMove = new Packet(PacketCommand.ENTITY_MOVE, 1, null).withPacketNumber(packetNumber);
+        pauseGate.holdIfPaused(new Server.ReceivedPacket(TEST_CONNECTION_ID, heldMove));
+
+        server.endPauseForLobby();
+
+        verify(sendingConnection).send(argThat(response ->
+              response.command() == PacketCommand.PACKET_FAILURE
+                    && response.getObject(0).equals(packetNumber)
+                    && response.getObject(1).equals(Messages.getString("Server.packet.discardedByLobby"))));
+        assertFalse(pauseGate.isPaused());
     }
 
     @Test

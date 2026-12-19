@@ -45,17 +45,17 @@ class ClientModeChangeTest {
     }
 
     @Test
-    void otherModeChangeFailuresAreRetried() {
+    void otherModeChangeFailuresAreNotRetried() {
         TestClient client = new TestClient();
 
         client.sendModeChange(1, 2, 3);
         client.responses.get(0).accept(new Packet(PacketCommand.PACKET_FAILURE, 1L, "failed"));
 
-        assertEquals(2, client.responses.size());
+        assertEquals(1, client.responses.size());
     }
 
     @Test
-    void modeChangeTimeoutDoesNotRetryAndLateFailureStillUsesResponseHandler() {
+    void modeChangeTimeoutAndLateFailureAreNotRetried() {
         TestClient client = new TestClient();
 
         client.sendModeChange(1, 2, 3);
@@ -66,7 +66,17 @@ class ClientModeChangeTest {
 
         client.responses.get(0).accept(new Packet(PacketCommand.PACKET_FAILURE, 1L, "rejected"));
 
-        assertEquals(2, client.responses.size(), "A late server rejection should still trigger normal retry handling.");
+        assertEquals(1, client.responses.size(), "A late server rejection should not trigger another request.");
+    }
+
+    @Test
+    void confirmedModeChangeIsNotRetried() {
+        TestClient client = new TestClient();
+
+        client.sendModeChange(1, 2, 3);
+        client.responses.get(0).accept(new Packet(PacketCommand.PACKET_CONFIRMATION, 1L));
+
+        assertEquals(1, client.responses.size());
     }
 
     private static class TestClient extends Client {

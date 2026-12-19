@@ -999,9 +999,13 @@ public class Server implements Runnable {
             LOGGER.debug("[LobbyReset] entering the lobby: the game was not paused");
             return;
         }
-        int discardedPackets = pauseGate.endPauseForLobby();
+        List<ReceivedPacket> discardedPackets = pauseGate.endPauseForLobby();
+        for (ReceivedPacket discardedPacket : discardedPackets) {
+            sendPacketResponse(discardedPacket.getConnectionId(), discardedPacket.getPacket(), false,
+                  Messages.getString("Server.packet.discardedByLobby"));
+        }
         LOGGER.info("[LobbyReset] the game was paused when it returned to the lobby: resumed packet handling and "
-              + "discarded {} packet(s) held from the old game", discardedPackets);
+              + "discarded {} packet(s) held from the old game", discardedPackets.size());
         sendServerChat(Messages.getString("Server.pauseEndedByLobby"));
     }
 
@@ -1283,7 +1287,7 @@ public class Server implements Runnable {
      */
     private void transmitPlayerConnect(AbstractConnection connection) {
         for (Player player : getGame().getPlayersList()) {
-            connection.send(createPlayerConnectPacket(player, connection.getId()));
+            connection.sendUntracked(createPlayerConnectPacket(player, connection.getId()));
         }
     }
 
@@ -1292,7 +1296,7 @@ public class Server implements Runnable {
      */
     private void transmitPlayerConnect(Player player) {
         for (var connection : connections) {
-            connection.send(createPlayerConnectPacket(player, connection.getId()));
+            connection.sendUntracked(createPlayerConnectPacket(player, connection.getId()));
         }
     }
 
@@ -1341,7 +1345,7 @@ public class Server implements Runnable {
         for (var connection : connections) {
             var playerId = player.getId();
             var destPlayer = (playerId == connection.getId()) ? player : redactedCopyFor(player, connection.getId());
-            connection.send(new Packet(PacketCommand.PLAYER_UPDATE, playerId, destPlayer));
+            connection.sendUntracked(new Packet(PacketCommand.PLAYER_UPDATE, playerId, destPlayer));
         }
     }
 
@@ -1398,7 +1402,7 @@ public class Server implements Runnable {
      * Sends the given packet to all connections (all connected Clients = players).
      */
     void send(Packet packet) {
-        connections.stream().filter(Objects::nonNull).forEach(connection -> connection.send(packet));
+        connections.stream().filter(Objects::nonNull).forEach(connection -> connection.sendUntracked(packet));
     }
 
     /**
@@ -1408,7 +1412,7 @@ public class Server implements Runnable {
         AbstractConnection connection = getClient(connId);
 
         if (connection != null) {
-            connection.send(packet);
+            connection.sendUntracked(packet);
         }
     }
 
@@ -1419,7 +1423,12 @@ public class Server implements Runnable {
         AbstractConnection pendingConn = getPendingConnection(connId);
 
         if (pendingConn != null) {
-            pendingConn.send(packet);
+            if (packet.command() == PacketCommand.PACKET_CONFIRMATION
+                  || packet.command() == PacketCommand.PACKET_FAILURE) {
+                pendingConn.send(packet);
+            } else {
+                pendingConn.sendUntracked(packet);
+            }
         }
         // What should we do if we've lost this client?
         // For now, nothing.

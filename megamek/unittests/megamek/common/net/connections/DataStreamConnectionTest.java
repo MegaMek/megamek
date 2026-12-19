@@ -34,21 +34,31 @@ package megamek.common.net.connections;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.Socket;
 import java.net.SocketException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
 import megamek.common.net.enums.PacketCommand;
+import megamek.common.net.enums.PacketFailureCode;
 import megamek.common.net.events.DisconnectedEvent;
 import megamek.common.net.listeners.ConnectionListener;
 import megamek.common.net.packets.Packet;
@@ -92,6 +102,154 @@ class DataStreamConnectionTest {
         when(socket.getOutputStream()).thenReturn(stream);
         when(socket.getSendBufferSize()).thenReturn(1024);
         return new DataStreamConnection(socket, 1);
+    }
+
+    @Test
+    void untrackedSendDoesNotRegisterResponseOrTimeoutTracking() throws Exception {
+        DataStreamConnection connection = connectionWithStream(new FlushHookStream(() -> {}));
+
+        connection.sendUntracked(new Packet(PacketCommand.PLAYER_UPDATE));
+
+        assertTrue(connectionMap(connection, "pendingPackets").isEmpty());
+        assertTrue(connectionMap(connection, "packetTimeouts").isEmpty());
+
+        connection.send(new Packet(PacketCommand.ENTITY_MOVE), response -> {});
+
+        assertEquals(1, connectionMap(connection, "pendingPackets").size(),
+              "tracked client requests should still await a response");
+        assertEquals(1, connectionMap(connection, "packetTimeouts").size(),
+              "tracked client requests should still have a response timeout");
+        connection.close();
+    }
+
+    private static Map<?, ?> connectionMap(DataStreamConnection connection, String fieldName) throws Exception {
+        Field field = AbstractConnection.class.getDeclaredField(fieldName);
+        field.setAccessible(true);
+        return (Map<?, ?>) field.get(connection);
+    }
+
+    private static void invokeConnectionMethod(DataStreamConnection connection, String methodName,
+          Class<?> parameterType, Object parameter) throws Exception {
+        Method method = AbstractConnection.class.getDeclaredMethod(methodName, parameterType);
+        method.setAccessible(true);
+        method.invoke(connection, parameter);
+    }
+
+    @Test
+    void packetTimeoutNotifiesHandlerAndLateConfirmationClearsTracking() throws Exception {
+        DataStreamConnection connection = connectionWithStream(new FlushHookStream(() -> {}));
+        List<Packet> responses = new ArrayList<>();
+        long packetNumber = connection.send(new Packet(PacketCommand.ENTITY_MOVE), responses::add);
+        ScheduledFuture<?> timeout = (ScheduledFuture<?>) connectionMap(connection, "packetTimeouts")
+              .get(packetNumber);
+        assertNotNull(timeout);
+        timeout.cancel(false);
+
+        invokeConnectionMethod(connection, "handlePacketTimeout", long.class, packetNumber);
+
+        assertEquals(1, responses.size());
+        assertEquals(PacketFailureCode.TIMEOUT, responses.getFirst().getObject(2));
+        assertTrue(connectionMap(connection, "packetTimeouts").isEmpty());
+        assertTrue(connectionMap(connection, "pendingPackets").containsKey(packetNumber),
+              "Timed-out packets remain eligible for a late response");
+
+        invokeConnectionMethod(connection, "receivePacketResponse", Packet.class,
+              new Packet(PacketCommand.PACKET_CONFIRMATION, packetNumber));
+
+        assertEquals(2, responses.size());
+        assertEquals(PacketCommand.PACKET_CONFIRMATION, responses.getLast().command());
+        assertTrue(connectionMap(connection, "pendingPackets").isEmpty());
+        assertTrue(connectionMap(connection, "packetResponseHandlers").isEmpty());
+        assertTrue(connectionMap(connection, "packetTimeouts").isEmpty());
+        connection.close();
+    }
+
+    @Test
+    void closeCancelsTimeoutAndClearsResponseTracking() throws Exception {
+        DataStreamConnection connection = connectionWithStream(new FlushHookStream(() -> {}));
+        long packetNumber = connection.send(new Packet(PacketCommand.ENTITY_MOVE), response -> {});
+        ScheduledFuture<?> timeout = (ScheduledFuture<?>) connectionMap(connection, "packetTimeouts")
+              .get(packetNumber);
+        assertNotNull(timeout);
+
+        connection.close();
+
+        assertTrue(timeout.isCancelled());
+        assertTrue(connectionMap(connection, "pendingPackets").isEmpty());
+        assertTrue(connectionMap(connection, "packetResponseHandlers").isEmpty());
+        assertTrue(connectionMap(connection, "packetTimeouts").isEmpty());
+    }
+
+    @Test
+    void responseArrivingDuringSendIsProcessedAfterTheWriteCompletes() throws Exception {
+        CountDownLatch writeStarted = new CountDownLatch(1);
+        CountDownLatch releaseWrite = new CountDownLatch(1);
+        DataStreamConnection connection = connectionWithStream(new FlushHookStream(() -> {
+            writeStarted.countDown();
+            try {
+                if (!releaseWrite.await(DEADLOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                    throw new IOException("Timed out waiting to release test write");
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Interrupted while waiting to release test write", interrupted);
+            }
+        }));
+        List<Packet> responses = new ArrayList<>();
+        AtomicReference<Throwable> threadFailure = new AtomicReference<>();
+        Thread sender = new Thread(() -> {
+            try {
+                connection.send(new Packet(PacketCommand.ENTITY_MOVE), responses::add);
+            } catch (Throwable failure) {
+                threadFailure.set(failure);
+            }
+        }, "connection-send-test");
+        sender.setDaemon(true);
+        sender.start();
+
+        CountDownLatch responseAttempted = new CountDownLatch(1);
+        Thread receiver = null;
+        try {
+            assertTrue(writeStarted.await(DEADLOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS),
+                  "The send should reach the blocking write");
+            long packetNumber = (Long) connectionMap(connection, "pendingPackets").keySet().iterator().next();
+            receiver = new Thread(() -> {
+                responseAttempted.countDown();
+                try {
+                    invokeConnectionMethod(connection, "receivePacketResponse", Packet.class,
+                          new Packet(PacketCommand.PACKET_CONFIRMATION, packetNumber));
+                } catch (Throwable failure) {
+                    threadFailure.set(failure);
+                }
+            }, "connection-response-test");
+            receiver.setDaemon(true);
+            receiver.start();
+            assertTrue(responseAttempted.await(DEADLOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            assertTrue(waitForThreadState(receiver, Thread.State.BLOCKED),
+                  "Response handling should wait for the in-progress send to release the connection lock");
+            assertTrue(responses.isEmpty(), "The response handler should wait until the send completes");
+        } finally {
+            releaseWrite.countDown();
+            sender.join(TimeUnit.SECONDS.toMillis(DEADLOCK_TIMEOUT_SECONDS));
+            if (receiver != null) {
+                receiver.join(TimeUnit.SECONDS.toMillis(DEADLOCK_TIMEOUT_SECONDS));
+            }
+            connection.close();
+        }
+
+        assertNotNull(receiver);
+        assertFalse(sender.isAlive() || receiver.isAlive(), "The send and response threads should both finish");
+        assertNull(threadFailure.get(), "Neither thread should fail");
+        assertEquals(1, responses.size());
+        assertEquals(PacketCommand.PACKET_CONFIRMATION, responses.getFirst().command());
+    }
+
+    private static boolean waitForThreadState(Thread thread, Thread.State expectedState) throws InterruptedException {
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(DEADLOCK_TIMEOUT_SECONDS);
+        while ((System.nanoTime() < deadlineNanos) && (thread.getState() != expectedState)) {
+            Thread.sleep(1);
+        }
+        return thread.getState() == expectedState;
     }
 
     @Test

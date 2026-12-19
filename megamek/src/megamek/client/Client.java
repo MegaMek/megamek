@@ -1796,35 +1796,24 @@ public class Client extends AbstractClient {
      * Send mode-change data to the server
      */
     public void sendModeChange(int nEntity, int nEquip, int nMode) {
-        sendModeChange(nEntity, nEquip, nMode, false);
-    }
-
-    private void sendModeChange(int entityId, int equipmentId, int mode, boolean retried) {
-        Packet modeChange = new Packet(PacketCommand.ENTITY_MODE_CHANGE, entityId, equipmentId, mode);
+        Packet modeChange = new Packet(PacketCommand.ENTITY_MODE_CHANGE, nEntity, nEquip, nMode);
         send(modeChange, response -> {
             if (response.command() != PacketCommand.PACKET_FAILURE) {
                 return;
             }
             if (response.getObject(2) == PacketFailureCode.RULE_BLOCKED) {
-                notifyModeChangeFailure(entityId, equipmentId, "Client.modeChangeBlocked");
+                notifyModeChangeFailure(nEntity, nEquip, "Client.modeChangeBlocked");
                 LOGGER.info("Equipment mode change for entity {} equipment {} was blocked: {}",
-                      entityId, equipmentId, response.getObject(1));
+                      nEntity, nEquip, response.getObject(1));
                 return;
             }
             if (response.getObject(2) == PacketFailureCode.TIMEOUT) {
                 return;
             }
-            if (!retried) {
-                LOGGER.warn("Equipment mode change for entity {} equipment {} was rejected; retrying once",
-                      entityId, equipmentId);
-                notifyModeChangeFailure(entityId, equipmentId, "Client.modeChangeRetrying");
-                sendModeChange(entityId, equipmentId, mode, true);
-                return;
-            }
 
-            notifyModeChangeFailure(entityId, equipmentId, "Client.modeChangeFailed");
-            LOGGER.error("Equipment mode change for entity {} equipment {} failed after retry: {}",
-                  entityId, equipmentId, response.getObject(1));
+            notifyModeChangeFailure(nEntity, nEquip, "Client.modeChangeFailed");
+            LOGGER.error("Equipment mode change for entity {} equipment {} failed: {}",
+                  nEntity, nEquip, response.getObject(1));
         });
     }
 

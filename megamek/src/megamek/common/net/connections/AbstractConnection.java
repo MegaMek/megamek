@@ -55,6 +55,7 @@ import java.util.function.Consumer;
 import java.util.zip.GZIPInputStream;
 
 import jakarta.annotation.Nullable;
+import megamek.client.ui.Messages;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.enums.PacketFailureCode;
 import megamek.common.net.events.AbstractConnectionEvent;
@@ -76,7 +77,7 @@ public abstract class AbstractConnection {
     private static final PacketMarshallerFactory marshallerFactory = PacketMarshallerFactory.getInstance();
     private static final int DEFAULT_MARSHALLING = PacketMarshaller.NATIVE_SERIALIZATION_MARSHALING;
     private static final long PACKET_RESPONSE_TIMEOUT_MILLIS = TimeUnit.MINUTES.toMillis(1);
-    private static final String PACKET_TIMEOUT_MESSAGE = "The server is taking longer to respond.";
+    private static final String PACKET_TIMEOUT_MESSAGE = Messages.getString("AbstractClient.packetTimeoutMessage");
     private static final ScheduledExecutorService PACKET_TIMEOUT_EXECUTOR =
           Executors.newSingleThreadScheduledExecutor(runnable -> {
               Thread thread = new Thread(runnable, "Packet Response Timeout");
@@ -265,25 +266,36 @@ public abstract class AbstractConnection {
     }
 
     /**
+     * Sends a packet without assigning a packet number or waiting for a response.
+     */
+    public void sendUntracked(Packet packet) {
+        send(packet, null, false);
+    }
+
+    /**
      * Sends a packet and invokes the optional handler when the peer confirms or rejects it.
      *
      * @return the packet number assigned to this packet
      */
     public long send(Packet packet, @Nullable Consumer<Packet> responseHandler) {
+        return send(packet, responseHandler, true);
+    }
+
+    private long send(Packet packet, @Nullable Consumer<Packet> responseHandler, boolean trackResponse) {
         boolean sent;
         long packetNumber;
         synchronized (this) {
             try {
-                Packet numberedPacket = packet.withPacketNumber(nextPacketNumber.incrementAndGet());
-                packetNumber = numberedPacket.packetNumber();
-                if (!isPacketResponse(numberedPacket.command())) {
+                packetNumber = trackResponse ? nextPacketNumber.incrementAndGet() : 0;
+                Packet numberedPacket = packet.withPacketNumber(packetNumber);
+                if (trackResponse && !isPacketResponse(numberedPacket.command())) {
                     pendingPackets.put(packetNumber, numberedPacket.command());
                     if (responseHandler != null) {
                         packetResponseHandlers.put(packetNumber, responseHandler);
                     }
                 }
                 sendQueue.addPacket(new SendPacket(numberedPacket, this));
-                if (!isPacketResponse(numberedPacket.command())) {
+                if (trackResponse && !isPacketResponse(numberedPacket.command())) {
                     packetTimeouts.put(packetNumber, PACKET_TIMEOUT_EXECUTOR.schedule(
                           () -> handlePacketTimeout(packetNumber), PACKET_RESPONSE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS));
                 }

@@ -68,7 +68,7 @@ public class BattlefieldSupportAssetTROView extends TROView {
         setModelData("specials", asset.getSpecialsDisplay());
         setModelData("bsp", asset.getCostDisplay());
         setModelData("bfsBv", bvDisplay());
-        setModelData("crewGrade", asset.getCrewSkillLevel().toString());
+        setModelData("crewGrade", asset.getCrewSkillLevelDisplay());
         setModelData("source", asset.getSource());
     }
 

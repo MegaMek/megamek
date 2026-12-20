@@ -97,8 +97,9 @@ public class BattlefieldSupportAssetConfigDialog extends AbstractButtonDialog {
             public Component getListCellRendererComponent(JList<?> list, Object value, int index,
                   boolean isSelected, boolean cellHasFocus) {
                 super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
-                setText(Messages.getString(value == SkillLevel.VETERAN
-                      ? "MekSelectorDialog.AssetSkill.Veteran" : "MekSelectorDialog.AssetSkill.Regular"));
+                if (value instanceof SkillLevel skillLevel) {
+                    setText(BattlefieldSupportAsset.getSkillLevelDisplay(skillLevel));
+                }
                 return this;
             }
         });

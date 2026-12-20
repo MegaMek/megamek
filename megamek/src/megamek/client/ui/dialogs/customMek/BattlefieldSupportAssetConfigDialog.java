@@ -32,11 +32,14 @@
  */
 package megamek.client.ui.dialogs.customMek;
 
+import java.awt.Component;
 import java.awt.Container;
 import java.awt.GridBagLayout;
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.JComboBox;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingConstants;
@@ -50,7 +53,7 @@ import megamek.common.enums.SkillLevel;
 
 /**
  * A small configuration dialog for a Battlefield Support Asset's crew. Unlike a full unit, an asset has no
- * gunnery/piloting numbers and no equipment; its only crew choices are a name and a grade (Regular or Veteran). This
+ * gunnery/piloting numbers and no equipment; its only crew choices are a name and base or improved Skill. This
  * replaces {@link CustomMekDialog} for assets, whose many tabs (equipment, weapons, quirks) do not apply.
  */
 public class BattlefieldSupportAssetConfigDialog extends AbstractButtonDialog {
@@ -89,6 +92,16 @@ public class BattlefieldSupportAssetConfigDialog extends AbstractButtonDialog {
             cbGrade.addItem(SkillLevel.VETERAN);
         }
         cbGrade.setSelectedItem(asset.getCrewSkillLevel());
+        cbGrade.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                  boolean isSelected, boolean cellHasFocus) {
+                super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+                setText(Messages.getString(value == SkillLevel.VETERAN
+                      ? "MekSelectorDialog.AssetSkill.Veteran" : "MekSelectorDialog.AssetSkill.Regular"));
+                return this;
+            }
+        });
 
         panel.add(new JLabel(Messages.getString("BattlefieldSupportAssetConfigDialog.grade"), SwingConstants.RIGHT),
               GBC.std());

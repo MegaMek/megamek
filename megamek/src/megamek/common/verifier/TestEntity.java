@@ -55,6 +55,7 @@ import megamek.common.CriticalSlot;
 import megamek.common.SimpleTechLevel;
 import megamek.common.TechConstants;
 import megamek.common.battleArmor.BattleArmor;
+import megamek.common.battlefieldSupport.BattlefieldSupportAsset;
 import megamek.common.bays.Bay;
 import megamek.common.enums.MPBoosters;
 import megamek.common.enums.TechBase;
@@ -140,7 +141,9 @@ public abstract class TestEntity implements TestEntityOption {
 
         TestEntity testEntity = null;
 
-        if (unit.hasETypeFlag(Entity.ETYPE_MEK)) {
+        if (unit instanceof BattlefieldSupportAsset asset) {
+            testEntity = new TestAsset(asset, entityVerifier.assetOption, null);
+        } else if (unit.hasETypeFlag(Entity.ETYPE_MEK)) {
             testEntity = new TestMek((Mek) unit, entityVerifier.mekOption, null);
         } else if (unit.hasETypeFlag(Entity.ETYPE_PROTOMEK)) {
             testEntity = new TestProtoMek((ProtoMek) unit, entityVerifier.protomekOption, null);

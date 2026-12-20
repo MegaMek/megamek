@@ -86,7 +86,8 @@ public final class ClimbingHelper {
     /**
      * The climb mode a unit starts each movement with. For WiGE movement, climb mode means Keep Elevation, which
      * costs +2 MP per hex entered while flying higher than one level above the terrain (TW p.55). A WiGE follows the
-     * terrain unless the player chooses to hold its altitude, so it always starts with climb mode off; every other
+     * terrain unless the player chooses to hold its altitude, so it always starts with climb mode off, unless
+     * it is above elevation 1; every other
      * unit uses the player's Default Climb Mode setting.
      *
      * @param entity the unit about to move
@@ -94,8 +95,12 @@ public final class ClimbingHelper {
      * @return {@code true} if the unit should start its movement in climb mode
      */
     public static boolean getDefaultClimbMode(Entity entity) {
-        return (entity.getMovementMode() != EntityMovementMode.WIGE)
-              && GUIPreferences.getInstance().getMoveDefaultClimbMode();
+        if (entity.getMovementMode() == EntityMovementMode.WIGE) {
+            // if entity is wige, and above ground level
+            // then the default mode is climb
+            return entity.getElevation() > 1;
+        }
+        return GUIPreferences.getInstance().getMoveDefaultClimbMode();
     }
 
     /**

@@ -62,6 +62,7 @@ import megamek.common.net.enums.PacketFailureCode;
 import megamek.common.net.events.DisconnectedEvent;
 import megamek.common.net.listeners.ConnectionListener;
 import megamek.common.net.packets.Packet;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -72,6 +73,7 @@ import org.junit.jupiter.api.Test;
 class DataStreamConnectionTest {
 
     private static final long DEADLOCK_TIMEOUT_SECONDS = 10;
+    private final List<FlushHookStream> streamsToClose = new ArrayList<>();
 
     /** An output stream that accepts every write and runs the given action on flush. */
     private static final class FlushHookStream extends OutputStream {
@@ -104,9 +106,23 @@ class DataStreamConnectionTest {
         return new DataStreamConnection(socket, 1);
     }
 
+    private FlushHookStream flushHookStream(FlushAction flushAction) {
+        FlushHookStream stream = new FlushHookStream(flushAction);
+        streamsToClose.add(stream);
+        return stream;
+    }
+
+    @AfterEach
+    void closeStreams() throws IOException {
+        for (FlushHookStream stream : streamsToClose) {
+            stream.close();
+        }
+        streamsToClose.clear();
+    }
+
     @Test
     void untrackedSendDoesNotRegisterResponseOrTimeoutTracking() throws Exception {
-        DataStreamConnection connection = connectionWithStream(new FlushHookStream(() -> {}));
+        DataStreamConnection connection = connectionWithStream(flushHookStream(() -> {}));
 
         connection.sendUntracked(new Packet(PacketCommand.PLAYER_UPDATE));
 
@@ -137,7 +153,7 @@ class DataStreamConnectionTest {
 
     @Test
     void packetTimeoutNotifiesHandlerAndLateConfirmationClearsTracking() throws Exception {
-        DataStreamConnection connection = connectionWithStream(new FlushHookStream(() -> {}));
+        DataStreamConnection connection = connectionWithStream(flushHookStream(() -> {}));
         List<Packet> responses = new ArrayList<>();
         long packetNumber = connection.send(new Packet(PacketCommand.ENTITY_MOVE), responses::add);
         ScheduledFuture<?> timeout = (ScheduledFuture<?>) connectionMap(connection, "packetTimeouts")
@@ -166,7 +182,7 @@ class DataStreamConnectionTest {
 
     @Test
     void closeCancelsTimeoutAndClearsResponseTracking() throws Exception {
-        DataStreamConnection connection = connectionWithStream(new FlushHookStream(() -> {}));
+        DataStreamConnection connection = connectionWithStream(flushHookStream(() -> {}));
         long packetNumber = connection.send(new Packet(PacketCommand.ENTITY_MOVE), response -> {});
         ScheduledFuture<?> timeout = (ScheduledFuture<?>) connectionMap(connection, "packetTimeouts")
               .get(packetNumber);
@@ -184,7 +200,7 @@ class DataStreamConnectionTest {
     void responseArrivingDuringSendIsProcessedAfterTheWriteCompletes() throws Exception {
         CountDownLatch writeStarted = new CountDownLatch(1);
         CountDownLatch releaseWrite = new CountDownLatch(1);
-        DataStreamConnection connection = connectionWithStream(new FlushHookStream(() -> {
+        DataStreamConnection connection = connectionWithStream(flushHookStream(() -> {
             writeStarted.countDown();
             try {
                 if (!releaseWrite.await(DEADLOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
@@ -254,7 +270,7 @@ class DataStreamConnectionTest {
 
     @Test
     void sendFailureFiresDisconnectWithoutHoldingConnectionLock() throws IOException {
-        DataStreamConnection connection = connectionWithStream(new FlushHookStream(() -> {
+        DataStreamConnection connection = connectionWithStream(flushHookStream(() -> {
             throw new SocketException("Broken pipe");
         }));
         AtomicInteger disconnectCount = new AtomicInteger();
@@ -277,7 +293,7 @@ class DataStreamConnectionTest {
     @Test
     void flushFailureFiresDisconnectWithoutHoldingConnectionLock() throws IOException {
         AtomicBoolean failFlush = new AtomicBoolean(false);
-        DataStreamConnection connection = connectionWithStream(new FlushHookStream(() -> {
+        DataStreamConnection connection = connectionWithStream(flushHookStream(() -> {
             if (failFlush.get()) {
                 throw new SocketException("Broken pipe");
             }
@@ -313,7 +329,7 @@ class DataStreamConnectionTest {
         CountDownLatch shutdownThreadInSend = new CountDownLatch(1);
         CountDownLatch gameLockHeld = new CountDownLatch(1);
 
-        DataStreamConnection connection = connectionWithStream(new FlushHookStream(() -> {
+        DataStreamConnection connection = connectionWithStream(flushHookStream(() -> {
             shutdownThreadInSend.countDown();
             try {
                 gameLockHeld.await(DEADLOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS);

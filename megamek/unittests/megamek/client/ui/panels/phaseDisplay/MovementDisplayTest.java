@@ -66,6 +66,7 @@ import megamek.common.moves.MoveStep;
 import megamek.common.units.AeroSpaceFighter;
 import megamek.common.units.BipedMek;
 import megamek.common.units.Entity;
+import megamek.common.units.EntityMovementType;
 import megamek.common.units.Mek;
 import megamek.common.units.Targetable;
 import megamek.common.units.Terrain;
@@ -376,6 +377,19 @@ class MovementDisplayTest {
 
         assertTrue(waterBreachWarning(mek, walkThroughWater),
                    "Non-jump movement should still warn when it enters water.");
+    }
+
+    @Test
+    @DisplayName("illegal final step on a jump path remains exempt from the leap warning")
+    void illegalFinalStepOnJumpPathIsStillAJumpStep() {
+        MoveStep illegalJumpLanding = mock(MoveStep.class);
+        when(illegalJumpLanding.getMovementType(true)).thenReturn(EntityMovementType.MOVE_ILLEGAL);
+        when(illegalJumpLanding.isJumping()).thenReturn(false);
+        MovePath jumpPath = mock(MovePath.class);
+        when(jumpPath.isJumping()).thenReturn(true);
+
+        assertTrue(MovementDisplay.isJumpStep(jumpPath, illegalJumpLanding),
+                   "A jump path remains a jump even when its illegal landing step is not marked as one.");
     }
 
     private MoveStep moveStep(Coords position, int elevation) {

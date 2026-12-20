@@ -49,6 +49,8 @@ MAX_TOTAL = 8 * 1024**3
 MAX_ZIP_DIRECTORY = 32 * 1024**2
 DATA_RULES = json.loads(Path(__file__).with_name("suite_data_rules.json").read_text(
     encoding="utf-8"))
+PORTRAITS = "data/images/portraits/"
+DEFAULT_PORTRAIT = "data/images/" + DATA_RULES["MegaMek"]["defaultPortrait"]
 
 
 class VerificationError(ValueError):
@@ -412,6 +414,11 @@ def pinned_tree(repo, pin):
     return blobs
 
 
+def portrait_path(path):
+    return (path.startswith(PORTRAITS)
+            or (path.startswith("data/storyarcs/") and "/images/portraits/" in path))
+
+
 def selected(path, product):
     """Mirror the products' split Sync include rules and common staging exclusions."""
     if (any(p in path.split("/") for p in (".DS_Store", "Thumbs.db", ".gitignore"))
@@ -419,6 +426,8 @@ def selected(path, product):
         return False
     if path in GENERATED:
         return False
+    if portrait_path(path):
+        return product != "MegaMekLab" and path == DEFAULT_PORTRAIT
     if path.startswith(("data/fonts/", "data/boards/")):
         return product != "MegaMekLab" or path.startswith("data/fonts/")
     if path.startswith("data/images/"):
@@ -589,6 +598,8 @@ def verify(archive, product, version, pins, versions, data_repo, companions=None
         # The producer replaces correctly-sized unit/hex images with atlases;
         # its manifest is mandatory and cannot excuse missing fonts/names/etc.
         if product in ("MegaMek", "MekHQ"):
+            require(DEFAULT_PORTRAIT in blobs and DEFAULT_PORTRAIT in files,
+                    "missing default portrait")
             require("data/images/imgFileAtlasMap.yml" in files,
                     "missing image atlas map")
             replaced, atlases = atlas_replacements(

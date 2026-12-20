@@ -56,7 +56,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The mount tags of MTF critical rows: {@code Autocannon/20#1} tells which mount of its equipment a row belongs to,
- * for equipment that is split over two locations.
+ * for equipment that is split across locations.
  */
 class MtfMountTagTest {
     private static final String AC20 = "Autocannon/20";
@@ -125,6 +125,24 @@ class MtfMountTagTest {
         List<T> joined = new ArrayList<>(first);
         joined.addAll(second);
         return joined;
+    }
+
+    /** The Uni ArtilleryMech has one Thumper across all three torsos (XTRO: Caveat Emptor, p. 7). */
+    @Test
+    void oneWeaponAcrossThreeTorsosKeepsAllItsRows() throws Exception {
+        Mek mek = newMek();
+        Mounted<?> thumper = mount(mek, "ISThumper");
+        addRows(mek, thumper, Mek.LOC_LEFT_TORSO, 7);
+        addRows(mek, thumper, Mek.LOC_RIGHT_TORSO, 7);
+        addRows(mek, thumper, Mek.LOC_CENTER_TORSO, 1);
+
+        Mek loaded = load(mek.getMtf());
+        assertEquals(1, loaded.getWeaponList().size());
+        Mounted<?> gun = loaded.getWeaponList().getFirst();
+        assertEquals(Mek.LOC_CENTER_TORSO, gun.getLocation());
+        assertEquals(7, slots(loaded, Mek.LOC_LEFT_TORSO, gun).size());
+        assertEquals(7, slots(loaded, Mek.LOC_RIGHT_TORSO, gun).size());
+        assertEquals(1, slots(loaded, Mek.LOC_CENTER_TORSO, gun).size());
     }
 
     @Test

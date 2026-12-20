@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2015-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -32,7 +32,15 @@
  */
 package megamek.client.ui.dialogs.unitDisplay;
 
-import java.awt.*;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Image;
+import java.awt.Insets;
+import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.awt.event.ItemEvent;
@@ -270,7 +278,7 @@ class ExtraPanel extends PicMap implements ActionListener, ItemListener {
 
         c.weightx = 1;
         c.weighty = 1;
-        panelMain.add(new Label(" "), c);
+        panelMain.add(new JLabel(" "), c);
 
         setLayout(new BorderLayout());
         add(panelMain, BorderLayout.NORTH);

@@ -1608,8 +1608,7 @@ public class MovementDisplay extends ActionPhaseDisplay {
         // dialog and isn't a leap. Drop paths intentionally lack the CLIMB_MODE_ON prefix
         // so they still hit the warning (drop IS a leap).
         MoveStep currentLastStep = (cmd != null) ? cmd.getLastStep() : null;
-        boolean isJumpStep = (currentLastStep != null)
-                             && (currentLastStep.getMovementType(true) == EntityMovementType.MOVE_JUMP);
+        boolean isJumpStep = isJumpStep(cmd, currentLastStep);
         boolean isEdgeDescentPath = false;
         if ((cmd != null) && (currentLastStep != null)
             && currentLastStep.getType() == MoveStepType.FORWARDS) {
@@ -1668,6 +1667,10 @@ public class MovementDisplay extends ActionPhaseDisplay {
 
         updateFleeButton();
         updateDonePanel();
+    }
+
+    static boolean isJumpStep(MovePath path, MoveStep step) {
+        return (step != null) && ((path != null && path.isJumping()) || step.isJumping());
     }
 
     private void updateFleeButton() {
@@ -2263,18 +2266,25 @@ public class MovementDisplay extends ActionPhaseDisplay {
         if (!EnvironmentalSealingRules.wouldBeDestroyedByWaterBreach(movingEntity)) {
             return false;
         }
+        if (movePath.isJumping()) {
+            MoveStep landingStep = movePath.getLastStep();
+            return (landingStep != null) && stepGoesUnderWater(landingStep);
+        }
         for (MoveStep step : movePath.getStepVector()) {
-            Hex hex = game.getHex(step.getPosition(), step.getBoardId());
-            boolean goesUnderTheSurface = (hex != null)
-                                          && (hex.terrainLevel(Terrains.WATER) > 0)
-                                          && (step.getElevation() < hex.getLevel());
-            if (goesUnderTheSurface) {
+            if (stepGoesUnderWater(step)) {
                 LOGGER.debug("[EnvironmentalSealing] {}: warning about a doomed move - a location has no armour "
                              + "left and hex {} puts it under water", movingEntity.getShortName(), step.getPosition());
                 return true;
             }
         }
         return false;
+    }
+
+    private boolean stepGoesUnderWater(MoveStep step) {
+        Hex hex = game.getHex(step.getPosition(), step.getBoardId());
+        return (hex != null)
+               && (hex.terrainLevel(Terrains.WATER) > 0)
+               && (step.getElevation() < hex.getLevel());
     }
 
     private boolean checkNags() {

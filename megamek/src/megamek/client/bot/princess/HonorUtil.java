@@ -55,6 +55,11 @@ public class HonorUtil implements IHonorUtil {
      * is live: a unit leaves it as soon as it starts up again.
      */
     private final Set<Integer> surrenderedEnemies = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    /**
+     * Enemy units that were broken (crippled or surrendered) when this turn's weapon attacks were declared. The live
+     * sets above change as damage arrives during the turn, so they cannot say how a unit stood when it fired.
+     */
+    private final Set<Integer> brokenWhenAttacksDeclared = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private boolean iAmAPirate = false;
 
     private void checkEnemyBroken(Entity entity, boolean forcedWithdrawal) {
@@ -86,6 +91,18 @@ public class HonorUtil implements IHonorUtil {
     public boolean isEnemyBroken(int entityId, int playerId, boolean forcedWithdrawal) {
         boolean isBroken = brokenEnemies.contains(entityId) || surrenderedEnemies.contains(entityId);
         return isBroken && !isEnemyDishonored(playerId);
+    }
+
+    @Override
+    public void rememberBrokenEnemiesAtDeclaration() {
+        brokenWhenAttacksDeclared.clear();
+        brokenWhenAttacksDeclared.addAll(brokenEnemies);
+        brokenWhenAttacksDeclared.addAll(surrenderedEnemies);
+    }
+
+    @Override
+    public boolean wasEnemyBrokenWhenAttacking(int entityId, int playerId) {
+        return brokenWhenAttacksDeclared.contains(entityId) && !isEnemyDishonored(playerId);
     }
 
     @Override

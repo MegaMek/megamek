@@ -86,7 +86,7 @@ class MiscSearchTab extends JPanel {
     final JComboBox<String> cClanEngine = new JComboBox<>();
     final JTextField tSource = new JTextField(24);
     final RulesRefPicker rulesRefs = new RulesRefPicker();
-    final JTextField tMULId = new JTextField(4);
+    final JTextField tMULId = new JTextField(10);
     final JTextField tStartYear = new JTextField(4);
     final JTextField tEndYear = new JTextField(4);
     final JTextField tStartTons = new JTextField(4);

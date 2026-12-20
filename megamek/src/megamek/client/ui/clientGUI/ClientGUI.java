@@ -162,6 +162,7 @@ import megamek.common.loaders.MULParser;
 import megamek.common.loaders.MekSummaryCache;
 import megamek.common.moves.MovePath;
 import megamek.common.net.enums.PacketCommand;
+import megamek.common.net.upnp.UPnP;
 import megamek.common.options.GameOptions;
 import megamek.common.options.OptionsConstants;
 import megamek.common.preference.IPreferenceChangeListener;
@@ -496,6 +497,10 @@ public class ClientGUI extends AbstractClientGUI
     private boolean showFleeZone = false;
 
     private final TilesetManager tilesetManager;
+    private final boolean hostedLocally;
+    private volatile boolean upnpEnabled;
+    private volatile boolean upnpStatusKnown;
+    private boolean persistUPnP;
 
     // endregion Variable Declarations
 
@@ -504,9 +509,14 @@ public class ClientGUI extends AbstractClientGUI
      * frame closes, this client will clean up after itself as much as possible, but will not call System.exit().
      */
     public ClientGUI(Client client, MegaMekController c) {
+        this(client, c, false);
+    }
+
+    public ClientGUI(Client client, MegaMekController c, boolean hostedLocally) {
         super(client);
         this.client = client;
         controller = c;
+        this.hostedLocally = hostedLocally;
         initializeSpriteHandlers();
         panMain.setLayout(cardsMain);
         panSecondary.setLayout(cardsSecondary);
@@ -551,6 +561,55 @@ public class ClientGUI extends AbstractClientGUI
         }
         registerCommand(new HelpCommand(this));
         registerCommand(new BotHelpCommand(this));
+    }
+
+    public boolean isHostedLocally() {
+        return hostedLocally;
+    }
+
+    public boolean isUPnPEnabled() {
+        return upnpEnabled;
+    }
+
+    public void setUPnPEnabledFromRouter(boolean enabled) {
+        if (hostedLocally) {
+            if (!upnpStatusKnown && enabled) {
+                persistUPnP = true;
+            }
+            upnpEnabled = enabled;
+            upnpStatusKnown = true;
+        }
+    }
+
+    public boolean isPersistUPnP() {
+        return persistUPnP;
+    }
+
+    public void setPersistUPnP(boolean persist) {
+        if (hostedLocally) {
+            persistUPnP = persist;
+        }
+    }
+
+    public boolean enableUPnP() {
+        if (!hostedLocally) {
+            return false;
+        }
+        upnpEnabled = UPnP.openPortTCP(client.getPort());
+        upnpStatusKnown = true;
+        return upnpEnabled;
+    }
+
+    public boolean disableUPnP() {
+        if (!hostedLocally) {
+            return false;
+        }
+        boolean successful = UPnP.closePortTCP(client.getPort());
+        if (successful) {
+            upnpEnabled = false;
+            upnpStatusKnown = true;
+        }
+        return successful;
     }
 
     private void initializeFocusTracking() {
@@ -1765,6 +1824,10 @@ public class ClientGUI extends AbstractClientGUI
         if (client.isAwaitingSave()) {
             SwingUtilities.invokeLater(this::die);
             return;
+        }
+
+        if (upnpEnabled && !persistUPnP && !disableUPnP()) {
+            logger.warn("Could not remove UPnP port mapping for port {}", client.getPort());
         }
 
         // Capture window positions before anything is torn down.
@@ -3309,16 +3372,21 @@ public class ClientGUI extends AbstractClientGUI
         if (soundPrompt != currentSetting) {
             GUIPreferences.getInstance().setSoundMuteMyTurn(soundPrompt);
         }
+        // The tick box decides whether to ask again, whichever answer was given
         if (chkSoundNagSuppress.isSelected()) {
-            GUIPreferences.getInstance()
-                          .setSoundPromptSuppress(soundPrompt);
+            GUIPreferences.getInstance().setSoundPromptSuppress(true);
         }
+        logger.debug("[TurnSoundPrompt] Answered: mute my turn = {}, don't ask again = {}",
+              soundPrompt, chkSoundNagSuppress.isSelected());
     }
 
     public void bingMyTurn() {
-        if (!GUIP.getSoundPromptSuppress() && firstBing) {
-            promptForSound();
+        if (firstBing && !GUIP.getSoundPromptSuppress()) {
+            // Clear the flag before the modal dialog opens: it keeps handling events while open, and a fast
+            // opponent such as a bot can call this again before it closes, which opened a second prompt
             firstBing = false;
+            logger.debug("[TurnSoundPrompt] Showing the game-start prompt");
+            promptForSound();
         }
         audioService.playSound(SoundType.BING_MY_TURN);
     }

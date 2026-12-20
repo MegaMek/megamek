@@ -83,6 +83,28 @@ class MekSearchFilterTest {
     }
 
     @Test
+    void matchesBothGenerationsOfMasterUnitListIds() throws IllegalAccessException {
+        MekSummary unit = frankenMekSummary(false);
+        unit.setMulId(174);
+        unit.setMul2Id("RH6GF7K36W");
+        MekSearchFilter filter = passThroughFilter();
+
+        filter.mulID = "174";
+        assertTrue(MekSearchFilter.isMatch(unit, filter));
+        filter.mulID = "RH6GF7K36W";
+        assertTrue(MekSearchFilter.isMatch(unit, filter));
+        filter.mulID = "RH6GF7K36X";
+        assertFalse(MekSearchFilter.isMatch(unit, filter));
+
+        filter.mulID = "";
+        filter.iOfficial = INCLUDE;
+        unit.setMulId(-1);
+        assertTrue(MekSearchFilter.isMatch(unit, filter));
+        unit.setMul2Id("");
+        assertFalse(MekSearchFilter.isMatch(unit, filter));
+    }
+
+    @Test
     void frankenMekIncludeAcceptsFrankenMek() throws IllegalAccessException {
         MekSearchFilter filter = passThroughFilter();
         filter.iFrankenMek = INCLUDE;

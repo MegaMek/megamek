@@ -53,6 +53,7 @@ import megamek.common.net.packets.InvalidPacketDataException;
 import megamek.common.net.packets.Packet;
 import megamek.common.options.OptionsConstants;
 import megamek.common.units.Entity;
+import megamek.common.units.FighterSquadronRules;
 import megamek.logging.MMLogger;
 import megamek.server.UnitOwnershipRules.OwnershipVerdict;
 import megamek.server.totalWarfare.TWGameManager;
@@ -96,6 +97,27 @@ public class ServerLobbyHelper {
             result.append(" has been customized.");
         }
         return result.toString();
+    }
+
+    /**
+     * Checks a Form Squadron request against {@link FighterSquadronRules}, so the server refuses what the lobby would
+     * refuse. An id that matches no unit refuses the request.
+     *
+     * @param game       the game
+     * @param fighterIds the ids of the fighters that would form the squadron
+     *
+     * @return why the squadron may not be formed, or {@link FighterSquadronRules.Refusal#NONE}
+     */
+    public static FighterSquadronRules.Refusal checkSquadronFormation(Game game, List<Integer> fighterIds) {
+        List<Entity> fighters = new ArrayList<>();
+        for (int fighterId : fighterIds) {
+            Entity fighter = game.getEntity(fighterId);
+            if (fighter == null) {
+                return FighterSquadronRules.Refusal.NOT_A_FIGHTER;
+            }
+            fighters.add(fighter);
+        }
+        return FighterSquadronRules.checkNewSquadron(fighters, FighterSquadronRules.maxSize(game.getOptions()));
     }
 
     /**

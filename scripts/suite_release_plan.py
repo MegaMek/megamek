@@ -21,6 +21,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 REPOS = {"MegaMek": "megamek", "MegaMekLab": "megameklab", "MekHQ": "mekhq"}
@@ -47,37 +48,147 @@ class UnsafeInventory(ValueError):
     pass
 
 
+CREDENTIAL_LINE = re.compile(r"token|authorization|password|secret|cookie", re.I)
+OPAQUE = re.compile(r"[A-Za-z0-9_+/\-=]{32,}")
+OPAQUE_SEGMENT = re.compile(r"[A-Za-z0-9_+\-=]{32,}")
+URL = re.compile(r"(?P<scheme>https?://)(?P<userinfo>[^/\s@]*@)?(?P<rest>[^\s?#]*)"
+                 r"(?P<query>[?#]\S*)?", re.I)
+GRADLE_FAILURE_LINES = 20
+# Waits before the second and third attempt after a transient network failure.
+RETRY_DELAYS = (15, 60)
+HTTP_STATUS = re.compile(r"\bHTTP (\d{3})\b")
+# gh failures that never got a complete HTTP answer: connection, DNS, TLS and timeout errors
+# and empty or cut-off bodies. Authentication, usage and other local errors never match.
+GH_TRANSPORT = re.compile(
+    r"unexpected end of JSON input|unexpected EOF|\": EOF\b|error connecting to"
+    r"|connection (?:reset|refused)|broken pipe|i/o timeout|TLS handshake timeout"
+    r"|deadline exceeded|Client\.Timeout|timeout awaiting|no such host|server misbehaving"
+    r"|name resolution|network is unreachable|dial tcp|http2: |stream error", re.I)
+# Dependency and network failures; a failing test or compile error never matches.
+GRADLE_NETWORK = re.compile(
+    r"Could not resolve (?:all |[\w.-]+:)|Could not find [\w.-]+:[\w.-]+:"
+    r"|Could not (?:GET|HEAD|download|install Gradle distribution)\b"
+    r"|Received status code 5\d\d|Connect(?:ion)? (?:reset|refused|timed out)|Read timed out"
+    r"|Remote host terminated|Downloading from \S+ failed|java\.net\.|javax\.net\.ssl\.", re.I)
+
+
+def scrubbed_url(match):
+    """Keep where a request went, never who made it or its query (signatures, tokens)."""
+    return (match["scheme"] + ("[redacted]@" if match["userinfo"] else "")
+            + OPAQUE_SEGMENT.sub("[redacted]", match["rest"])
+            + ("?[redacted]" if match["query"] else ""))
+
+
+def scrubbed(line):
+    pieces = []
+    last = 0
+    for match in URL.finditer(line):
+        pieces.append(OPAQUE.sub("[redacted]", line[last:match.start()]))
+        pieces.append(scrubbed_url(match))
+        last = match.end()
+    pieces.append(OPAQUE.sub("[redacted]", line[last:]))
+    return "".join(pieces)
+
+
+def output_texts(error):
+    """Decoded stderr and stdout of a failed command, stderr first."""
+    texts = []
+    for output in (getattr(error, "stderr", None), getattr(error, "stdout", None)):
+        if isinstance(output, bytes):
+            output = output.decode("utf-8", errors="replace")
+        if output:
+            texts.append(output)
+    return texts
+
+
+def went_wrong(lines):
+    """Gradle's ``* What went wrong:`` sections, each up to the next ``* `` heading."""
+    sections = []
+    for start, line in enumerate(lines):
+        if line.strip() == "* What went wrong:":
+            end = next((i for i in range(start + 1, len(lines))
+                        if lines[i].strip().startswith("* ")), len(lines))
+            sections.append(lines[start:end])
+    return sections
+
+
 def failure_detail(error):
-    """Bounded subprocess diagnostics without echoing commands or auth-bearing lines."""
+    """Bounded subprocess diagnostics without echoing commands or credentials."""
     if isinstance(error, OSError):
         return f"could not start executable ({type(error).__name__}; check installation/PATH)"
     code = getattr(error, "returncode", "unknown")
     tails = []
     gradle_errors = []
-    for output in (getattr(error, "stderr", None), getattr(error, "stdout", None)):
-        if not output:
-            continue
-        if isinstance(output, bytes):
-            output = output.decode("utf-8", errors="replace")
+    for output in output_texts(error):
         lines = []
         for line in output.splitlines():
-            # Do not display credentials, URLs with embedded credentials, or opaque
-            # strings that could be tokens. Keep ordinary Gradle/gh error messages.
-            if re.search(r"token|authorization|password|secret|cookie|https?://", line, re.I):
+            # Do not display credentials, URL user info or queries, or opaque strings that
+            # could be tokens. Keep ordinary Gradle/gh error messages and the URLs they name.
+            if CREDENTIAL_LINE.search(line):
                 continue
-            line = re.sub(r"[A-Za-z0-9_+/\-=]{32,}", "[redacted]", line.strip())
+            line = scrubbed(line.strip())
             if line:
                 lines.append(line[:200])
         tails.extend(lines[-5:])
-        if "* What went wrong:" in lines:
-            start = lines.index("* What went wrong:")
-            end = next((i for i in range(start + 1, len(lines))
-                        if lines[i].startswith("* ")), len(lines))
-            gradle_errors.extend(lines[start:end][:10])
+        sections = went_wrong(lines)
+        if sections:
+            gradle_errors.extend(sections[0])
     # Gradle's trailing advice otherwise displaces the actual failure.
-    lines = gradle_errors or tails
+    lines = (gradle_errors or tails)[:GRADLE_FAILURE_LINES]
     return f"exit {code}" + (": " + " | ".join(lines) if lines else
                              " (inspect local command output for details)")
+
+
+def transient_gh_failure(error):
+    """A gh failure worth repeating: a network failure, a server error or rate limiting."""
+    if not isinstance(error, subprocess.CalledProcessError):
+        return False
+    text = "\n".join(output_texts(error))
+    statuses = HTTP_STATUS.findall(text)
+    if not statuses:
+        return bool(GH_TRANSPORT.search(text))
+    status = int(statuses[-1])
+    return (status >= 500 or status in (408, 429)
+            or (status == 403 and "rate limit" in text.lower()))
+
+
+def transient_gradle_failure(error):
+    """A Gradle failure caused by dependency resolution or the network, not by the build."""
+    if not isinstance(error, subprocess.CalledProcessError):
+        return False
+    for text in output_texts(error):
+        sections = went_wrong(text.splitlines())
+        # The wrapper's own distribution download fails before Gradle reports anything.
+        scope = "\n".join(line for section in sections for line in section) if sections else text
+        if GRADLE_NETWORK.search(scope):
+            return True
+    return False
+
+
+def retrying(attempt, transient, description):
+    """``attempt(number)``, repeated after RETRY_DELAYS while ``transient(error)`` holds.
+
+    Only OSError and CalledProcessError are retried; the last failure propagates unchanged.
+    """
+    for number, delay in enumerate((*RETRY_DELAYS, None), start=1):
+        try:
+            return attempt(number)
+        except (OSError, subprocess.CalledProcessError) as error:
+            if delay is None or not transient(error):
+                raise
+            print(f"::warning::{description} failed on attempt {number}, retrying in {delay}s: "
+                  f"{failure_detail(error)}", file=sys.stderr, flush=True)
+            time.sleep(delay)
+
+
+def run_gradle(command, description, *, runner=subprocess.run, cwd=None):
+    """Run a Gradle command; dependency or network failures repeat with fresh resolution."""
+    def attempt(number):
+        # A repeat rechecks the repositories instead of trusting cached results or misses.
+        extra = ["--refresh-dependencies"] if number > 1 else []
+        return runner([*command, *extra], cwd=cwd, check=True, capture_output=True, text=True)
+
+    return retrying(attempt, transient_gradle_failure, description)
 
 
 def unique_object(pairs):
@@ -329,7 +440,9 @@ def gh_get(endpoint, runner=subprocess.run):
             or (tag is not None and not canonical(tag))):
         raise UnsafeInventory("unapproved read-only API endpoint")
     try:
-        result = runner(["gh", "api", endpoint], capture_output=True, check=True)
+        result = retrying(
+            lambda _: runner(["gh", "api", endpoint], capture_output=True, check=True),
+            transient_gh_failure, f"gh API GET {endpoint}")
     except (OSError, subprocess.CalledProcessError) as error:
         raise UnsafeInventory(f"gh API GET {endpoint} failed: {failure_detail(error)}") from None
     return parse_json(result.stdout)
@@ -341,10 +454,12 @@ def download_asset(repo, asset_id, destination, popen=subprocess.Popen):
         raise UnsafeInventory("invalid asset download identity")
     command = ["gh", "api", f"repos/MegaMek/{repo}/releases/assets/{asset_id}",
                "-H", "Accept: application/octet-stream"]
-    try:
+
+    def attempt(_):
         with tempfile.TemporaryFile() as diagnostics:
             with popen(command, stdout=subprocess.PIPE, stderr=diagnostics) as process:
                 size = 0
+                # "wb" also discards the bytes of an earlier failed attempt.
                 with destination.open("wb") as output:
                     while chunk := process.stdout.read(CHUNK_BYTES):
                         size += len(chunk)
@@ -357,11 +472,11 @@ def download_asset(repo, asset_id, destination, popen=subprocess.Popen):
             if code != 0:
                 diagnostics.seek(0, io.SEEK_END)
                 diagnostics.seek(max(0, diagnostics.tell() - 4096))
-                detail = failure_detail(subprocess.CalledProcessError(
-                    code, "gh api", stderr=diagnostics.read()))
-                raise UnsafeInventory(
-                    f"gh asset download {repo}/{asset_id} failed: {detail}")
-    except OSError as error:
+                raise subprocess.CalledProcessError(code, "gh api", stderr=diagnostics.read())
+
+    try:
+        retrying(attempt, transient_gh_failure, f"gh asset download {repo}/{asset_id}")
+    except (OSError, subprocess.CalledProcessError) as error:
         raise UnsafeInventory(
             f"gh asset download {repo}/{asset_id} failed: {failure_detail(error)}") from None
 

@@ -45,7 +45,6 @@ import java.util.*;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import jakarta.annotation.Nullable;
 import megamek.client.bot.AIType;
@@ -18642,8 +18641,11 @@ public class TWGameManager extends AbstractGameManager {
             Vector<PilotingRollData> rolls = new Vector<>();
             StringBuilder reasons = new StringBuilder();
             PilotingRollData target = getPilotingRollData(e);
-            if (game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_ATMOSPHERIC_CONTROL)) {
-                addControlWithAdvAtmospheric(e, rolls, reasons);
+            // The advanced rule is for units in atmosphere (SO:AAR p.85); a unit in space rolls as standard
+            boolean usesAdvancedAtmosphericRolls = !e.isSpaceborne()
+                  && game.getOptions().booleanOption(OptionsConstants.ADVANCED_AERO_RULES_ATMOSPHERIC_CONTROL);
+            if (usesAdvancedAtmosphericRolls) {
+                addControlWithAdvAtmospheric(e, rolls, reasons, target);
             } else {
                 for (Enumeration<PilotingRollData> j = game.getControlRolls(); j.hasMoreElements(); ) {
                     final PilotingRollData modifier = j.nextElement();
@@ -18843,52 +18845,18 @@ public class TWGameManager extends AbstractGameManager {
      * Processes pending control roll events, merging triggers that would be multiple rolls in standard rules but are
      * combined into a single roll under the Advanced Atmospheric Control Rolls rule.
      *
-     * @param e       The entity whose pending rolls are being processed
+     * <p>
+     * The rule changes when a roll is made, not its modifiers (SO:AAR p.85), so every roll's modifiers are added to
+     * the target.
+     *
+     * @param entity  The entity whose pending rolls are being processed
      * @param rolls   List of rolls to be added to
      * @param reasons Text representing the reason for the rolls
+     * @param target  The unit's control roll, which receives the modifiers of the pending rolls
      */
-    void addControlWithAdvAtmospheric(Entity e, Vector<PilotingRollData> rolls, StringBuilder reasons) {
-        // The August 2024 errata changed this rule to only trigger one control roll per
-        // round regardless of how many crits or thresholds occurred. As a result, the
-        // rolls
-        // need to be combined here at the end phase because not all the information is
-        // known
-        // when the individual rolls are first added throughout the round and previously
-        // added
-        // rolls can't easily be modified.
-        PilotingRollData atmosphericControlRoll = null;
-        for (Enumeration<PilotingRollData> j = game.getControlRolls(); j.hasMoreElements(); ) {
-            final PilotingRollData modifier = j.nextElement();
-            if (modifier.getEntityId() != e.getId()) {
-                continue;
-            }
-            if (Stream.of("threshold", "avionics hit", "critical hit").anyMatch(s -> modifier.getDesc().contains(s))) {
-                if (atmosphericControlRoll == null) {
-                    atmosphericControlRoll = modifier;
-                } else {
-                    // Modify the description of the pending atmospheric control roll instead of
-                    // adding another one
-                    if (!reasons.isEmpty()) {
-                        reasons.append("; ");
-                    }
-                    reasons.append(modifier.getPlainDesc());
-                }
-            } else {
-                // Not an atmospheric control roll under the new rules, so treat normally
-                rolls.addElement(modifier);
-                if (!reasons.isEmpty()) {
-                    reasons.append("; ");
-                }
-                reasons.append(modifier.getPlainDesc());
-            }
-        }
-        if (atmosphericControlRoll != null) {
-            rolls.addElement(atmosphericControlRoll);
-            if (!reasons.isEmpty()) {
-                reasons.append("; ");
-            }
-            reasons.append(atmosphericControlRoll.getPlainDesc());
-        }
+    void addControlWithAdvAtmospheric(Entity entity, Vector<PilotingRollData> rolls, StringBuilder reasons,
+          PilotingRollData target) {
+        AtmosphericControlRolls.collect(game, entity, rolls, reasons, target);
     }
 
     /**
@@ -21540,68 +21508,9 @@ public class TWGameManager extends AbstractGameManager {
                     }
                 }
             case Aero.CRIT_WEAPON:
-                FighterSquadron cf = (FighterSquadron) game.getEntity(aero.getTransportId());
-                if (aero.isCapitalFighter() && cf != null) {
-                    // The Squadron should be set as the "transport" of the Squadron members, but
-                    // may be null
-                    boolean destroyAll = false;
-                    // CRIT_WEAPON damages the capital fighter/squadron's weapon groups
-                    // TODO: Go ahead and map damage for the fighters' weapon criticalSlots for MHQ
-                    // resolution.
-                    // (Currently this is not working as the Capital Fighter has no weapons of its
-                    // own, only groups.
-                    cf.damageCapFighterWeapons(loc);
-                    if ((loc == Aero.LOC_NOSE) || (loc == Aero.LOC_AFT)) {
-                        destroyAll = true;
-                    }
-
-                    // Convert L/R wing location to wings, else wing weapons never get hit
-                    if (loc == Aero.LOC_LEFT_WING || loc == Aero.LOC_RIGHT_WING) {
-                        loc = Aero.LOC_WINGS;
-                    }
-
-                    if (loc == Aero.LOC_WINGS) {
-                        if (cf.areWingsHit()) {
-                            destroyAll = true;
-                        } else {
-                            cf.setWingsHit(true);
-                        }
-                    }
-                    for (WeaponMounted weapon : cf.getWeaponList()) {
-                        if (weapon.getLocation() == loc) {
-                            if (destroyAll) {
-                                weapon.setHit(true);
-                            } else {
-                                weapon.setNWeapons(weapon.getNWeapons() / 2);
-                            }
-                        }
-                    }
-                    // also destroy any ECM or BAP in the location hit
-                    for (MiscMounted misc : cf.getMisc()) {
-                        if ((misc.getType().hasFlag(MiscType.F_ECM) ||
-                              misc.getType().hasFlag(MiscType.F_ANGEL_ECM) ||
-                              misc.getType().hasFlag(MiscType.F_BAP)) && misc.getLocation() == loc) {
-                            misc.setHit(true);
-                            // Taharqa: We should also damage the critical slot, or
-                            // MM and MHQ won't remember that this weapon is damaged on the MUL
-                            // file
-                            for (int i = 0; i < cf.getNumberOfCriticalSlots(loc); i++) {
-                                CriticalSlot slot1 = cf.getCritical(loc, i);
-                                if ((slot1 == null) || (slot1.getType() == CriticalSlot.TYPE_SYSTEM)) {
-                                    continue;
-                                }
-                                Mounted<?> mounted = slot1.getMount();
-                                if (mounted.equals(misc)) {
-                                    cf.hitAllCriticalSlots(loc, i);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    r = new Report(9152);
-                    r.subject = cf.getId();
-                    r.add(cf.getLocationName(loc));
-                    reports.add(r);
+                // A capital fighter, alone or in a squadron, loses only its own weapons (SO:AAR p.31)
+                if (aero.isCapitalFighter() && !(aero instanceof FighterSquadron)) {
+                    reports.add(CapitalFighterWeaponCritical.apply(game, aero, loc));
                     break;
                 }
                 r = new Report(9150);
@@ -26636,6 +26545,14 @@ public class TWGameManager extends AbstractGameManager {
         if (fighters.isEmpty() || fighterSquadron == null) {
             return;
         }
+        FighterSquadronRules.Refusal refusal = ServerLobbyHelper.checkSquadronFormation(game, fighters);
+        if (refusal != FighterSquadronRules.Refusal.NONE) {
+            LOGGER.warn("[SquadronForming] Refused squadron {} from connection {}: {} ({} units)",
+                  fighterSquadron.getDisplayName(), connectionId, refusal, fighters.size());
+            return;
+        }
+        LOGGER.debug("[SquadronForming] Forming squadron {} from {} fighters", fighterSquadron.getDisplayName(),
+              fighters.size());
 
         // Only assign an entity ID when the client hasn't.
         if (Entity.NONE == fighterSquadron.getId()) {

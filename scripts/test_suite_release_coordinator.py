@@ -33,8 +33,11 @@ class CoordinatorTests(unittest.TestCase):
             path = output / f"{product}-{version}.tar.gz"
             path.write_bytes(product.encode())
             archives[product] = str(path)
+        portraits = output / f"Portraits-{version}.zip"
+        portraits.write_bytes(b"pack")
         return {"status": "OFFLINE_NONPUBLISHING", "versionCandidate": version,
-                "productVersions": {p: version for p in release.REPOS}, "archives": archives}
+                "productVersions": {p: version for p in release.REPOS}, "archives": archives,
+                "portraits": str(portraits.resolve())}
 
     def prepare(self, channel="experimental", branch=None, rehearsal=False):
         return coordinator.prepare(channel, branch, rehearsal, self.root, self.state,
@@ -92,6 +95,19 @@ class CoordinatorTests(unittest.TestCase):
         self.state.mkdir()
         with self.assertRaisesRegex(release.UnsafeInventory, "already exists"):
             self.prepare()
+
+    def test_missing_or_changed_portraits_block_dry_run_and_publication(self):
+        self.prepare()
+        result = json.loads((self.state / "build_result.json").read_text())
+        pack = Path(result["portraits"])
+        pack.write_bytes(b"changed")
+        for publish in (False, True):
+            with self.assertRaisesRegex(release.UnsafeInventory, "sealed portrait pack"):
+                self.finish(publish)
+        pack.unlink()
+        with self.assertRaisesRegex(release.UnsafeInventory, "sealed portrait pack"):
+            self.finish(True)
+        self.assertEqual(self.published, [])
 
 
 if __name__ == "__main__":

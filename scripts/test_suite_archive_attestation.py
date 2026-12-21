@@ -48,6 +48,8 @@ class AttestationTests(unittest.TestCase):
                              self.props[product].items()) + "\n").encode()
         if entries is None:
             entries = [(root + "/suite-build.properties", payload)]
+            if product != "MegaMekLab":
+                entries.append((root + "/data/images/portraits/default.gif", b"default"))
             for jar in ("MegaMek.jar", "MegaMekLab.jar", "MekHQ.jar")[
                     :list(release.REPOS).index(product) + 1]:
                 for place in (("lib/",) if product == "MegaMekLab" and
@@ -63,6 +65,16 @@ class AttestationTests(unittest.TestCase):
     def write_all(self):
         for product in release.REPOS:
             self.write(product)
+
+    def test_pre_split_release_branch_outputs_block_publication_before_gradle(self):
+        self.write_all()
+        for product, path in (("MegaMek", "data/images/portraits/Male/pilot.png"),
+                              ("MekHQ", "data/storyarcs/young_wolves/data/images/portraits/Mel.jpg")):
+            with self.subTest(product=product):
+                self.write(product, extra=[(path, b"portrait")])
+                with self.assertRaisesRegex(release.UnsafeInventory, "portrait inventory"):
+                    self.run_fake()
+                self.write(product)
 
     def run_fake(self, *, portable=True):
         calls = []
@@ -169,7 +181,8 @@ class AttestationTests(unittest.TestCase):
         root = self.paths["MekHQ"].name.removesuffix(".tar.gz")
         props = self.props["MekHQ"]
         payload = ("\n".join(f"{key}={value}" for key, value in props.items()) + "\n").encode()
-        entries = [(root + "/suite-build.properties", payload)]
+        entries = [(root + "/suite-build.properties", payload),
+                   (root + "/data/images/portraits/default.gif", b"default")]
         for jar in ("MegaMek.jar", "MegaMekLab.jar", "MekHQ.jar"):
             data = b"different" if jar == "MegaMekLab.jar" else jar.encode()
             entries.extend((root + "/" + prefix + jar, data) for prefix in ("", "lib/"))

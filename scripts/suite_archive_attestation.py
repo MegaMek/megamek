@@ -17,6 +17,12 @@ def archive_identity(path, product, version, *, portable=True):
     try:
         props, files, _, lease = shared.scan(path, product, version, portable=portable)
         lease.cleanup()
+        # Core may still run an older producer and Gradle verifier from its release branch.
+        if portable:
+            portraits = {name for name in files if shared.portrait_path(name.lower())}
+            expected = set() if product == "MegaMekLab" else {shared.DEFAULT_PORTRAIT}
+            if portraits != expected:
+                raise UnsafeInventory(f"unexpected {product} portrait inventory; check release branch")
         jars = {name: bytes.fromhex(digest[0]) for name, digest in files.items()
                 if name in {jar for product_name in ("MegaMek", "MegaMekLab", "MekHQ")
                             for jar in (product_name + ".jar", "lib/" + product_name + ".jar")}}

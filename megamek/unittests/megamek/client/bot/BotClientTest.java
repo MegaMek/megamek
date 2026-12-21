@@ -32,8 +32,10 @@
  */
 package megamek.client.bot;
 
+import static megamek.testUtilities.MMTestUtilities.getEntityForUnitTesting;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -55,6 +57,7 @@ import megamek.common.event.player.GamePlayerChatEvent;
 import megamek.common.game.GameTurn;
 import megamek.common.moves.MovePath;
 import megamek.common.moves.MoveStep;
+import megamek.common.planetaryConditions.Wind;
 import megamek.common.turns.SpecificEntityTurn;
 import megamek.common.units.BipedMek;
 import megamek.common.units.Entity;
@@ -265,6 +268,20 @@ class BotClientTest {
         enemyPlayer.setTeam(2);
         bot.getGame().addPlayer(ENEMY_PLAYER_ID, enemyPlayer);
         return bot;
+    }
+
+    @Test
+    void botDoesNotRankLethalDeploymentHexes() {
+        RecordingBotClient bot = botOnAFlatBoard();
+        Entity tank = getEntityForUnitTesting("Bulldog Medium Tank", true);
+        assertNotNull(tank);
+        tank.setOwner(bot.getGame().getPlayer(BOT_PLAYER_ID));
+        tank.setStartingPos(Board.START_ANY);
+        bot.getGame().addEntity(tank);
+        bot.getGame().getPlanetaryConditions().setWind(Wind.TORNADO_F1_TO_F3);
+        assertFalse(bot.getStartingCoordsArray(tank).isEmpty());
+        bot.getGame().getPlanetaryConditions().setWind(Wind.TORNADO_F4);
+        assertTrue(bot.getStartingCoordsArray(tank).isEmpty());
     }
 
     private static Mek addMek(BotClient bot, int entityId, int ownerId) {

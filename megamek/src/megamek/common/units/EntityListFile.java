@@ -890,7 +890,7 @@ public class EntityListFile {
         Enumeration<Entity> devastation = client.getGame().getDevastatedEntities();
         while (devastation.hasMoreElements()) {
             Entity entity = devastation.nextElement();
-            if (entity.getOwner().isEnemyOf(localPlayer)) {
+            if (!entity.isRemovedByWind() && entity.getOwner().isEnemyOf(localPlayer)) {
                 Entity killer = client.getGame().getEntityFromAllSources(entity.getKillerId());
                 if (killer != null && !killer.getExternalIdAsString().equals("-1")) {
                     kills.put(entity.getDisplayName(), killer.getExternalIdAsString());
@@ -1022,6 +1022,14 @@ public class EntityListFile {
             output.write(String.valueOf(entity.getStartingAnySEy(false)));
             output.write("\" " + MULParser.ATTR_NEVER_DEPLOYED + "=\"");
             output.write(String.valueOf(entity.wasNeverDeployed()));
+            if (entity.isRemovedByWind()) {
+                output.write("\" " + MULParser.ATTR_REMOVED_BY_WIND + "=\"true");
+            }
+            if ((entity instanceof EjectedCrew crew)
+                  && !StringUtility.isNullOrBlank(crew.getOriginalRideExternalIdAsString())) {
+                output.write("\" " + MULParser.ATTR_ORIGINAL_RIDE + "=\"");
+                output.write(MMXMLUtility.escape(crew.getOriginalRideExternalIdAsString()));
+            }
             if (entity.isAero()) {
                 output.write("\" " + MULParser.ATTR_VELOCITY + "=\"");
                 output.write(((IAero) entity).getCurrentVelocity() + "");
@@ -1160,6 +1168,11 @@ public class EntityListFile {
             if (entity instanceof BattlefieldSupportAsset) {
                 output.write("\" " + MULParser.ATTR_ENTITY_FORM + "=\"");
                 output.write(MULParser.VALUE_BATTLEFIELD_SUPPORT_ASSET);
+            } else if (entity instanceof CombatVehicleEscapePod pod) {
+                output.write("\" " + MULParser.ATTR_ENTITY_FORM + "=\"");
+                output.write(MULParser.VALUE_VEHICLE_ESCAPE_POD);
+                output.write("\" " + MULParser.ATTR_CREW_INSIDE + "=\"" + pod.isCrewInside());
+                output.write("\" " + MULParser.ATTR_DAMAGE_TAKEN + "=\"" + pod.getCumulativeDamage());
             }
             // A Battlefield Support Asset also persists its current Destroy Check when damage has lowered it.
             if ((entity instanceof BattlefieldSupportAsset asset)
@@ -1423,6 +1436,12 @@ public class EntityListFile {
                 }
             }
 
+            // Initialize the escapees' original strength before location damage applies any casualties.
+            if (entity instanceof EjectedCrew crewEntity) {
+                output.write(indentStr(indentLvl + 1) + '<' + MULParser.ELE_ORIG_MEN + ' ' + MULParser.ATTR_NUMBER
+                      + "=\"" + crewEntity.getOInternal(ConvInfantry.LOC_INFANTRY) + "\"/>\n");
+            }
+
             // Add the locations of this entity (if any are needed).
             String loc = EntityListFile.getLocString(entity, indentLvl + 1);
             if (loc != null) {
@@ -1632,15 +1651,6 @@ public class EntityListFile {
                     }
                     output.write(indentStr(indentLvl + 1) + "</" + MULParser.ELE_ESCAPE_PASSENGERS + ">\n");
                 }
-                // Original number of men
-                output.write(indentStr(indentLvl + 1) +
-                      '<' +
-                      MULParser.ELE_ORIG_MEN +
-                      ' ' +
-                      MULParser.ATTR_NUMBER +
-                      "=\"" +
-                      eCrew.getOInternal(ConvInfantry.LOC_INFANTRY));
-                output.write("\"/>\n");
             }
 
             // Write out the mtf/blk/bfs file for the unit

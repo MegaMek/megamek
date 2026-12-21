@@ -1506,16 +1506,92 @@ public class TWGameManager extends AbstractGameManager {
         }
     }
 
+    /** Scenario placements bypass the deployment phase, but still have to survive their starting hex. */
+    void checkScenarioDeployments() {
+        for (Entity entity : game.getEntitiesVector()) {
+            if (isExposedToConditions(entity) && (entity.getTractor() == Entity.NONE)
+                  && game.hasBoardLocation(entity.getPosition(), entity.getBoardId())
+                  && (game.getPlanetaryConditions().whyDeploymentDoomed(entity, game, game.getBoard(entity),
+                        entity.getPosition(), entity.getElevation(), entity.isAssaultDropInProgress()) != null)) {
+                excludeFromDeployment(entity);
+            }
+        }
+    }
+
+    /** Remove impossible automatic entries before counting observers and allocating turns. */
+    void excludeImpossibleDeployments(GamePhase phase) {
+        for (Entity entity : game.getEntitiesVector()) {
+            if ((!entity.wasNeverDeployed() && !entity.isAero()) || !entity.shouldDeploy(game.getRoundCount())
+                  || entity.isTransported() || !game.hasEntity(entity.getId())) {
+                continue;
+            }
+            boolean automatic = phase.isDeployment() ? (entity.getOwner().isBot() || !entity.wasNeverDeployed())
+                  : Game.rulesManager.getRulesGame().canWalkOnThisRound(entity);
+            if (automatic && !DeploymentServerHelper.canSurviveDeployment(game, entity)) {
+                excludeFromDeployment(entity);
+            }
+        }
+    }
+
     /**
-     * Deploys eligible offboard entities.
+     * Automatic placements have no Remove button. Leaving a unit that can never enter in the live list would
+     * prevent a battlefield-control victory and offer the enemy an intact unit in scenario salvage. Passengers
+     * and trailers have no independent deployment turns, so remove them with their carrier, not as casualties.
      */
+    void excludeFromDeployment(Entity entity) {
+        LOGGER.info("[Deploy] Excluding {} due to lethal conditions", entity.getShortName());
+        sendServerChat(entity.getOwnerId(), Messages.getString("DeploymentDisplay.lethalConditionsExcluded",
+              entity.getShortName()));
+        // An aircraft that already flew off the map is not exposed, but its earlier sortie must still count.
+        if (!entity.isDeployed() && !entity.wasNeverDeployed() && entity.isAero()) {
+            removeShelteredPassengers(entity);
+            send(createRemoveEntityPacket(entity.getId(), IEntityRemovalConditions.REMOVE_IN_RETREAT));
+            game.removeEntity(entity.getId(), IEntityRemovalConditions.REMOVE_IN_RETREAT);
+            return;
+        }
+        removeDeploymentGroup(entity);
+    }
+
+    private void removeDeploymentGroup(Entity entity) {
+        Set<Entity> excluded = new LinkedHashSet<>();
+        collectDeploymentGroup(entity, excluded);
+        List<Integer> ids = excluded.stream().map(Entity::getId).toList();
+        Set<Entity> disconnected = ServerLobbyHelper.performC3Disconnect(game, excluded);
+        disconnected.removeAll(excluded);
+        disconnected.forEach(unit -> entityUpdate(unit.getId()));
+        send(createRemoveEntityPacket(ids, game.getForces().removeEntityFromForces(excluded),
+              IEntityRemovalConditions.REMOVE_NEVER_JOINED));
+        game.removeEntities(ids, IEntityRemovalConditions.REMOVE_NEVER_JOINED);
+    }
+
+    private void collectDeploymentGroup(Entity entity, Set<Entity> excluded) {
+        if ((entity == null) || !excluded.add(entity)) {
+            return;
+        }
+        for (Entity passenger : entity.getLoadedUnits()) {
+            collectDeploymentGroup(passenger, excluded);
+        }
+        for (int trailerId : entity.getAllTowedUnits()) {
+            collectDeploymentGroup(game.getEntity(trailerId), excluded);
+        }
+    }
+
+    /** Deploys eligible offboard entities. */
     void deployOffBoardEntities() {
         deploymentProcessor.followTractorsOffBoard();
 
         // place off board entities actually off-board
         for (Entity entity : game.getEntitiesVector()) {
-            if (entity.isOffBoard() && !entity.isDeployed()) {
-                entity.deployOffBoard(game.getRoundCount());
+            if (entity.shouldOffBoardDeploy(game.getRoundCount()) && !entity.isTransported()
+                  && game.hasEntity(entity.getId())) {
+                Entity tractor = game.getEntity(entity.getTractor());
+                Entity deploying = (tractor == null) ? entity : tractor;
+                if (game.getPlanetaryConditions().whyDeploymentDoomed(deploying, game, game.getBoard(), null,
+                      0, false) == null) {
+                    entity.deployOffBoard(game.getRoundCount());
+                } else if (deploying.wasNeverDeployed()) {
+                    excludeFromDeployment(deploying);
+                }
             }
         }
     }
@@ -4622,7 +4698,14 @@ public class TWGameManager extends AbstractGameManager {
                 return;
             }
 
-            // looks like mostly everything's okay
+            // A weather change after turn allocation can leave a walk-on with no legal placement to retry.
+            if (!entity.isDeployed() && (entity.wasNeverDeployed() || entity.isAero())
+                  && !DeploymentServerHelper.canSurviveDeployment(game, entity)) {
+                excludeFromDeployment(entity);
+                endCurrentTurn(entity);
+                return;
+            }
+
             Coords positionBeforeMovement = entity.getPosition();
             MovePathHandler handler = new MovePathHandler(this, entity, movePath, losCache);
             handler.processMovement();
@@ -18036,24 +18119,39 @@ public class TWGameManager extends AbstractGameManager {
         }
     }
 
-    /**
-     * Check to see if anyone dies due to being in certain planetary conditions.
-     */
+    // Don't turn a prior combat loss into a total loss, or kill reserves awaiting their deployment round.
+    private boolean isExposedToConditions(Entity entity) {
+        return entity.isDeployed() && !entity.isDoomed() && !entity.isDestroyed()
+              && !((entity instanceof MekWarrior pilot) && (pilot.getPickedUpById() != Entity.NONE))
+              && !entity.isTransported() && (entity.getPosition() != null);
+    }
+
+    private boolean cannotSurviveAtmosphere(Entity entity) {
+        return !entity.isOffBoard() && game.isOnAtmosphericMap(entity)
+              && entity.doomedInAtmosphere() && (entity.getAltitude() == 0);
+    }
+
+    private boolean cannotSurviveSpace(Entity entity) {
+        return !entity.isOffBoard() && entity.isSpaceborne() && entity.doomedInSpace();
+    }
+
     void checkForConditionDeath() {
-        Report r;
+        PlanetaryConditions conditions = game.getPlanetaryConditions();
         for (Entity entity : game.inGameTWEntities()) {
-            if ((entity.getPosition() == null) && !entity.isOffBoard() || (entity.getTransportId() != Entity.NONE)) {
-                // Ignore transported units, and units that don't have a position for some unknown reason
+            if (!isExposedToConditions(entity)) {
                 continue;
             }
-            String reason = game.getPlanetaryConditions().whyDoomed(entity, game);
+            String reason = conditions.whyDoomedApartFromWind(entity, game);
             if (reason != null) {
-                r = new Report(6015);
-                r.subject = entity.getId();
-                r.addDesc(entity);
-                r.add(reason);
-                addReport(r);
-                addReport(destroyEntity(entity, reason, true, true));
+                addReport(new Report(6015).subject(entity.getId()).addDesc(entity).add(reason));
+                addReport(destroyEntity(entity, reason, true, false));
+                continue;
+            }
+            String wind = conditions.whyProhibitedByWind(entity);
+            if ((wind != null) && !cannotSurviveAtmosphere(entity) && !cannotSurviveSpace(entity)) {
+                // TO:AR p.55: remove it from play, but leave survival to the campaign GM.
+                entity.setRemovedByWind(true);
+                addReport(destroyEntity(entity, wind, true, false));
             }
         }
     }
@@ -18063,13 +18161,9 @@ public class TWGameManager extends AbstractGameManager {
      */
     void checkForAtmosphereDeath() {
         for (Entity entity : game.inGameTWEntities()) {
-            if ((entity.getPosition() == null) || entity.isOffBoard() || !game.isOnAtmosphericMap(entity)) {
-                // If it's not on the board - aboard something else, for example...
-                continue;
-            }
-            if (entity.doomedInAtmosphere() && (entity.getAltitude() == 0)) {
+            if (isExposedToConditions(entity) && cannotSurviveAtmosphere(entity)) {
                 addReport(new Report(6016).subject(entity.getId()).addDesc(entity));
-                addReport(destroyEntity(entity, "being in atmosphere where it can't survive", true, true));
+                addReport(destroyEntity(entity, "being in atmosphere where it can't survive", true, false));
             }
         }
     }
@@ -18144,18 +18238,10 @@ public class TWGameManager extends AbstractGameManager {
      * Check to see if anyone dies due to being in space.
      */
     void checkForSpaceDeath() {
-        Report r;
         for (Entity entity : game.inGameTWEntities()) {
-            if ((entity.getPosition() == null) || entity.isOffBoard() || !entity.isSpaceborne()) {
-                // If it's not on the board - aboard something else, for example...
-                continue;
-            }
-            if (entity.doomedInSpace()) {
-                r = new Report(6017);
-                r.subject = entity.getId();
-                r.addDesc(entity);
-                addReport(r);
-                addReport(destroyEntity(entity, "being in space where it can't survive", true, true));
+            if (isExposedToConditions(entity) && cannotSurviveSpace(entity)) {
+                addReport(new Report(6017).subject(entity.getId()).addDesc(entity));
+                addReport(destroyEntity(entity, "being in space where it can't survive", true, false));
             }
         }
     }
@@ -23848,7 +23934,7 @@ public class TWGameManager extends AbstractGameManager {
 
         // Destroy the entity, unless it's already destroyed.
         if (!entity.isDoomed() && !entity.isDestroyed()) {
-            r = new Report(6365);
+            r = new Report(entity.isRemovedByWind() ? 6018 : 6365);
             r.subject = entity.getId();
             r.addDesc(entity);
             r.add(reason);
@@ -23866,8 +23952,11 @@ public class TWGameManager extends AbstractGameManager {
                 }
             }
 
-            // Handle all held, riding, carried, and enclosed units together.
-            destroyTransportedUnits(entity, condition, survivable, vDesc);
+            if (entity.isRemovedByWind()) {
+                removeShelteredPassengers(entity);
+            } else {
+                destroyTransportedUnits(entity, condition, survivable, vDesc);
+            }
 
             // Handle transporting unit.
             if (Entity.NONE != entity.getTransportId()) {
@@ -23931,7 +24020,9 @@ public class TWGameManager extends AbstractGameManager {
                     // Swarming infantry shouldn't take damage when their target dies
                     // http://bg.battletech.com/forums/total-warfare/swarming-question
                     // unless it is a VTOL or WiGE destroyed in the air (TW p.222, errata v12.0)
-                    vDesc.addAll(new SwarmShakeOffHandler(this).damageSwarmerOfDestroyedUnit(entity, swarmer));
+                    if (!entity.isRemovedByWind()) {
+                        vDesc.addAll(new SwarmShakeOffHandler(this).damageSwarmerOfDestroyedUnit(entity, swarmer));
+                    }
                     entityUpdate(swarmerId);
                 }
             }
@@ -23966,6 +24057,12 @@ public class TWGameManager extends AbstractGameManager {
             ServerHelper.clearBloodStalkers(game, entity.getId(), this);
         }
 
+        // A wind removal is not a crash. Don't leave wreckage or spill cargo on the battlefield.
+        if (entity.isRemovedByWind()) {
+            entityUpdate(entity.getId());
+            return vDesc;
+        }
+
         // if using battlefield wreckage rules, then the destruction of this unit might convert the hex to rough
         Coords curPos = entity.getPosition();
         Hex entityHex = game.getHexOf(entity);
@@ -23993,6 +24090,27 @@ public class TWGameManager extends AbstractGameManager {
         entityUpdate(entity.getId());
 
         return vDesc;
+    }
+
+    /** Protected occupants leave with the carrier, without a crash roll or an independent wind loss. */
+    private void removeShelteredPassengers(Entity carrier) {
+        List<Entity> passengers = new ArrayList<>(carrier.getLoadedUnits());
+        for (int id : carrier.getPickedUpMekWarriors()) {
+            Entity pilot = game.getEntity(id);
+            if (pilot != null) {
+                passengers.add(pilot);
+            }
+        }
+        for (Entity passenger : passengers) {
+            if (!game.hasEntity(passenger.getId()) || passenger.isDoomed() || passenger.isDestroyed()) {
+                continue;
+            }
+            int condition = passenger.isCaptured() ? IEntityRemovalConditions.REMOVE_CAPTURED
+                  : IEntityRemovalConditions.REMOVE_IN_RETREAT;
+            game.removeEntity(passenger.getId(), condition);
+            send(createRemoveEntityPacket(passenger.getId(), condition));
+            removeShelteredPassengers(passenger);
+        }
     }
 
     /**
@@ -27593,6 +27711,25 @@ public class TWGameManager extends AbstractGameManager {
     private void receiveEntityDelete(Packet packet, int connectionId) throws InvalidPacketDataException {
         List<Integer> ids = packet.getIntList(0);
 
+        // Only the carrier has a turn. Deleting its passengers or trailers with separate client requests would
+        // spend the next units' turns, and looking up the next unit on the client can even delete its passengers.
+        if (game.getPhase().isDeployment() && (ids.size() == 1)) {
+            Entity unit = game.getEntity(ids.getFirst());
+            if ((unit != null) && (unit.getOwnerId() == connectionId) && !unit.isDeployed()) {
+                if (unit.isAero() && !unit.wasNeverDeployed()
+                      && !DeploymentServerHelper.canSurviveDeployment(game, unit)) {
+                    excludeFromDeployment(unit);
+                    endCurrentTurn(unit);
+                    return;
+                }
+                if (!unit.getLoadedUnits().isEmpty() || !unit.getAllTowedUnits().isEmpty()) {
+                    removeDeploymentGroup(unit);
+                    endCurrentTurn(unit);
+                    return;
+                }
+            }
+        }
+
         Set<Entity> delEntities = new HashSet<>();
         ids.stream().map(id -> game.getEntity(id)).forEach(delEntities::add);
 
@@ -31047,6 +31184,8 @@ public class TWGameManager extends AbstractGameManager {
 
         // Create EjectedCrew infantry unit
         EjectedCrew infantry = new EjectedCrew(crew, pod.getOwner(), game);
+        infantry.setOriginalRideId(pod.getOriginalRideId());
+        infantry.setOriginalRideExternalId(pod.getOriginalRideExternalIdAsString());
         infantry.setDeployed(true);
         infantry.setId(game.getNextEntityId());
         infantry.setPosition(podPosition);

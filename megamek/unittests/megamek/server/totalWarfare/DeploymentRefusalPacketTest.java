@@ -32,39 +32,70 @@
  */
 package megamek.server.totalWarfare;
 
+import static megamek.testUtilities.MMTestUtilities.getEntityForUnitTesting;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 
+import megamek.client.Client;
 import megamek.common.GameBoardTestCase;
+import megamek.common.OffBoardDirection;
 import megamek.common.Player;
 import megamek.common.board.Board;
+import megamek.common.board.BoardType;
 import megamek.common.board.Coords;
 import megamek.common.enums.GamePhase;
 import megamek.common.enums.MoveStepType;
+import megamek.common.event.GameVictoryEvent;
 import megamek.common.game.Game;
+import megamek.common.interfaces.IEntityRemovalConditions;
+import megamek.common.loaders.MULParser;
 import megamek.common.moves.MovePath;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.Packet;
+import megamek.common.planetaryConditions.Atmosphere;
+import megamek.common.planetaryConditions.AtmosphericTaint;
+import megamek.common.planetaryConditions.Wind;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
 import megamek.common.turns.SpecificEntityTurn;
+import megamek.common.units.AeroSpaceFighter;
 import megamek.common.units.BipedMek;
+import megamek.common.units.CombatVehicleEscapePod;
+import megamek.common.units.ConvInfantry;
 import megamek.common.units.Crew;
 import megamek.common.units.CrewType;
+import megamek.common.units.EjectedCrew;
+import megamek.common.units.Entity;
+import megamek.common.units.EntityListFile;
 import megamek.common.units.EntityMovementMode;
+import megamek.common.units.InfantryCompartment;
 import megamek.common.units.Mek;
+import megamek.common.units.MekWarrior;
 import megamek.common.units.Tank;
 import megamek.server.Server;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
@@ -82,6 +113,7 @@ class DeploymentRefusalPacketTest extends GameBoardTestCase {
     private static final int DEPLOYING_MEK_ID = 10;
     private static final int BLOCKING_MEK_ID = 11;
     private static final int TRAILER_ID = 12;
+    private static final Coords OPEN_HEX = new Coords(1, 1);
 
     private MockedStatic<Server> mockedServer;
     private Server server;
@@ -99,6 +131,12 @@ class DeploymentRefusalPacketTest extends GameBoardTestCase {
         }
         boardText.append("end");
         initializeBoard(BOARD_NAME, boardText.toString());
+        initializeBoard("DEPLOYMENT_SHELTER", """
+              size 1 3
+              hex 0101 0 "bldg_elev:2;building:2;bldg_cf:100;bldg_basement_type:1" ""
+              hex 0102 0 "" ""
+              hex 0103 0 "bldg_elev:1;building:5;bldg_cf:120;bldg_basement_type:1" ""
+              end""");
     }
 
     @BeforeEach
@@ -201,6 +239,434 @@ class DeploymentRefusalPacketTest extends GameBoardTestCase {
             }
         }
         return sawTurnPacket;
+    }
+
+    private void deployBeforeMek(Entity unit, int owner) {
+        unit.setId(game.getNextEntityId());
+        unit.setOwner(game.getPlayer(owner));
+        unit.setStartingPos(Board.START_ANY);
+        game.addEntity(unit);
+        game.setTurnVector(List.of(new SpecificEntityTurn(owner, unit.getId()),
+              new SpecificEntityTurn(PLAYER_ID, DEPLOYING_MEK_ID)));
+        game.setTurnIndex(0, owner);
+    }
+
+    private Tank bulldog(int owner) {
+        Tank tank = assertInstanceOf(Tank.class, getEntityForUnitTesting("Bulldog Medium Tank", true));
+        deployBeforeMek(tank, owner);
+        return tank;
+    }
+
+    private void deploy(Entity unit, Coords coords, int elevation) {
+        gameManager.handlePacket(unit.getOwnerId(), new Packet(PacketCommand.ENTITY_DEPLOY, unit.getId(),
+              coords, 0, 0, elevation, 0, false));
+    }
+
+    @Test
+    void lethalDeploymentReturnsTheTurnAndRemovalLetsTheNextUnitPlay() {
+        Tank tank = bulldog(PLAYER_ID);
+        game.getPlanetaryConditions().setWind(Wind.TORNADO_F4);
+        deploy(tank, OPEN_HEX, 0);
+        assertFalse(tank.isDeployed());
+        assertNull(tank.getPosition());
+        assertTrue(handsTheTurnBack(packetsSentToThePlayer()));
+        assertEquals(0, game.getTurnIndex());
+
+        gameManager.handlePacket(PLAYER_ID, new Packet(PacketCommand.ENTITY_REMOVE, List.of(tank.getId())));
+        assertEquals(IEntityRemovalConditions.REMOVE_NEVER_JOINED, tank.getRemovalCondition());
+        assertTrue(game.getTurn().isValidEntity(deployingMek, game));
+    }
+
+    @Test
+    void removingAnImpossibleTrainCostsOnlyItsOwnDeploymentTurn() {
+        hitchTrailer();
+        Mek next = addMek(game.getNextEntityId(), PLAYER_ID, "Next");
+        game.setTurnVector(List.of(new SpecificEntityTurn(PLAYER_ID, DEPLOYING_MEK_ID),
+              new SpecificEntityTurn(PLAYER_ID, next.getId())));
+        game.setTurnIndex(0, PLAYER_ID);
+        game.getPlanetaryConditions().setWind(Wind.TORNADO_F4);
+        assertFalse(DeploymentServerHelper.canSurviveDeployment(game, deployingMek));
+        gameManager.handlePacket(PLAYER_ID, new Packet(PacketCommand.ENTITY_REMOVE, List.of(DEPLOYING_MEK_ID)));
+        assertNull(game.getEntity(TRAILER_ID));
+        assertNull(game.getEntity(DEPLOYING_MEK_ID));
+        assertTrue(game.getTurn().isValidEntity(next, game));
+    }
+
+    @Test
+    void impossibleBotDeploymentExcludesCargoButNotLaterReinforcements() {
+        game.setRoundCount(1);
+        game.getPlayer(ENEMY_ID).setBot(true);
+        Tank carrier = bulldog(ENEMY_ID);
+        carrier.addTransporter(new InfantryCompartment(20));
+        ConvInfantry passenger = new ConvInfantry();
+        passenger.setMovementMode(EntityMovementMode.INF_LEG);
+        deployBeforeMek(passenger, ENEMY_ID);
+        carrier.load(passenger, false);
+        passenger.setTransportId(carrier.getId());
+        Tank reserve = bulldog(ENEMY_ID);
+        reserve.setDeployRound(2);
+        game.getPlanetaryConditions().setWind(Wind.TORNADO_F4);
+        gameManager.excludeImpossibleDeployments(GamePhase.DEPLOYMENT);
+        GameVictoryEvent result = new GameVictoryEvent(this, game);
+        assertNull(result.getEntity(carrier.getId()));
+        assertNull(result.getEntity(passenger.getId()));
+        assertEquals(reserve, game.getEntity(reserve.getId()));
+        assertEquals(deployingMek, game.getEntity(DEPLOYING_MEK_ID));
+    }
+
+    @Test
+    void fighterUnableToReturnKeepsItsEarlierSortieInTheResults() {
+        AeroSpaceFighter fighter = new AeroSpaceFighter();
+        deployBeforeMek(fighter, ENEMY_ID);
+        fighter.setDeployed(true);
+        fighter.setPosition(OPEN_HEX);
+        fighter.setFlyingOff(OffBoardDirection.NORTH);
+        fighter.setDeployRound(2);
+        gameManager.processFlyingOff(fighter);
+        game.getPlanetaryConditions().setWind(Wind.TORNADO_F4);
+        game.setRoundCount(2);
+        gameManager.excludeImpossibleDeployments(GamePhase.DEPLOYMENT);
+        assertNull(game.getEntity(fighter.getId()));
+        assertFalse(fighter.isRemovedByWind());
+        GameVictoryEvent result = new GameVictoryEvent(this, game);
+        assertEquals(List.of(fighter), Collections.list(result.getRetreatedEntities()));
+    }
+
+    @Test
+    void lethalWalkOnIsExcludedBeforeAllocatingMovementTurns() {
+        RulesManager original = Game.rulesManager;
+        try {
+            Game.rulesManager = new TWRulesManager();
+            Game.rulesManager.getRulesGame().setWalkOnDeployment(true);
+            game.setRoundCount(1);
+            game.setPhase(GamePhase.MOVEMENT);
+            Tank tank = bulldog(ENEMY_ID);
+            tank.setStartingPos(Board.START_N);
+            assertTrue(Game.rulesManager.getRulesGame().canWalkOnThisRound(tank));
+            game.getPlanetaryConditions().setWind(Wind.TORNADO_F4);
+            gameManager.excludeImpossibleDeployments(GamePhase.MOVEMENT);
+            assertNull(new GameVictoryEvent(this, game).getEntity(tank.getId()));
+            assertEquals(blockingMek, game.getEntity(BLOCKING_MEK_ID));
+        } finally {
+            Game.rulesManager = original;
+        }
+    }
+
+    @Test
+    void lethalScenarioPlacementsNeverEnterTheResults() {
+        Tank tank = bulldog(ENEMY_ID);
+        tank.setPosition(OPEN_HEX);
+        tank.setDeployed(true);
+        game.getPlanetaryConditions().setWind(Wind.TORNADO_F4);
+        gameManager.checkScenarioDeployments();
+        assertEquals(IEntityRemovalConditions.REMOVE_NEVER_JOINED, tank.getRemovalCondition());
+        assertFalse(tank.isRemovedByWind());
+        assertNull(new GameVictoryEvent(this, game).getEntity(tank.getId()));
+        assertEquals(blockingMek, game.getEntity(BLOCKING_MEK_ID));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { PLAYER_ID, ENEMY_ID })
+    void changingWindDevastatesAnIntactTankInTheScenarioResult(int owner) {
+        Tank tank = bulldog(owner);
+        int armor = tank.getTotalArmor();
+        int internal = tank.getTotalInternal();
+        game.getPlanetaryConditions().setWind(Wind.TORNADO_F1_TO_F3);
+        deploy(tank, OPEN_HEX, 0);
+        assertTrue(tank.isDeployed());
+        gameManager.checkForConditionDeath();
+        assertFalse(tank.isDoomed());
+
+        game.getPlanetaryConditions().setWind(Wind.TORNADO_F4);
+        gameManager.checkForConditionDeath();
+        gameManager.resetEntityPhase(GamePhase.MOVEMENT);
+        GameVictoryEvent result = new GameVictoryEvent(this, game);
+        assertTrue(tank.isDestroyed());
+        assertFalse(tank.isSalvage());
+        assertFalse(tank.getCrew().isDead());
+        assertEquals(armor, tank.getTotalArmor());
+        assertEquals(internal, tank.getTotalInternal());
+        assertEquals(IEntityRemovalConditions.REMOVE_DEVASTATED, tank.getRemovalCondition());
+        assertEquals(List.of(tank), Collections.list(result.getDevastatedEntities()));
+        assertTrue(result.getEntity(tank.getId()).isRemovedByWind());
+        assertFalse(result.getGraveyardEntities().hasMoreElements());
+        assertFalse(result.getRetreatedEntities().hasMoreElements());
+        assertTrue(game.getWreckedEntities().hasMoreElements());
+        assertFalse(blockingMek.isDoomed());
+    }
+
+    private MULParser saveAndReloadVictory(Path file) throws Exception {
+        // The fixture Meks have no unit files to reload.
+        game.removeEntities(List.of(DEPLOYING_MEK_ID, BLOCKING_MEK_ID), IEntityRemovalConditions.REMOVE_NEVER_JOINED);
+        Client client = mock(Client.class);
+        when(client.getGame()).thenReturn(game);
+        when(client.playerExists(PLAYER_ID)).thenReturn(true);
+        EntityListFile.saveTo(file.toFile(), client, game.getPlayer(PLAYER_ID));
+        return new MULParser(file.toFile(), null);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void victoryMulDistinguishesWindRemovalFromCombatDevastation(boolean wind, @TempDir Path tempDir) throws Exception {
+        Tank tank = bulldog(ENEMY_ID);
+        tank.setPosition(OPEN_HEX);
+        tank.setDeployed(true);
+        tank.setArmor(tank.getArmor(Tank.LOC_FRONT) - 4, Tank.LOC_FRONT);
+        tank.getCrew().setHits(1, 0);
+        if (!wind) {
+            gameManager.destroyEntity(tank, "combat damage", true, false);
+        }
+        game.getPlanetaryConditions().setWind(Wind.TORNADO_F4);
+        gameManager.checkForConditionDeath();
+        gameManager.resetEntityPhase(GamePhase.MOVEMENT);
+        assertEquals(IEntityRemovalConditions.REMOVE_DEVASTATED, tank.getRemovalCondition());
+        assertEquals(wind, tank.isRemovedByWind());
+
+        Path file = tempDir.resolve("victory.mul");
+        MULParser reloaded = saveAndReloadVictory(file);
+        assertEquals(wind, Files.readString(file).contains(MULParser.ATTR_REMOVED_BY_WIND));
+        assertEquals(wind, reloaded.getKills().isEmpty());
+        assertEquals(1, reloaded.getDevastated().size());
+        Entity wreck = reloaded.getDevastated().getFirst();
+        assertEquals(wind, wreck.isRemovedByWind());
+        assertEquals(tank.getOArmor(Tank.LOC_FRONT) - 4, wreck.getArmor(Tank.LOC_FRONT));
+        assertFalse(wreck.getCrew().isDead());
+        assertFalse(wreck.getCrew().isEjected());
+        assertEquals(1, wreck.getCrew().getHits());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void escapedCrewFacesTheWindSeparatelyFromItsVehicle(boolean inPod, @TempDir Path tempDir) throws Exception {
+        Tank tank = bulldog(PLAYER_ID);
+        tank.setPosition(OPEN_HEX);
+        tank.setDeployed(true);
+        tank.setExternalIdAsString(UUID.randomUUID().toString());
+        tank.getCrew().setExternalIdAsString(UUID.randomUUID().toString(), 0);
+        EjectedCrew crew = inPod ? new CombatVehicleEscapePod(tank, TARGET_HEX) : new EjectedCrew(tank);
+        if (crew instanceof CombatVehicleEscapePod pod) {
+            pod.applyDamage(2);
+        }
+        crew.initializeInternal(4, ConvInfantry.LOC_INFANTRY);
+        crew.setInternal(3, ConvInfantry.LOC_INFANTRY);
+        tank.getCrew().setEjected(true);
+        crew.setId(game.getNextEntityId());
+        crew.setPosition(TARGET_HEX);
+        crew.setDeployed(true);
+        game.addEntity(crew);
+        gameManager.destroyEntity(tank, "abandoned", true, true);
+        game.getPlanetaryConditions().setWind(Wind.STORM);
+        gameManager.checkForConditionDeath();
+        assertEquals(!inPod, crew.isRemovedByWind());
+        assertEquals(!inPod, crew.isDoomed());
+        game.getPlanetaryConditions().setWind(Wind.TORNADO_F4);
+        gameManager.checkForConditionDeath();
+        gameManager.resetEntityPhase(GamePhase.MOVEMENT);
+        assertTrue(crew.isRemovedByWind());
+        assertFalse(tank.isRemovedByWind());
+        assertFalse(tank.getCrew().isDead());
+
+        MULParser result = saveAndReloadVictory(tempDir.resolve("escape.mul"));
+        assertEquals(1, result.getDevastated().size());
+        EjectedCrew escapee = assertInstanceOf(EjectedCrew.class, result.getDevastated().getFirst());
+        assertEquals(inPod, escapee instanceof CombatVehicleEscapePod);
+        if (escapee instanceof CombatVehicleEscapePod pod) {
+            assertTrue(pod.isCrewInside());
+            assertEquals(2, pod.getCumulativeDamage());
+        }
+        assertEquals(3, escapee.getInternal(ConvInfantry.LOC_INFANTRY));
+        assertTrue(escapee.isRemovedByWind());
+        assertEquals(tank.getExternalIdAsString(), escapee.getOriginalRideExternalIdAsString());
+        assertEquals(tank.getCrew().getExternalIdAsString(), escapee.getCrew().getExternalIdAsString());
+        assertTrue(escapee.getCrew().isEjected());
+        assertTrue(result.getSalvage().getFirst().getCrew().isEjected());
+    }
+
+    @Test
+    void exitingThePodExposesOnlyTheCrewToTheStorm(@TempDir Path tempDir) throws Exception {
+        Tank tank = bulldog(PLAYER_ID);
+        tank.setExternalIdAsString(UUID.randomUUID().toString());
+        tank.getCrew().setEjected(true);
+        CombatVehicleEscapePod pod = new CombatVehicleEscapePod(tank, OPEN_HEX);
+        pod.setId(game.getNextEntityId());
+        pod.setDeployed(true);
+        game.addEntity(pod);
+        gameManager.destroyEntity(tank, "abandoned", true, true);
+        gameManager.exitEscapePod(pod);
+        game.getPlanetaryConditions().setWind(Wind.STORM);
+        gameManager.checkForConditionDeath();
+        gameManager.resetEntityPhase(GamePhase.MOVEMENT);
+
+        MULParser result = saveAndReloadVictory(tempDir.resolve("exit.mul"));
+        assertEquals(2, result.getDevastated().size());
+        for (Entity entity : result.getDevastated()) {
+            EjectedCrew crew = assertInstanceOf(EjectedCrew.class, entity);
+            assertEquals(tank.getExternalIdAsString(), crew.getOriginalRideExternalIdAsString());
+            if (crew instanceof CombatVehicleEscapePod emptyPod) {
+                assertFalse(emptyPod.isCrewInside());
+                assertFalse(emptyPod.isRemovedByWind());
+            } else {
+                assertTrue(crew.isRemovedByWind());
+            }
+        }
+    }
+
+    @Test
+    void shelteredOccupantsLeaveWithTheCarrierWithoutACrashOrWindLoss() {
+        Tank carrier = bulldog(PLAYER_ID);
+        carrier.setPosition(OPEN_HEX);
+        carrier.setDeployed(true);
+        carrier.addTransporter(new InfantryCompartment(20));
+        ConvInfantry passenger = new ConvInfantry();
+        passenger.setMovementMode(EntityMovementMode.INF_LEG);
+        deployBeforeMek(passenger, PLAYER_ID);
+        carrier.load(passenger, false);
+        passenger.setTransportId(carrier.getId());
+        MekWarrior pilot = new MekWarrior(deployingMek);
+        pilot.setId(game.getNextEntityId());
+        pilot.setPosition(OPEN_HEX);
+        pilot.setDeployed(true);
+        game.addEntity(pilot);
+        carrier.pickUp(pilot);
+        pilot.setPickedUpById(carrier.getId());
+        game.getPlanetaryConditions().setWind(Wind.TORNADO_F4);
+        gameManager.checkForConditionDeath();
+        gameManager.resetEntityPhase(GamePhase.MOVEMENT);
+        GameVictoryEvent result = new GameVictoryEvent(this, game);
+        assertEquals(List.of(carrier), Collections.list(result.getDevastatedEntities()));
+        assertTrue(carrier.isRemovedByWind());
+        for (Entity occupant : List.of(passenger, pilot)) {
+            assertFalse(occupant.isRemovedByWind());
+            assertFalse(occupant.isDestroyed());
+            assertFalse(occupant.getCrew().isDead());
+            assertEquals(IEntityRemovalConditions.REMOVE_IN_RETREAT, occupant.getRemovalCondition());
+        }
+    }
+
+    @Test
+    void recoveredUnitDoesNotCarryAWindLossIntoAnotherBattle() {
+        Tank tank = bulldog(PLAYER_ID);
+        tank.setPosition(OPEN_HEX);
+        tank.setDeployed(true);
+        game.getPlanetaryConditions().setWind(Wind.TORNADO_F4);
+        gameManager.checkForConditionDeath();
+        assertTrue(tank.isRemovedByWind());
+
+        tank.clearGameState();
+        assertFalse(tank.isRemovedByWind());
+        assertTrue(tank.isSalvage());
+        assertEquals(IEntityRemovalConditions.REMOVE_UNKNOWN, tank.getRemovalCondition());
+    }
+
+    @Test
+    void windChangeAfterTurnAllocationSkipsOnlyTheLethalWalkOn() {
+        Tank tank = bulldog(PLAYER_ID);
+        game.setPhase(GamePhase.MOVEMENT);
+        tank.setPosition(OPEN_HEX);
+        MovePath path = new MovePath(game, tank);
+        path.addStep(MoveStepType.DEPLOY);
+        tank.setPosition(null);
+        game.getPlanetaryConditions().setWind(Wind.TORNADO_F4);
+        gameManager.handlePacket(PLAYER_ID, new Packet(PacketCommand.ENTITY_MOVE, tank.getId(), path));
+        assertNull(tank.getPosition());
+        assertFalse(tank.isDeployed());
+        assertEquals(IEntityRemovalConditions.REMOVE_NEVER_JOINED, tank.getRemovalCondition());
+        assertNull(new GameVictoryEvent(this, game).getEntity(tank.getId()));
+        assertEquals(1, game.getTurnIndex());
+        assertTrue(game.getTurn().isValidEntity(deployingMek, game));
+    }
+
+    @Test
+    void extremeHeatChecksTheRequestedFloorNotTheUndeployedPosition() {
+        game.setBoard(0, getBoard("DEPLOYMENT_SHELTER"));
+        ConvInfantry infantry = new ConvInfantry();
+        infantry.setMovementMode(EntityMovementMode.INF_LEG);
+        deployBeforeMek(infantry, PLAYER_ID);
+        game.getPlanetaryConditions().setTemperature(60);
+        assertTrue(DeploymentServerHelper.canSurviveDeployment(game, infantry));
+        Coords shelter = new Coords(0, 0);
+        deploy(infantry, new Coords(0, 2), 0);
+        assertFalse(infantry.isDeployed());
+        gameManager.handlePacket(PLAYER_ID, new Packet(PacketCommand.ENTITY_DEPLOY, infantry.getId(),
+              shelter, 0, 0, 0, 0, true));
+        assertFalse(infantry.isDeployed());
+        deploy(infantry, shelter, 2);
+        assertFalse(infantry.isDeployed());
+        deploy(infantry, shelter, 0);
+        assertTrue(infantry.isDeployed());
+        gameManager.checkForConditionDeath();
+        assertFalse(infantry.isDoomed());
+        game.getPlanetaryConditions().setWind(Wind.STORM);
+        gameManager.checkForConditionDeath();
+        assertTrue(infantry.isDoomed());
+        assertFalse(infantry.isSalvage());
+    }
+
+    @Test
+    void offBoardReservesAreNotExposedUntilTheyDeploy() {
+        Tank tank = bulldog(PLAYER_ID);
+        tank.setOffBoard(17, OffBoardDirection.NORTH);
+        game.setRoundCount(1);
+        game.getPlanetaryConditions().setAtmosphere(Atmosphere.VACUUM);
+        gameManager.deployOffBoardEntities();
+        gameManager.checkForConditionDeath();
+        assertFalse(tank.isDeployed());
+        assertFalse(tank.isDoomed());
+        assertNull(game.getEntity(tank.getId()));
+        game.getPlanetaryConditions().setAtmosphere(Atmosphere.STANDARD);
+        tank = bulldog(PLAYER_ID);
+        tank.setOffBoard(17, OffBoardDirection.NORTH);
+        gameManager.deployOffBoardEntities();
+        assertTrue(tank.isDeployed());
+        game.getPlanetaryConditions().setAtmosphericTaint(AtmosphericTaint.TOXIC_POISON);
+        game.getPlanetaryConditions().setWind(Wind.TORNADO_F4);
+        gameManager.checkForConditionDeath();
+        assertTrue(tank.isDoomed());
+        assertFalse(tank.isSalvage());
+        assertFalse(tank.isRemovedByWind());
+    }
+
+    @Test
+    void passengersAndPriorCombatLossesAreNotDevastated() {
+        Tank passenger = bulldog(PLAYER_ID);
+        passenger.setTransportId(blockingMek.getId());
+        passenger.setDeployed(true);
+        passenger.setPosition(TARGET_HEX);
+        Tank wreck = bulldog(ENEMY_ID);
+        wreck.setPosition(OPEN_HEX);
+        wreck.setDeployed(true);
+        gameManager.destroyEntity(wreck, "combat damage", true, true);
+        game.getPlanetaryConditions().setWind(Wind.TORNADO_F4);
+        gameManager.checkForConditionDeath();
+        assertFalse(passenger.isDoomed());
+        assertTrue(wreck.isSalvage());
+        assertFalse(wreck.isRemovedByWind());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BoardType.class, names = { "SKY", "FAR_SPACE" })
+    void incompatibleBoardsRejectDeploymentAndDevastateExposedUnits(BoardType boardType) {
+        Tank tank = bulldog(PLAYER_ID);
+        Board board = getBoard("DEPLOYMENT_SHELTER");
+        BoardType original = board.getBoardType();
+        try {
+            board.setBoardType(boardType);
+            game.setBoard(0, board);
+            Coords coords = new Coords(0, 1);
+            deploy(tank, coords, 0);
+            assertFalse(tank.isDeployed());
+            tank.setPosition(coords);
+            tank.setDeployed(true);
+            game.getPlanetaryConditions().setWind(Wind.TORNADO_F4);
+            gameManager.checkForConditionDeath();
+            gameManager.checkForAtmosphereDeath();
+            gameManager.checkForSpaceDeath();
+            assertTrue(tank.isDoomed());
+            assertFalse(tank.isRemovedByWind());
+            assertFalse(tank.isSalvage());
+        } finally {
+            board.setBoardType(original);
+        }
     }
 
     @Test

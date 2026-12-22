@@ -747,6 +747,9 @@ public class MULParser {
 
         // Deal with any child nodes
         NodeList nl = entityNode.getChildNodes();
+        if (entity instanceof EjectedCrew crew) {
+            parseOriginalCrewStrength(nl, crew);
+        }
         for (int i = 0; i < nl.getLength(); i++) {
             Node currNode = nl.item(i);
             if (currNode.getParentNode() != entityNode) {
@@ -806,8 +809,6 @@ public class MULParser {
                     parseEscapedCrew(currEle, entity);
                 } else if (nodeName.equalsIgnoreCase(ELE_ORIG_PODS)) {
                     parseOSI(currEle, entity);
-                } else if (nodeName.equalsIgnoreCase(ELE_ORIG_MEN)) {
-                    parseOMen(currEle, entity);
                 } else if (nodeName.equalsIgnoreCase(ELE_CONVEYANCE)) {
                     parseConveyance(currEle, entity);
                 } else if (nodeName.equalsIgnoreCase(ELE_TOWED_UNITS)) {
@@ -1335,8 +1336,9 @@ public class MULParser {
         } else {
             crew = new Crew(CrewType.SINGLE);
         }
-        setCrewAttributes(options, entity, crew, attributes);
+        // As in parseCrew, restore saved hits before setting the ejected flag, which prevents further hits.
         setPilotAttributes(options, crew, 0, attributes);
+        setCrewAttributes(options, entity, crew, attributes);
         // LAMs have a second set of gunnery and piloting stats, so we create a dummy
         // crew
         // and parse a copy of the attributes with the aero stats altered to their
@@ -3090,17 +3092,18 @@ public class MULParser {
         }
     }
 
-    /**
-     * Parse an original men tag for the given <code>Entity</code>. Used by Escaped spacecraft crew
-     *
-     */
-    private void parseOMen(Element OMenTag, Entity entity) {
-        String value = OMenTag.getAttribute(ATTR_NUMBER);
-        try {
-            int newMen = Integer.parseInt(value);
-            entity.initializeInternal(newMen, ConvInfantry.LOC_INFANTRY);
-        } catch (Exception ignored) {
-            warning.append("Invalid internal value in original number of men tag.\n");
+    /** Initializing strength resets remaining troopers, so do it before location damage even in older MULs. */
+    private void parseOriginalCrewStrength(NodeList children, EjectedCrew crew) {
+        for (int i = 0; i < children.getLength(); i++) {
+            if (!(children.item(i) instanceof Element child) || !ELE_ORIG_MEN.equalsIgnoreCase(child.getTagName())) {
+                continue;
+            }
+            try {
+                int originalStrength = Integer.parseInt(child.getAttribute(ATTR_NUMBER));
+                crew.initializeInternal(originalStrength, ConvInfantry.LOC_INFANTRY);
+            } catch (NumberFormatException ignored) {
+                warning.append("Invalid internal value in original number of men tag.\n");
+            }
         }
     }
 

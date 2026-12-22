@@ -40,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -289,12 +289,13 @@ class MovementDisplayTurnChangeTest {
         assertTrue(isMovementSubmissionPending());
 
         Packet rejected = new Packet(PacketCommand.PACKET_FAILURE, 1L, "Rejected", PacketFailureCode.RULE_BLOCKED);
+        clearInvocations(clientGUI);
         handleMovementResponse(rejected);
 
         assertFalse(isMovementSubmissionPending());
         assertTrue(statusText().startsWith(yourTurnText()),
               "The second consecutive unit turn should be handed to the movement display");
-        verify(clientGUI, atLeastOnce()).bingMyTurn();
+        verify(clientGUI, times(1)).bingMyTurn();
     }
 
     @Test

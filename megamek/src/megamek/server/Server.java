@@ -784,7 +784,8 @@ public class Server implements Runnable {
     /**
      * Receives a player name, sent from a pending connection, and connects that connection.
      */
-    private void receivePlayerName(Packet packet, int connId) throws InvalidPacketDataException {
+    private int receivePlayerName(Packet packet,
+                                  int connId) throws InvalidPacketDataException {
         final AbstractConnection conn = getPendingConnection(connId);
         String name = packet.getStringValue(0);
         boolean isBot = packet.getBooleanValue(1);
@@ -794,7 +795,7 @@ public class Server implements Runnable {
         // this had better be from a pending connection
         if (conn == null) {
             LOGGER.warn("Got a client name from a non-pending connection");
-            return;
+            return -1;
         }
 
         // check if they're connecting with the same name as a ghost player
@@ -877,6 +878,7 @@ public class Server implements Runnable {
                 sendServerChat(who);
             }
         } // Found the player
+        return connId;
     }
 
     /**
@@ -1498,7 +1500,13 @@ public class Server implements Runnable {
                     }
                     break;
                 case CLIENT_NAME:
-                    receivePlayerName(packet, connId);
+                    int checkConnId = receivePlayerName(packet, connId);
+                    if (checkConnId != -1 && checkConnId != connId) {
+                        ;
+                        // The player was a ghost and has returned, so the connection ID changed.
+                        // Update connection ID so it responds correctly. -1 is a null connection.
+                        connId = checkConnId;
+                    }
                     break;
                 case PLAYER_UPDATE:
                     Player playerBeforeUpdate = getPlayer(connId);

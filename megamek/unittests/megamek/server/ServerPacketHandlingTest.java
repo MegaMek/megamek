@@ -34,20 +34,26 @@
 package megamek.server;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import megamek.client.ui.Messages;
 import megamek.common.Player;
@@ -70,6 +76,9 @@ import org.junit.jupiter.api.Test;
 class ServerPacketHandlingTest {
 
     private static final int TEST_CONNECTION_ID = 0;
+    private static final int INCOMING_CONNECTION_ID = 12;
+    private static final int RETURNING_PLAYER_ID = 7;
+    private static final String RETURNING_PLAYER_NAME = "Returning Player";
 
     private Server server;
     private TWGameManager gameManager;
@@ -131,6 +140,36 @@ class ServerPacketHandlingTest {
         server.handle(TEST_CONNECTION_ID, chat);
 
         verify(sendingConnection).send(argThat(response ->
+              response.command() == PacketCommand.PACKET_CONFIRMATION
+                    && response.getObject(0).equals(packetNumber)));
+    }
+
+    @Test
+    void aReturningPlayerNamePacketIsConfirmedUsingTheMatchedPlayerId() {
+        Player returningPlayer = new Player(RETURNING_PLAYER_ID, RETURNING_PLAYER_NAME);
+        returningPlayer.setGhost(true);
+        gameManager.getGame().addPlayer(RETURNING_PLAYER_ID, returningPlayer);
+
+        server = spy(server);
+        AbstractConnection pendingConnection = mock(AbstractConnection.class);
+        AtomicInteger connectionId = new AtomicInteger(INCOMING_CONNECTION_ID);
+        when(pendingConnection.getId()).thenAnswer(invocation -> connectionId.get());
+        doAnswer(invocation -> {
+            connectionId.set(invocation.getArgument(0));
+            return null;
+        }).when(pendingConnection).setId(anyInt());
+        doReturn(pendingConnection).when(server).getPendingConnection(INCOMING_CONNECTION_ID);
+        doNothing().when(server).sendCurrentInfo(RETURNING_PLAYER_ID);
+
+        long packetNumber = 48L;
+        server.handle(INCOMING_CONNECTION_ID,
+              new Packet(PacketCommand.CLIENT_NAME, RETURNING_PLAYER_NAME, false).withPacketNumber(packetNumber));
+
+        assertFalse(returningPlayer.isGhost());
+        assertEquals(RETURNING_PLAYER_ID, connectionId.get());
+        assertNull(server.getConnection(INCOMING_CONNECTION_ID));
+        assertEquals(pendingConnection, server.getConnection(RETURNING_PLAYER_ID));
+        verify(pendingConnection).send(argThat(response ->
               response.command() == PacketCommand.PACKET_CONFIRMATION
                     && response.getObject(0).equals(packetNumber)));
     }

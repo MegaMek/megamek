@@ -1663,15 +1663,15 @@ public class FireControl {
     	if (owner.getFireControlState().getThreatMultiplier(target) != null) {
     		return owner.getFireControlState().getThreatMultiplier(target);
     	}
-    	    	
+
         double ownThreat = calcTargetPotentialDamageMultiplier(target);
         if (!isPriorityUnitTarget(target)) {
         	owner.getFireControlState().setThreatMultiplier(target, ownThreat);
             return ownThreat;
         }
-        
+
         double threat = Math.max(ownThreat, highestEnemyThreatMultiplier());
-        owner.getFireControlState().setThreatMultiplier(target, threat);        
+        owner.getFireControlState().setThreatMultiplier(target, threat);
         return threat;
     }
 

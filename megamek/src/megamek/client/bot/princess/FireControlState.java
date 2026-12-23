@@ -139,13 +139,13 @@ public class FireControlState {
     public void setCommander(Entity entity, boolean value) {
         isCommander.put(entity.getId(), value);
     }
-    
+
     public void setThreatMultiplier(Targetable target, Double value) {
     	threatMultipliers.put(target.getId(), value);
     }
-    
+
     public Double getThreatMultiplier(Targetable target) {
-    	return threatMultipliers.getOrDefault(target.getId(), null); 
+    	return threatMultipliers.getOrDefault(target.getId(), null);
     }
 
     /**

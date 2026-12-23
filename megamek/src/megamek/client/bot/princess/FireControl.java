@@ -1659,11 +1659,20 @@ public class FireControl {
      * @return The multiplier, 1 for a target that deals no damage
      */
     double calcThreatMultiplier(final Targetable target) {
+    	// see if we have a cached value here, this function makes some expensive calls.
+    	if (owner.getFireControlState().getThreatMultiplier(target) != null) {
+    		return owner.getFireControlState().getThreatMultiplier(target);
+    	}
+    	    	
         double ownThreat = calcTargetPotentialDamageMultiplier(target);
         if (!isPriorityUnitTarget(target)) {
+        	owner.getFireControlState().setThreatMultiplier(target, ownThreat);
             return ownThreat;
         }
-        return Math.max(ownThreat, highestEnemyThreatMultiplier());
+        
+        double threat = Math.max(ownThreat, highestEnemyThreatMultiplier());
+        owner.getFireControlState().setThreatMultiplier(target, threat);        
+        return threat;
     }
 
     /**
@@ -1850,27 +1859,10 @@ public class FireControl {
         final double max_self_preservation = owner.getBehaviorSettings()
               .getSelfPreservationValue(10); // the preservation value of the highest index, i.e. the max value.
         final double preservation_scaling_factor = max_self_preservation / self_preservation; // Because the variance in
-        // log value for large
-        // numbers is smaller, we
-        // need to make a big
-        // self-preservation value
-        // become a small
-        // multiplicative factor,
-        // and vice versa.
+        // log value for large numbers is smaller, we need to make a big self-preservation value become a small
+        // multiplicative factor, and vice versa.
         return Math.log10(TARGET_POTENTIAL_DAMAGE_UTILITY * preservation_scaling_factor * target_damage + 10); // Add 10
-        // to
-        // make
-        // the
-        // multiplier
-        // scale
-        // from 1
-        // upwards(1
-        // being
-        // a
-        // target
-        // that
-        // does 0
-        // damage)).
+        // to make the multiplier scale from 1 upwards (1 being a target that does 0 damage).
     }
 
     /**

@@ -53,6 +53,7 @@ public class FireControlState {
     private final Map<Integer, Integer> airborneTargetWeaponRanges;
     private final Map<Integer, Boolean> isCommander;
     private final Map<Integer, Boolean> isSubCommander;
+    private final Map<Integer, Double> threatMultipliers;
 
     public FireControlState() {
         additionalTargets = new ArrayList<>();
@@ -62,6 +63,7 @@ public class FireControlState {
         airborneTargetWeaponRanges = new HashMap<>();
         isCommander = new HashMap<>();
         isSubCommander = new HashMap<>();
+        threatMultipliers = new HashMap<>();
     }
 
     /**
@@ -137,6 +139,14 @@ public class FireControlState {
     public void setCommander(Entity entity, boolean value) {
         isCommander.put(entity.getId(), value);
     }
+    
+    public void setThreatMultiplier(Targetable target, Double value) {
+    	threatMultipliers.put(target.getId(), value);
+    }
+    
+    public Double getThreatMultiplier(Targetable target) {
+    	return threatMultipliers.getOrDefault(target.getId(), null); 
+    }
 
     /**
      * Clears data that shouldn't persist phase-to-phase
@@ -148,5 +158,6 @@ public class FireControlState {
         airborneTargetWeaponRanges.clear();
         isCommander.clear();
         isSubCommander.clear();
+        threatMultipliers.clear();;
     }
 }

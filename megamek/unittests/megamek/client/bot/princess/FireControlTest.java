@@ -822,6 +822,11 @@ class FireControlTest {
         for (final WeaponMounted weapon : mockShooter.getWeaponList()) {
             testToHitThreshold.put(weapon, 0.0);
         }
+        
+        // mock up fire control state to disable caching for the purposes of the unit tests
+        FireControlState mockFireControlState = mock(FireControlState.class);
+        when(mockFireControlState.getThreatMultiplier(any(Targetable.class))).thenReturn(null);
+        when(mockPrincess.getFireControlState()).thenReturn(mockFireControlState);
     }
 
     @Test

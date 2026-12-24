@@ -39,11 +39,9 @@ import static megamek.client.ui.SharedUtility.predictLeapFallDamage;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.ListIterator;
@@ -173,7 +171,6 @@ public abstract class PathRanker implements IPathRanker {
     public TreeSet<RankedPath> rankPaths(List<MovePath> movePaths, Game game, int maxRange,
           double fallTolerance, List<Entity> enemies,
           List<Entity> friends) {
-    	long start_time = System.nanoTime();
     	
         // No point in ranking an empty list.
         if (movePaths.isEmpty()) {
@@ -254,11 +251,6 @@ public abstract class PathRanker implements IPathRanker {
             botLogger.append(rankedPath, i);
             i++;
         }
-        
-    	long end_time = System.nanoTime();
-    	double difference = (end_time - start_time) / 1e6;
-        
-        logger.info(difference + " milliseconds to rank paths");
 
         logSprintDecisionSummary(returnPaths);
 

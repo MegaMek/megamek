@@ -167,17 +167,27 @@ jobs:
           exit 1
           EOF
 
-          # git: the real git, with "retry" for the commands that talk to GitHub.
+          # git: the real git, with "retry" for the commands that talk to GitHub. The backport action
+          # stops completely when it cannot fetch a target branch. Told that the fetch worked, it finds
+          # the branch missing, reports that one target as failed and goes on to the next.
           cat > "$bin/git" <<EOF
           #!/usr/bin/env bash
           case "\$1" in
-            fetch | push | ls-remote) exec "$bin/retry" "$(command -v git)" "\$@" ;;
+            fetch | push | ls-remote) ;;
             *) exec "$(command -v git)" "\$@" ;;
           esac
+          code=0
+          "$bin/retry" "$(command -v git)" "\$@" || code=\$?
+          if [[ "\$1 \$code" == "fetch 1" && " \$BACKPORT_TARGETS " == *" \${!#} "* ]]; then
+            echo "Gave up on fetching \${!#}. Only this target fails." >&2
+            exit 0
+          fi
+          exit "\$code"
           EOF
 
           # backport-comment NUMBER < TEXT: comments on a pull request. There is one comment for each
           # run on a pull request, so trying again or re-running updates it instead of adding another.
+          # With --existing-only it does nothing when the run has no comment yet.
           cat > "$bin/backport-comment" <<'EOF'
           #!/usr/bin/env bash
           marker="<!-- backport run ${GITHUB_RUN_ID} -->"
@@ -188,6 +198,8 @@ jobs:
               --jq ".[] | select(.user.type == \"Bot\" and (.body | contains(\"${marker}\"))) | .id")" || exit 1
             if [[ -n "$ids" ]]; then
               call=(--method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${ids%%$'\n'*}")
+            elif [[ "${2:-}" == "--existing-only" ]]; then
+              exit 0
             else
               call=(--method POST "$comments")
             fi
@@ -211,8 +223,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           PULL_NUMBER: ${{ github.event.pull_request.number }}
-          # The pull request's own branch, when it is a branch of this repository.
-          OWN_BRANCH: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref || '' }}
+          # The pull request's own branch, and whether it is a branch of this repository or of a fork.
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          SAME_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           PINNED_BRANCH: ${{ vars.BACKPORT_BRANCH }}
           REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
@@ -244,7 +257,7 @@ jobs:
               echo "- \`${branch}\`: this is not a valid branch name." >> "$problems"
             elif [[ " $branches " == *" $branch "* ]]; then
               continue
-            elif [[ "$branch" == "$OWN_BRANCH" ]]; then
+            elif [[ "$branch" == "$HEAD_BRANCH" && "$SAME_REPOSITORY" == "true" ]]; then
               echo "::notice::${branch} is the branch this pull request came from. Nothing to backport to it."
             # Forks can use the same branch name, so only a pull request from this repository counts.
             elif ! existing="$(retry gh pr list --state all --base "$branch" \
@@ -253,6 +266,9 @@ jobs:
               echo "- \`${branch}\`: GitHub did not answer when asked whether a patch pull request already exists." >> "$problems"
             elif [[ -n "$existing" ]]; then
               echo "::notice::${branch} already has patch pull request #${existing}. Nothing to do."
+            # The backport action silently leaves out a target with the name of the pull request's branch.
+            elif [[ "$branch" == "$HEAD_BRANCH" ]]; then
+              echo "- \`${branch}\`: this pull request came from a fork's branch with the same name, which the backport action cannot handle." >> "$problems"
             else
               branches="${branches:+$branches }${branch}"
             fi
@@ -268,12 +284,16 @@ jobs:
           # The backport branch is pushed with this token.
           token: ${{ steps.app.outputs.token || github.token }}
 
+      # The check further down decides whether the run is red, not these steps.
       - name: Open the patch pull request
         id: backport
         if: steps.targets.outputs.branches != ''
+        continue-on-error: true
         timeout-minutes: 30
+        env: &backport_env
+          BACKPORT_TARGETS: ${{ steps.targets.outputs.branches }}
         uses: korthout/backport-action@v5
-        with:
+        with: &backport_inputs
           github_token: ${{ steps.app.outputs.token || github.token }}
           pull_title: ${{ steps.title.outputs.patch_title }}
           # Every target is in this list, so the action does not read the labels itself.
@@ -293,7 +313,7 @@ jobs:
 
             ${pull_description}
           # The same labels as the main pull request, apart from the backport labels.
-          copy_labels_pattern: '^(?![Bb]ackport( |$)).*'
+          copy_labels_pattern: '^(?![Bb][Aa][Cc][Kk][Pp][Oo][Rr][Tt]( |$)).*'
           # Marks the pull request as opened by this workflow, in pull request lists as well as on the page.
           add_labels: Automated Backport
           # The author of the fix owns the backport, and any conflict in it.
@@ -302,6 +322,21 @@ jobs:
           # conflict committed, so the author starts from a branch instead of from nothing.
           experimental: >
             {"conflict_resolution": "draft_commit_conflicts"}
+
+      # The action's own calls to GitHub are not tried again. When one fails while it reads the pull
+      # request, it stops before it has opened or commented on anything, so it can simply start over.
+      - name: Wait before a second attempt
+        if: steps.backport.outcome == 'failure'
+        run: sleep 30
+
+      - name: Open the patch pull request (second attempt)
+        id: backport_again
+        if: steps.backport.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 20
+        env: *backport_env
+        uses: korthout/backport-action@v5
+        with: *backport_inputs
 
       # The action's step can be green when it opened nothing, and can stop halfway after opening some.
       # So look at each target, and make the run red if one has no patch pull request.
@@ -317,12 +352,16 @@ jobs:
           BRANCHES: ${{ steps.targets.outputs.branches }}
           # The action's own account: "<branch>=true" or "<branch>=false" for each target. A target it
           # left out had nothing to do, as long as the action got to the end ("true" or "false" here).
-          RESULTS: ${{ steps.backport.outputs.was_successful_by_target }}
-          FINISHED: ${{ steps.backport.outputs.was_successful }}
-          CREATED: ${{ steps.backport.outputs.created_pull_numbers }}
+          RESULTS: ${{ steps.backport_again.outputs.was_successful_by_target || steps.backport.outputs.was_successful_by_target }}
+          FINISHED: ${{ steps.backport_again.outputs.was_successful || steps.backport.outputs.was_successful }}
+          CREATED: ${{ steps.backport_again.outputs.created_pull_numbers || steps.backport.outputs.created_pull_numbers }}
+          # Who the action comments as, and since when a comment is from this run.
+          COMMENTER: ${{ steps.app.outputs.app-slug || 'github-actions' }}[bot]
+          STARTED: ${{ steps.app_config.outputs.started }}
         run: |
           problems="$RUNNER_TEMP/backport-problems"
           failed=0
+          refused=()
           if [[ "$TARGETS_FOUND" != "true" ]]; then
             echo "- The run stopped before it knew which branches to backport to." >> "$problems"
           fi
@@ -343,14 +382,28 @@ jobs:
             elif [[ -n "$number" ]]; then
               CREATED="${CREATED:+$CREATED }${number}"
             elif grep -Fxq "${branch}=false" <<< "$RESULTS"; then
-              # The action has already said why in a comment.
               echo "::error::The backport to ${branch} was not created."
+              refused+=("$branch")
               failed=1
             else
               echo "- \`${branch}\`: the backport stopped with an error before its patch pull request was opened." >> "$problems"
             fi
           done
           echo "created=${CREATED}" >> "$GITHUB_OUTPUT"
+
+          # The action says why in a comment for each of these, but carries on if a comment cannot be
+          # posted. Not every comment names its branch, so count them.
+          if (( ${#refused[@]} > 0 )); then
+            comments="$(retry gh api --paginate "repos/${GH_REPO}/issues/${PULL_NUMBER}/comments?per_page=100" \
+              --jq ".[] | select(.user.login == \"${COMMENTER}\" and (.created_at | fromdate) >= ${STARTED:-0}) | .body
+                | select(test(\"^(Successfully created|Created) backport PR\") | not) | tojson")" || comments=""
+            if (( $(grep -c . <<< "$comments") < ${#refused[@]} )); then
+              for branch in "${refused[@]}"; do
+                grep -Fq "$branch" <<< "$comments" \
+                  || echo "- \`${branch}\`: the backport action reported a failure." >> "$problems"
+              done
+            fi
+          fi
 
           if [[ -s "$problems" ]]; then
             failed=1
@@ -364,6 +417,9 @@ jobs:
               echo
               echo "[The workflow run](${RUN_URL}) has the details. Re-run it to try again, or open the patch pull request by hand."
             } | backport-comment "$PULL_NUMBER" || echo "::warning::The comment on #${PULL_NUMBER} could not be posted."
+          elif (( failed == 0 && GITHUB_RUN_ATTEMPT > 1 )); then
+            echo "An earlier attempt of [this workflow run](${RUN_URL}) could not backport this pull request. That is solved: nothing is left to backport." \
+              | backport-comment "$PULL_NUMBER" --existing-only || echo "::warning::The earlier comment on #${PULL_NUMBER} could not be updated."
           fi
           exit "$failed"
 
@@ -379,14 +435,16 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           GH_REPO: ${{ github.repository }}
-          # For the comments. Unlike the App's token, it lasts as long as the job.
+          # For comments and for the check after a failed merge. Unlike the App's token, it lasts as
+          # long as the job.
           JOB_TOKEN: ${{ github.token }}
           PATCH_PULL_NUMBERS: ${{ steps.check.outputs.created }}
           # Time for GitHub to start the CI runs before the first look at them.
           SETTLE_SECONDS: 120
           POLL_SECONDS: 60
-          # The App's token stops working an hour after it was made, so stop well before that. All the
-          # patch pull requests are waited for together.
+          # The App's token stops working an hour after it was made. Nothing new is started after this
+          # many minutes, which leaves time for the last calls to be tried again. All the patch pull
+          # requests are waited for together.
           STARTED: ${{ steps.app_config.outputs.started }}
           WAIT_MINUTES: 45
         run: |
@@ -407,17 +465,19 @@ jobs:
                 return 0
               fi
               # The command can fail after the merge itself went through.
-              state="$(retry gh pr view "$1" --json state --jq .state || true)"
+              state="$(GH_TOKEN="$JOB_TOKEN" retry gh pr view "$1" --json state --jq .state || true)"
               if [[ "$state" == "MERGED" || "$state" == "CLOSED" ]]; then
                 echo "Patch pull request #$1 is already ${state,,}."
                 return 0
               fi
+              (( $(date +%s) < deadline )) || return 1
               sleep "$pause"
             done
             return 1
           }
 
-          declare -A heads
+          deadline=$(( STARTED + WAIT_MINUTES * 60 ))
+          declare -A heads reasons
           waiting=()
           for number in $PATCH_PULL_NUMBERS; do
             if ! pull="$(retry gh pr view "$number" --json isDraft,headRefOid,headRefName \
@@ -441,24 +501,28 @@ jobs:
             fi
             echo "Patch pull request #${number} at ${head_sha}: waiting for its build."
             heads[$number]="$head_sha"
+            reasons[$number]="there was no time left to wait for its build"
             waiting+=("$number")
           done
 
           (( ${#waiting[@]} == 0 )) || sleep "$SETTLE_SECONDS"
-          deadline=$(( STARTED + WAIT_MINUTES * 60 ))
           while (( ${#waiting[@]} > 0 )); do
             unfinished=()
             for number in "${waiting[@]}"; do
+              if (( $(date +%s) >= deadline )); then
+                leave_open "$number" "${reasons[$number]}"
+                continue
+              fi
               # One line for each CI workflow on the patch commit: "<status> <conclusion> <name>".
               # Only the newest run of a workflow counts, so a re-run replaces the run before it.
               if ! runs="$(retry gh run list --commit "${heads[$number]}" --event pull_request --limit 50 \
                   --json status,conclusion,name,createdAt,workflowDatabaseId \
                   --jq 'group_by(.workflowDatabaseId) | map(max_by(.createdAt)) | .[] | "\(.status) \(.conclusion) \(.name)"')"; then
-                reason="GitHub did not answer when asked about its build"
+                reasons[$number]="GitHub did not answer when asked about its build"
               elif [[ -z "$runs" ]]; then
-                reason="no build started on it"
+                reasons[$number]="no build started on it"
               elif grep -q -v '^completed ' <<< "$runs"; then
-                reason="its build did not finish in time"
+                reasons[$number]="its build did not finish in time"
               elif bad_runs="$(grep -v -E '^completed (success|skipped|neutral) ' <<< "$runs")"; then
                 leave_open "$number" "its build did not pass ($(sed -E 's/^completed ([a-z_]*) (.*)/\2: \1/' <<< "$bad_runs" | paste -sd ',' - | sed 's/,/, /g'))"
                 continue
@@ -469,12 +533,7 @@ jobs:
                 merge "$number" "${heads[$number]}" || leave_open "$number" "its build passed, but GitHub refused the merge"
                 continue
               fi
-
-              if (( $(date +%s) < deadline )); then
-                unfinished+=("$number")
-              else
-                leave_open "$number" "$reason"
-              fi
+              unfinished+=("$number")
             done
             waiting=("${unfinished[@]}")
             (( ${#waiting[@]} == 0 )) || sleep "$POLL_SECONDS"

@@ -1,5 +1,8 @@
 """Core cut tests against an in-memory GitHub; no network."""
 
+import contextlib
+import io
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -11,14 +14,16 @@ import suite_test_support as support
 class CutTests(unittest.TestCase):
     def setUp(self):
         self.fake = support.FakeGitHub(line="0.51.02")
+        self.slept = []
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
 
     def branches(self, line="0.51.02", dry_run=False):
         return cut.branches(line, dry_run, getter=self.fake.get, fetch=self.fake.fetch,
-                            writes=self.fake)
+                            writes=self.fake, sleep=self.slept.append)
 
     def bump(self, line="0.51.02", dry_run=False):
         return cut.bump(line, dry_run, getter=self.fake.get, fetch=self.fake.fetch,
-                        writes=self.fake)
+                        writes=self.fake, sleep=self.slept.append)
 
     def test_dry_run_creates_nothing(self):
         report = self.branches(dry_run=True)
@@ -101,7 +106,93 @@ class CutTests(unittest.TestCase):
 
     def stamp(self, branch="main", dry_run=False):
         return cut.stamp(branch, dry_run, getter=self.fake.get, fetch=self.fake.fetch,
-                         writes=self.fake)
+                         writes=self.fake, sleep=self.slept.append)
+
+    def lag(self, reads, error=None):
+        """After each write, the next ``reads`` branch reads still answer as before it.
+
+        With ``error``, those reads fail with that gh message instead.
+        """
+        answer = self.fake.answer
+        stale = {}
+
+        def lagging(endpoint):
+            _, _, repo, path = endpoint.split("/", 3)
+            key = (repo, path.removeprefix("git/ref/heads/"))
+            left, head = stale.get(key, (0, None))
+            if not left:
+                return answer(endpoint)
+            stale[key] = (left - 1, head)
+            if error is not None:
+                raise subprocess.CalledProcessError(1, "gh", stderr=error)
+            if head is None:
+                raise KeyError(key)
+            return {"ref": f"refs/heads/{key[1]}", "object": {"type": "commit", "sha": head}}
+
+        def delayed(write, key_of):
+            def wrapped(*args, **kwargs):
+                key = key_of(*args, **kwargs)
+                stale[key] = (reads, self.fake.heads.get(key))
+                return write(*args, **kwargs)
+            return wrapped
+
+        self.fake.answer = lagging
+        self.fake.branch = delayed(self.fake.branch, lambda repo, name, commit: (repo, name))
+        self.fake.version_file = delayed(
+            self.fake.version_file,
+            lambda text, blob, message, branch="main": ("megamek", branch))
+
+    def test_a_write_that_shows_up_late_is_read_again_not_repeated(self):
+        self.lag(2)
+        self.assertEqual(sum("created" in line for line in self.branches()), 4)
+        self.assertEqual(self.fake.writes,
+                         [("branch", repo, "releases/0.51.02") for repo in release.SOURCES])
+        self.assertEqual(self.slept, list(cut.READ_BACK_DELAYS[:2]) * 4)
+        self.fake.add_suite("core", "0.51.02.6", support.SHA)
+        for step, report in ((lambda: self.stamp("releases/0.51.02"), "revision 0 -> 6"),
+                             (self.bump, "moved main from 0.51.02 to 0.51.03")):
+            with self.subTest(report=report):
+                self.fake.writes.clear()
+                self.slept.clear()
+                self.assertIn(report, step()[0])
+                self.assertEqual(len(self.fake.writes), 1)
+                self.assertEqual(self.slept, list(cut.READ_BACK_DELAYS[:2]))
+
+    def test_a_write_that_never_shows_up_still_fails(self):
+        self.fake.add_suite("core", "0.51.02.6", support.SHA)
+        self.lag(len(cut.READ_BACK_DELAYS) + 1)
+        for step, message in ((self.stamp, "^main did not take revision 6$"),
+                              (self.bump, "^main did not move to the next line$"),
+                              (self.branches, "git/ref/heads/releases/0.51.02 failed.*HTTP 404")):
+            with self.subTest(message=message):
+                self.fake.set_branch("main", support.SHA)
+                self.fake.writes.clear()
+                self.slept.clear()
+                with self.assertRaisesRegex(release.UnsafeInventory, message):
+                    step()
+                self.assertEqual(len(self.fake.writes), 1)
+                self.assertEqual(self.slept, list(cut.READ_BACK_DELAYS))
+
+    def test_a_branch_created_at_another_commit_still_fails(self):
+        create = self.fake.branch
+        self.fake.branch = lambda repo, name, commit: create(repo, name, "f" * 40)
+        with self.assertRaisesRegex(release.UnsafeInventory, "^created branch mismatch: megamek$"):
+            self.branches()
+        self.assertEqual(self.slept, list(cut.READ_BACK_DELAYS))
+        self.assertEqual(len(self.fake.writes), 1)
+
+    def test_only_a_missing_or_stale_write_is_read_again(self):
+        self.lag(1, error=b"HTTP 401: Bad credentials")
+        with self.assertRaisesRegex(release.UnsafeInventory, "HTTP 401"):
+            self.branches()
+        self.assertEqual(self.slept, [])
+        self.assertEqual(len(self.fake.writes), 1)
+
+    def test_reads_before_a_write_are_not_repeated(self):
+        del self.fake.heads[("mm-data", "main")]
+        with self.assertRaisesRegex(release.UnsafeInventory, "HTTP 404"):
+            self.branches()
+        self.assertEqual((self.slept, self.fake.writes), ([], []))
 
     def main_text(self):
         return self.fake.props[self.fake.heads[("megamek", "main")]]

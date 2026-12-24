@@ -15,17 +15,20 @@ import argparse
 import base64
 import re
 import sys
+import time
 
 from suite_release_plan import (
-    REVISION, REVISION_TEMPLATE, SOURCES, VERSION_PROPERTIES, UnsafeInventory, branch_head,
-    branch_line, canonical_line, complete_records, download_asset, freeze, gh_get, numbers,
-    padded, properties_line, properties_revision, release_branches, release_details,
+    REVISION, REVISION_TEMPLATE, SOURCES, VERSION_PROPERTIES, NotFound, UnsafeInventory,
+    branch_head, branch_line, canonical_line, complete_records, download_asset, freeze, gh_get,
+    numbers, padded, properties_line, properties_revision, release_branches, release_details,
     without_revision,
 )
 from suite_release_publish import api
 
 PATCH = re.compile(r"^(\s*patch\s*=\s*)([0-9]+)(\s*)$", re.M)
 PATCH_LINE = re.compile(r"^[ \t]*patch[ \t]*=[^\r\n]*", re.M)
+# Waits between reads of a finished write, which GitHub may not show at once.
+READ_BACK_DELAYS = (2, 4, 8, 12)
 
 
 class CutWrites:
@@ -42,6 +45,25 @@ class CutWrites:
         if result.get("content", {}).get("path") != VERSION_PROPERTIES:
             raise UnsafeInventory("Version.properties update response mismatch")
         return result.get("commit", {}).get("sha")
+
+
+def landed(check, sleep):
+    """Whether ``check()``, a read of a finished write, holds within READ_BACK_DELAYS.
+
+    Only a stale answer or a 404 is read again; the write itself is never repeated.
+    """
+    for delay in (*READ_BACK_DELAYS, None):
+        try:
+            if check():
+                return True
+        except NotFound:
+            if delay is None:
+                raise
+        if delay is not None:
+            print(f"GitHub does not show the write yet, reading again in {delay}s",
+                  file=sys.stderr, flush=True)
+            sleep(delay)
+    return False
 
 
 def require_line(line):
@@ -73,7 +95,8 @@ def core_versions(line, getter, fetch):
             if r["channel"] == "core" and numbers(r["version"])[:3] == numbers(line)[:3]]
 
 
-def branches(line, dry_run, *, getter=gh_get, fetch=download_asset, writes=None):
+def branches(line, dry_run, *, getter=gh_get, fetch=download_asset, writes=None,
+             sleep=time.sleep):
     """Create releases/<line> from main in all four repositories; existing branches are kept."""
     require_line(line)
     name = f"releases/{line}"
@@ -105,7 +128,7 @@ def branches(line, dry_run, *, getter=gh_get, fetch=download_asset, writes=None)
             report.append(f"{repo}: would create {name} at {heads[repo][:10]}")
         else:
             writes.branch(repo, name, heads[repo])
-            if branch_head(repo, name, getter) != heads[repo]:
+            if not landed(lambda: branch_head(repo, name, getter) == heads[repo], sleep):
                 raise UnsafeInventory(f"created branch mismatch: {repo}")
             report.append(f"{repo}: created {name} at {heads[repo][:10]}")
     return report
@@ -146,7 +169,7 @@ def stamped(text, revision):
     return result
 
 
-def bump(line, dry_run, *, getter=gh_get, fetch=download_asset, writes=None):
+def bump(line, dry_run, *, getter=gh_get, fetch=download_asset, writes=None, sleep=time.sleep):
     """Move main from ``line`` to the next line once ``line`` has a Core release."""
     require_line(line)
     current, text, blob = main_version(getter)
@@ -167,12 +190,13 @@ def bump(line, dry_run, *, getter=gh_get, fetch=download_asset, writes=None):
     if dry_run:
         return [f"would move main from {line} to {following}"]
     commit = writes.version_file(new_text, blob, f"Start {following} after Core {core[-1]}")
-    if main_version(getter)[0] != following:
+    if not landed(lambda: main_version(getter)[0] == following, sleep):
         raise UnsafeInventory("main did not move to the next line")
     return [f"moved main from {line} to {following} ({(commit or '')[:10]})"]
 
 
-def stamp(branch, dry_run, *, getter=gh_get, fetch=download_asset, writes=None):
+def stamp(branch, dry_run, *, getter=gh_get, fetch=download_asset, writes=None,
+          sleep=time.sleep):
     """Raise ``branch``'s revision to the newest published build of its line; never lowers it."""
     if branch != "main" and branch_line(branch) is None:
         raise UnsafeInventory(f"can only stamp main or a releases/<line> branch, not {branch}")
@@ -191,7 +215,8 @@ def stamp(branch, dry_run, *, getter=gh_get, fetch=download_asset, writes=None):
         return [f"would set {branch} revision {current} -> {target} to match {version}"]
     commit = writes.version_file(new_text, blob, f"Set version to {version} after its release",
                                  branch=branch)
-    if properties_revision(branch_version(branch, getter)[1]) != target:
+    if not landed(lambda: properties_revision(branch_version(branch, getter)[1]) == target,
+                  sleep):
         raise UnsafeInventory(f"{branch} did not take revision {target}")
     return [f"set {branch} revision {current} -> {target} to match {version} "
             f"({(commit or '')[:10]})"]

@@ -107,7 +107,7 @@ final class PlanetaryConditionsHandler extends AbstractTWRuleHandler {
         removeDeploymentGroup(entity);
     }
 
-    private void removeDeploymentGroup(Entity entity) {
+    void removeDeploymentGroup(Entity entity) {
         Game game = getGame();
         Set<Entity> excluded = new LinkedHashSet<>();
         collectDeploymentGroup(entity, excluded);

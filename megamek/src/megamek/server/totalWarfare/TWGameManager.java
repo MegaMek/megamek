@@ -27600,7 +27600,7 @@ public class TWGameManager extends AbstractGameManager {
                     return;
                 }
                 if (!unit.getLoadedUnits().isEmpty() || !unit.getAllTowedUnits().isEmpty()) {
-                    removeDeploymentGroup(unit);
+                    conditionsHandler.removeDeploymentGroup(unit);
                     endCurrentTurn(unit);
                     return;
                 }

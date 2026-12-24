@@ -37,7 +37,8 @@ name: Backport Merged Pull Requests
 # already holds the changes.
 #
 # Calls to GitHub that fail or hang are tried again. If GitHub still does not answer, the run is red;
-# that is never taken to mean "there is no release branch".
+# that is never taken to mean "there is no release branch". Opening the patch pull request is the one
+# call that is not tried again: the run is red, a comment says why, and a re-run opens it.
 #
 # The App is set with the BACKPORT_APP_ID variable and the BACKPORT_APP_PRIVATE_KEY secret
 # (repository or organization level). It needs these repository permissions:
@@ -292,6 +293,9 @@ jobs:
         timeout-minutes: 30
         env: &backport_env
           BACKPORT_TARGETS: ${{ steps.targets.outputs.branches }}
+          # With a fixed date, the same cherry-pick always gives the same commit. The merge step relies
+          # on that to recognize a branch that an earlier attempt pushed.
+          GIT_COMMITTER_DATE: ${{ github.event.pull_request.merged_at }}
         uses: korthout/backport-action@v5
         with: &backport_inputs
           github_token: ${{ steps.app.outputs.token || github.token }}
@@ -325,9 +329,25 @@ jobs:
 
       # The action's own calls to GitHub are not tried again. When one fails while it reads the pull
       # request, it stops before it has opened or commented on anything, so it can simply start over.
-      - name: Wait before a second attempt
+      # When it hits the time limit instead, it can stop anywhere, so remove its local branches: it
+      # cannot create a branch that is already there.
+      #
+      # When it cannot open a patch pull request, the action has already commented on that and its step
+      # is green. That is not tried again here, because it could post the same comment twice.
+      - name: Prepare a second attempt
         if: steps.backport.outcome == 'failure'
-        run: sleep 30
+        env:
+          BRANCHES: ${{ steps.targets.outputs.branches }}
+          PULL_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          rm -f .git/index.lock
+          git reset --quiet --hard
+          git cherry-pick --quit
+          git checkout --quiet --detach
+          for branch in $BRANCHES; do
+            git update-ref -d "refs/heads/backport-${PULL_NUMBER}-to-${branch}"
+          done
+          sleep 30
 
       - name: Open the patch pull request (second attempt)
         id: backport_again
@@ -354,7 +374,7 @@ jobs:
           # left out had nothing to do, as long as the action got to the end ("true" or "false" here).
           RESULTS: ${{ steps.backport_again.outputs.was_successful_by_target || steps.backport.outputs.was_successful_by_target }}
           FINISHED: ${{ steps.backport_again.outputs.was_successful || steps.backport.outputs.was_successful }}
-          CREATED: ${{ steps.backport_again.outputs.created_pull_numbers || steps.backport.outputs.created_pull_numbers }}
+          CREATED: ${{ steps.backport.outputs.created_pull_numbers }} ${{ steps.backport_again.outputs.created_pull_numbers }}
           # Who the action comments as, and since when a comment is from this run.
           COMMENTER: ${{ steps.app.outputs.app-slug || 'github-actions' }}[bot]
           STARTED: ${{ steps.app_config.outputs.started }}
@@ -369,27 +389,27 @@ jobs:
           for branch in $BRANCHES; do
             if grep -Fxq "${branch}=true" <<< "$RESULTS"; then
               continue
-            elif [[ -n "$FINISHED" ]] && ! grep -Fxq "${branch}=false" <<< "$RESULTS"; then
-              echo "::notice::Nothing to backport to ${branch}: it already has the changes or a patch pull request, or this pull request only holds merge commits."
-              continue
             fi
 
-            # The pull request can exist even so, if the action stopped after opening it.
+            # The pull request can exist even so: opened by a first attempt that was cut off, or opened
+            # by GitHub although its answer was lost.
             if ! number="$(retry gh pr list --state all --base "$branch" \
                 --head "backport-${PULL_NUMBER}-to-${branch}" --json number,state,isCrossRepository \
                 --jq '[.[] | select((.isCrossRepository | not) and .state != "CLOSED") | .number] | max // empty')"; then
-              echo "- \`${branch}\`: the backport stopped with an error, and GitHub did not answer when asked whether its patch pull request exists." >> "$problems"
+              echo "- \`${branch}\`: GitHub did not answer when asked whether its patch pull request exists." >> "$problems"
             elif [[ -n "$number" ]]; then
-              CREATED="${CREATED:+$CREATED }${number}"
+              CREATED="${CREATED} ${number}"
             elif grep -Fxq "${branch}=false" <<< "$RESULTS"; then
               echo "::error::The backport to ${branch} was not created."
               refused+=("$branch")
               failed=1
+            elif [[ -n "$FINISHED" ]]; then
+              echo "::notice::Nothing to backport to ${branch}: it already has the changes, or this pull request only holds merge commits."
             else
               echo "- \`${branch}\`: the backport stopped with an error before its patch pull request was opened." >> "$problems"
             fi
           done
-          echo "created=${CREATED}" >> "$GITHUB_OUTPUT"
+          echo "created=$(xargs -n 1 <<< "$CREATED" | sort -nu | xargs)" >> "$GITHUB_OUTPUT"
 
           # The action says why in a comment for each of these, but carries on if a comment cannot be
           # posted. Not every comment names its branch, so count them.
@@ -399,7 +419,7 @@ jobs:
                 | select(test(\"^(Successfully created|Created) backport PR\") | not) | tojson")" || comments=""
             if (( $(grep -c . <<< "$comments") < ${#refused[@]} )); then
               for branch in "${refused[@]}"; do
-                grep -Fq "$branch" <<< "$comments" \
+                grep -Fq -e "\`${branch}\`" -e " ${branch} with exitcode " <<< "$comments" \
                   || echo "- \`${branch}\`: the backport action reported a failure." >> "$problems"
               done
             fi
@@ -447,11 +467,26 @@ jobs:
           # requests are waited for together.
           STARTED: ${{ steps.app_config.outputs.started }}
           WAIT_MINUTES: 45
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           not_merged=0
+          state_of() {
+            GH_TOKEN="$JOB_TOKEN" retry gh pr view "$1" --json state --jq .state || true
+          }
+
+          # leave_open NUMBER REASON, unless a person merged or closed it in the meantime.
           leave_open() {
-            echo "::error::Patch pull request #$1 was not merged: $2."
-            echo "Not merged automatically: $2. This pull request stays open. Fix the branch and merge it by hand, or close it." \
+            local state reason="$2" next="This pull request stays open. Fix the branch and merge it by hand, or close it."
+            state="$(state_of "$1")"
+            if [[ "$state" == "MERGED" ]]; then
+              echo "Patch pull request #$1 is already merged."
+              return 0
+            elif [[ "$state" == "CLOSED" ]]; then
+              reason="it was closed before it was merged"
+              next="The fix is not on this branch. If it should be, re-run [the workflow run](${RUN_URL}) to open a new pull request."
+            fi
+            echo "::error::Patch pull request #$1 was not merged: ${reason}."
+            echo "Not merged automatically: ${reason}. ${next}" \
               | GH_TOKEN="$JOB_TOKEN" backport-comment "$1" || echo "::warning::The comment on #$1 could not be posted."
             not_merged=1
           }
@@ -465,11 +500,12 @@ jobs:
                 return 0
               fi
               # The command can fail after the merge itself went through.
-              state="$(GH_TOKEN="$JOB_TOKEN" retry gh pr view "$1" --json state --jq .state || true)"
-              if [[ "$state" == "MERGED" || "$state" == "CLOSED" ]]; then
-                echo "Patch pull request #$1 is already ${state,,}."
+              state="$(state_of "$1")"
+              if [[ "$state" == "MERGED" ]]; then
+                echo "Patch pull request #$1 is already merged."
                 return 0
               fi
+              [[ "$state" != "CLOSED" ]] || return 1
               (( $(date +%s) < deadline )) || return 1
               sleep "$pause"
             done
@@ -492,10 +528,8 @@ jobs:
               continue
             fi
             # The action uses a backport branch that is already on GitHub as it is. Someone may have made
-            # it by hand, or an older run may have left it, so only merge what this run cherry-picked.
-            expected="$(git rev-parse --verify --quiet "refs/heads/${head_branch}^{tree}" || true)"
-            actual="$(retry gh api "repos/${GH_REPO}/git/commits/${head_sha}" --jq .tree.sha || true)"
-            if [[ -z "$expected" || "$actual" != "$expected" ]]; then
+            # it by hand, or an older run may have left it, so only merge the commit this run made.
+            if [[ "$(git rev-parse --verify --quiet "refs/heads/${head_branch}" || true)" != "$head_sha" ]]; then
               leave_open "$number" "its branch does not hold exactly the changes this run cherry-picked"
               continue
             fi

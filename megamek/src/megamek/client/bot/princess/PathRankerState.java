@@ -76,14 +76,14 @@ public class PathRankerState {
     public List<TargetRoll> getPSRList(MovePath path) {
     	return pathPSRLists.getOrDefault(path, null);
     }
-    
+
     /**
      * Caches the given PSR list for the given path.
      */
     public void putPSRList(MovePath path, List<TargetRoll> psrList) {
     	pathPSRLists.put(path, psrList);
     }
-    
+
     /**
      * This function clears the data that is only valid on a single pass through PathRanker.rankPaths
      */
@@ -91,7 +91,7 @@ public class PathRankerState {
     	pathSuccessProbabilities.clear();
     	pathPSRLists.clear();
     }
-    
+
     /**
      * Convenience method that clears the current path ranker state entirely.
      */

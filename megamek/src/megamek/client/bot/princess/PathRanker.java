@@ -171,7 +171,7 @@ public abstract class PathRanker implements IPathRanker {
     public TreeSet<RankedPath> rankPaths(List<MovePath> movePaths, Game game, int maxRange,
           double fallTolerance, List<Entity> enemies,
           List<Entity> friends) {
-    	
+
         // No point in ranking an empty list.
         if (movePaths.isEmpty()) {
             return new TreeSet<>();
@@ -718,12 +718,12 @@ public abstract class PathRanker implements IPathRanker {
 
     protected List<TargetRoll> getPSRList(MovePath path) {
     	List<TargetRoll> result = getOwner().getPathRankerState().getPSRList(path);
-    	
+
     	if (result == null) {
     		result = SharedUtility.getPSRList(path);
     		getOwner().getPathRankerState().putPSRList(path, result);
     	}
-    	
+
         return result;
     }
 

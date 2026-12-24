@@ -717,14 +717,14 @@ public abstract class PathRanker implements IPathRanker {
     }
 
     protected List<TargetRoll> getPSRList(MovePath path) {
-    	//List<TargetRoll> result = getOwner().getPathRankerState().getPSRList(path);
+    	List<TargetRoll> result = getOwner().getPathRankerState().getPSRList(path);
     	
-    	//if (result == null) {
-    	//	result = SharedUtility.getPSRList(path);
-    	//	getOwner().getPathRankerState().putPSRList(path, result);
-    	//}
+    	if (result == null) {
+    		result = SharedUtility.getPSRList(path);
+    		getOwner().getPathRankerState().putPSRList(path, result);
+    	}
     	
-        return SharedUtility.getPSRList(path);//result;
+        return result;
     }
 
     @Override

@@ -98,10 +98,10 @@ class PacketPauseGate {
      * Ends the pause as the game returns to the lobby. The held packets belong to the game that was just ended (moves,
      * attacks, phase Done signals), so they are thrown away rather than processed in the lobby.
      *
-     * @return the number of held packets thrown away
+     * @return the held packets that were thrown away
      */
-    synchronized int endPauseForLobby() {
-        int discardedPackets = heldPackets.size();
+    synchronized List<ReceivedPacket> endPauseForLobby() {
+        List<ReceivedPacket> discardedPackets = new ArrayList<>(heldPackets);
         heldPackets.clear();
         isPaused = false;
         return discardedPackets;

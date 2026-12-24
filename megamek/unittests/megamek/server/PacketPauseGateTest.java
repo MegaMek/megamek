@@ -89,13 +89,17 @@ class PacketPauseGateTest {
     @Test
     @DisplayName("Returning to the lobby while paused ends the pause and throws the held packets away")
     void lobbyEndsPauseAndDiscardsHeldPackets() {
+        ReceivedPacket firstPacket = doneReceivedPacket();
+        ReceivedPacket secondPacket = doneReceivedPacket();
         pauseGate.pause();
-        pauseGate.holdIfPaused(doneReceivedPacket());
-        pauseGate.holdIfPaused(doneReceivedPacket());
+        pauseGate.holdIfPaused(firstPacket);
+        pauseGate.holdIfPaused(secondPacket);
 
-        int discardedPackets = pauseGate.endPauseForLobby();
+        List<ReceivedPacket> discardedPackets = pauseGate.endPauseForLobby();
 
-        assertEquals(2, discardedPackets, "both held packets should be thrown away");
+        assertEquals(2, discardedPackets.size(), "both held packets should be thrown away");
+        assertSame(firstPacket, discardedPackets.get(0));
+        assertSame(secondPacket, discardedPackets.get(1));
         assertFalse(pauseGate.isPaused(), "the lobby should not be paused");
         assertFalse(pauseGate.holdIfPaused(doneReceivedPacket()),
               "a Done press in the lobby should pass straight through");

@@ -37,6 +37,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Vector;
 
+import megamek.client.ui.Messages;
 import megamek.common.Hex;
 import megamek.common.OffBoardDirection;
 import megamek.common.board.Coords;
@@ -48,6 +49,7 @@ import megamek.common.turns.SpecificEntityTurn;
 import megamek.common.units.Entity;
 import megamek.common.units.IAero;
 import megamek.logging.MMLogger;
+import megamek.server.PacketProcessingException;
 
 /**
  * Handles unit deployment for the TWGameManager (not minefields or arty auto hexes)
@@ -68,8 +70,7 @@ public class DeploymentProcessor extends AbstractTWRuleHandler {
         Entity entity = getGame().getEntity(packet.getIntValue(0));
 
         if (entity == null) {
-            LOGGER.error("Entity received was invalid");
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.deploymentUnknownEntity"));
         }
 
         Coords coords = packet.getCoords(1);
@@ -82,13 +83,16 @@ public class DeploymentProcessor extends AbstractTWRuleHandler {
         Vector<Entity> loadVector = new Vector<>();
         for (int i = 0; i < loadedCount; i++) {
             int loadedId = packet.getIntValue(7 + i);
-            loadVector.addElement(getGame().getEntity(loadedId));
+            Entity loaded = getGame().getEntity(loadedId);
+            if (loaded == null) {
+                throw new PacketProcessingException(Messages.getString("Server.packet.deploymentUnknownLoadedEntity"));
+            }
+            loadVector.addElement(loaded);
         }
 
         // is this the right phase?
         if (!getGame().getPhase().isDeployment()) {
-            LOGGER.error("Server got deployment packet in wrong phase");
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.deploymentWrongPhase"));
         }
 
         // can this player/entity act right now?
@@ -117,7 +121,8 @@ public class DeploymentProcessor extends AbstractTWRuleHandler {
             if (turn != null) {
                 gameManager.send(connId, gameManager.getPacketHelper().createTurnIndexPacket(turn.playerId()));
             }
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.invalidDeployment",
+                  entity.getShortName()));
         }
 
         // Under double blind the client cannot see enemy units, so it may deploy onto one (issue 9488)
@@ -125,7 +130,7 @@ public class DeploymentProcessor extends AbstractTWRuleHandler {
               assaultDrop);
         if (blocker != null) {
             deploymentServerHelper.refuseStackedDeployment(connId, entity, blocker, coords, turn.playerId());
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.deploymentBlocked"));
         }
 
         // looks like mostly everything's okay
@@ -166,13 +171,11 @@ public class DeploymentProcessor extends AbstractTWRuleHandler {
         Entity loaded = getGame().getEntity(packet.getIntValue(1));
 
         if (loader == null) {
-            LOGGER.error("Received bad entity for loader unload");
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.unloadUnknownLoader"));
         }
 
         if (loaded == null) {
-            LOGGER.error("Received bad entity for loaded unload.");
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.unloadUnknownEntity"));
         }
 
         if (!getGame().getPhase().isDeployment()) {
@@ -181,7 +184,8 @@ public class DeploymentProcessor extends AbstractTWRuleHandler {
                   connId;
             msg += ", Entity: " + loader.getShortName();
             LOGGER.error(msg);
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.unloadWrongPhase",
+                  loader.getShortName()));
         }
 
         // can this player/entity act right now?
@@ -196,7 +200,8 @@ public class DeploymentProcessor extends AbstractTWRuleHandler {
             LOGGER.error(msg);
             gameManager.send(connId, gameManager.getPacketHelper().createTurnListPacket());
             gameManager.send(connId, gameManager.getPacketHelper().createTurnIndexPacket(connId));
-            return;
+            throw new PacketProcessingException(Messages.getString("Server.packet.invalidUnload",
+                  loader.getShortName()));
         }
 
         // Unload and call entityUpdate

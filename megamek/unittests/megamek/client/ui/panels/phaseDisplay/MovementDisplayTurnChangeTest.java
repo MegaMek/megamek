@@ -34,9 +34,14 @@
 package megamek.client.ui.panels.phaseDisplay;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -46,6 +51,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.List;
 import javax.swing.JLabel;
 
@@ -55,6 +61,7 @@ import megamek.client.ui.clientGUI.ClientGUI;
 import megamek.client.ui.clientGUI.CommonMenuBar;
 import megamek.client.ui.clientGUI.MegaMekGUI;
 import megamek.client.ui.clientGUI.boardview.BoardView;
+import megamek.client.ui.clientGUI.boardview.overlay.ToastLevel;
 import megamek.client.ui.dialogs.unitDisplay.UnitDisplayPanel;
 import megamek.client.ui.util.MegaMekController;
 import megamek.common.Hex;
@@ -65,12 +72,19 @@ import megamek.common.enums.GamePhase;
 import megamek.common.event.GameTurnChangeEvent;
 import megamek.common.game.Game;
 import megamek.common.game.GameTurn;
+import megamek.common.net.enums.PacketCommand;
+import megamek.common.net.enums.PacketFailureCode;
+import megamek.common.net.packets.Packet;
+import megamek.common.options.GameOptions;
+import megamek.common.options.OptionsConstants;
 import megamek.common.units.BipedMek;
 import megamek.common.units.Targetable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
@@ -88,6 +102,7 @@ class MovementDisplayTurnChangeTest {
 
     private MockedStatic<MegaMekGUI> mockedMegaMekGUI;
     private Game game;
+    private ClientGUI clientGUI;
     private MovementDisplay movementDisplay;
 
     @BeforeEach
@@ -130,17 +145,17 @@ class MovementDisplayTurnChangeTest {
               (game.getTurn() != null) && (game.getTurn().playerId() == LOCAL_PLAYER_ID));
         when(mockClient.getFirstEntityNum()).thenReturn(stalker.getId());
 
-        ClientGUI mockClientGUI = mock(ClientGUI.class);
-        mockClientGUI.controller = mockController;
+        clientGUI = mock(ClientGUI.class);
+        clientGUI.controller = mockController;
         BoardView boardView = mock(BoardView.class);
-        when(mockClientGUI.getClient()).thenReturn(mockClient);
-        when(mockClientGUI.boardViews()).thenReturn(List.of());
-        when(mockClientGUI.getMenuBar()).thenReturn(mock(CommonMenuBar.class));
-        when(mockClientGUI.getUnitDisplay()).thenReturn(mock(UnitDisplayPanel.class));
-        when(mockClientGUI.getBoardView((Targetable) any())).thenReturn(boardView);
-        when(mockClientGUI.getBoardView(anyInt())).thenReturn(boardView);
+        when(clientGUI.getClient()).thenReturn(mockClient);
+        when(clientGUI.boardViews()).thenReturn(List.of());
+        when(clientGUI.getMenuBar()).thenReturn(mock(CommonMenuBar.class));
+        when(clientGUI.getUnitDisplay()).thenReturn(mock(UnitDisplayPanel.class));
+        when(clientGUI.getBoardView((Targetable) any())).thenReturn(boardView);
+        when(clientGUI.getBoardView(anyInt())).thenReturn(boardView);
 
-        movementDisplay = new MovementDisplay(mockClientGUI);
+        movementDisplay = new MovementDisplay(clientGUI);
     }
 
     @AfterEach
@@ -216,6 +231,123 @@ class MovementDisplayTurnChangeTest {
         assertEquals(LOCAL_PLAYER_ID, replayed.getValue().getPlayer().getId(), "The replay is for our turn");
         assertEquals(ESCORT_PLAYER_ID, replayed.getValue().getPreviousPlayerId(),
               "The replay names ESCORT, whose turn came before ours, as the previous player");
+    }
+
+    @Test
+    @DisplayName("a confirmed move replays the next consecutive turn for the same player")
+    void consecutiveTurnsForSamePlayerResumeAfterMovementConfirmation() throws Exception {
+        BipedMek secondMek = new BipedMek();
+        secondMek.setGame(game);
+        secondMek.setOwner(game.getPlayer(LOCAL_PLAYER_ID));
+        secondMek.setBoardId(game.getBoard().getBoardId());
+        secondMek.setDeployed(true);
+        game.addEntity(secondMek);
+        secondMek.setPosition(new Coords(2, 2));
+        secondMek.setDone(false);
+
+        game.setTurnVector(List.of(new GameTurn(CONVOY_PLAYER_ID), new GameTurn(LOCAL_PLAYER_ID),
+              new GameTurn(LOCAL_PLAYER_ID)));
+        game.setTurnIndex(0, Player.PLAYER_NONE);
+        game.setTurnIndex(1, CONVOY_PLAYER_ID);
+        setMovementSubmissionPending(true);
+
+        game.setTurnIndex(2, LOCAL_PLAYER_ID);
+        assertTrue(isMovementSubmissionPending());
+
+        handleMovementResponse(new Packet(PacketCommand.PACKET_CONFIRMATION));
+
+        assertFalse(isMovementSubmissionPending());
+        assertTrue(statusText().startsWith(yourTurnText()),
+              "The second consecutive unit turn should be handed to the movement display");
+        verify(clientGUI, times(2)).bingMyTurn();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    @DisplayName("a rejected move replays the next consecutive turn for the same player")
+    void consecutiveTurnsForSamePlayerResumeAfterMovementRejection(boolean simultaneous) throws Exception {
+        GameOptions options = spy(game.getOptions());
+        doReturn(simultaneous).when(options).booleanOption(OptionsConstants.INIT_SIMULTANEOUS_MOVEMENT);
+        game.setOptions(options);
+
+        BipedMek secondMek = new BipedMek();
+        secondMek.setGame(game);
+        secondMek.setOwner(game.getPlayer(LOCAL_PLAYER_ID));
+        secondMek.setBoardId(game.getBoard().getBoardId());
+        secondMek.setDeployed(true);
+        game.addEntity(secondMek);
+        secondMek.setPosition(new Coords(2, 2));
+        secondMek.setDone(false);
+
+        game.setTurnVector(List.of(new GameTurn(CONVOY_PLAYER_ID), new GameTurn(LOCAL_PLAYER_ID),
+              new GameTurn(LOCAL_PLAYER_ID)));
+        game.setTurnIndex(0, Player.PLAYER_NONE);
+        game.setTurnIndex(1, CONVOY_PLAYER_ID);
+        setMovementSubmissionPending(true);
+
+        game.setTurnIndex(2, LOCAL_PLAYER_ID);
+        assertTrue(isMovementSubmissionPending());
+
+        Packet rejected = new Packet(PacketCommand.PACKET_FAILURE, 1L, "Rejected", PacketFailureCode.RULE_BLOCKED);
+        clearInvocations(clientGUI);
+        handleMovementResponse(rejected);
+
+        assertFalse(isMovementSubmissionPending());
+        assertTrue(statusText().startsWith(yourTurnText()),
+              "The second consecutive unit turn should be handed to the movement display");
+        verify(clientGUI, times(1)).bingMyTurn();
+    }
+
+    @Test
+    @DisplayName("a movement timeout keeps the submission locked and shows one waiting notice")
+    void movementTimeoutKeepsWaitingForTheServerResponse() throws Exception {
+        setMovementSubmissionPending(true);
+        Packet timeout = new Packet(PacketCommand.PACKET_FAILURE, 1L,
+              Messages.getString("AbstractClient.packetTimeoutMessage"), PacketFailureCode.TIMEOUT);
+
+        handleMovementResponse(timeout);
+        handleMovementResponse(timeout);
+
+        assertTrue(isMovementSubmissionPending(), "A timeout does not reject the queued movement");
+        verify(clientGUI, never()).addToast(any(ToastLevel.class), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("a phase change clears a pending movement submission and its deferred turn")
+    void phaseChangeClearsPendingMovementState() throws Exception {
+        game.setTurnIndex(1, CONVOY_PLAYER_ID);
+        setMovementSubmissionPending(true);
+        game.setTurnIndex(2, LOCAL_PLAYER_ID);
+        assertTrue(isMovementSubmissionPending());
+
+        game.setPhase(GamePhase.LOUNGE);
+
+        assertFalse(isMovementSubmissionPending());
+        assertNull(pendingTurnChange());
+    }
+
+    private void setMovementSubmissionPending(boolean pending) throws Exception {
+        Field field = MovementDisplay.class.getDeclaredField("movementSubmissionPending");
+        field.setAccessible(true);
+        field.setBoolean(movementDisplay, pending);
+    }
+
+    private boolean isMovementSubmissionPending() throws Exception {
+        Field field = MovementDisplay.class.getDeclaredField("movementSubmissionPending");
+        field.setAccessible(true);
+        return field.getBoolean(movementDisplay);
+    }
+
+    private GameTurnChangeEvent pendingTurnChange() throws Exception {
+        Field field = MovementDisplay.class.getDeclaredField("pendingTurnChange");
+        field.setAccessible(true);
+        return (GameTurnChangeEvent) field.get(movementDisplay);
+    }
+
+    private void handleMovementResponse(Packet response) throws Exception {
+        Method method = MovementDisplay.class.getDeclaredMethod("handleMovementResponse", Packet.class);
+        method.setAccessible(true);
+        method.invoke(movementDisplay, response);
     }
 
     private String statusText() throws Exception {

@@ -34,6 +34,7 @@ package megamek.server.totalWarfare;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -45,6 +46,7 @@ import megamek.common.Player;
 import megamek.common.game.BotHonorReport;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.Packet;
+import megamek.server.PacketProcessingException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -59,6 +61,7 @@ class HonorReportRelayTest {
 
     private static final int BOT_ID = 0;
     private static final int HUMAN_ID = 1;
+
 
     private TWGameManager gameManager;
 
@@ -92,7 +95,9 @@ class HonorReportRelayTest {
 
     @Test
     void aHumanCannotReportUnitsAsWithdrawing() {
-        gameManager.handlePacket(HUMAN_ID, new Packet(PacketCommand.PRINCESS_DISHONORED, withdrawingReport()));
+        assertThrows(PacketProcessingException.class,
+              () -> gameManager.handlePacket(HUMAN_ID,
+                    new Packet(PacketCommand.PRINCESS_DISHONORED, withdrawingReport())));
 
         verify(gameManager, never()).send(any(Packet.class));
     }
@@ -100,7 +105,9 @@ class HonorReportRelayTest {
     @Test
     void aBotPacketWithoutAReportIsDropped() {
         // The old format, a bare list of player IDs, carries no Forced Withdrawal state and is no longer relayed.
-        gameManager.handlePacket(BOT_ID, new Packet(PacketCommand.PRINCESS_DISHONORED, List.of(HUMAN_ID)));
+        assertThrows(PacketProcessingException.class,
+              () -> gameManager.handlePacket(BOT_ID,
+                    new Packet(PacketCommand.PRINCESS_DISHONORED, List.of(HUMAN_ID))));
 
         verify(gameManager, never()).send(any(Packet.class));
     }

@@ -48,6 +48,10 @@ class UnsafeInventory(ValueError):
     pass
 
 
+class NotFound(UnsafeInventory):
+    """GitHub answered 404: missing, or created too recently to be visible yet."""
+
+
 CREDENTIAL_LINE = re.compile(r"token|authorization|password|secret|cookie", re.I)
 OPAQUE = re.compile(r"[A-Za-z0-9_+/\-=]{32,}")
 OPAQUE_SEGMENT = re.compile(r"[A-Za-z0-9_+\-=]{32,}")
@@ -444,7 +448,9 @@ def gh_get(endpoint, runner=subprocess.run):
             lambda _: runner(["gh", "api", endpoint], capture_output=True, check=True),
             transient_gh_failure, f"gh API GET {endpoint}")
     except (OSError, subprocess.CalledProcessError) as error:
-        raise UnsafeInventory(f"gh API GET {endpoint} failed: {failure_detail(error)}") from None
+        statuses = HTTP_STATUS.findall("\n".join(output_texts(error)))
+        kind = NotFound if statuses and statuses[-1] == "404" else UnsafeInventory
+        raise kind(f"gh API GET {endpoint} failed: {failure_detail(error)}") from None
     return parse_json(result.stdout)
 
 

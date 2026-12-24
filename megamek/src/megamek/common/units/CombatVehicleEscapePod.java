@@ -145,7 +145,6 @@ public class CombatVehicleEscapePod extends EjectedCrew {
     /**
      * @return true if the crew is still inside the pod
      */
-    @Deprecated(since = "0.51.0", forRemoval = true)
     public boolean isCrewInside() {
         return crewInside;
     }

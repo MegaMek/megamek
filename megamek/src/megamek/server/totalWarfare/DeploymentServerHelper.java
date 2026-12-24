@@ -41,6 +41,7 @@ import megamek.client.ui.Messages;
 import megamek.common.Hex;
 import megamek.common.OffBoardDirection;
 import megamek.common.Player;
+import megamek.common.board.Board;
 import megamek.common.board.Coords;
 import megamek.common.compute.Compute;
 import megamek.common.enums.BuildingType;
@@ -69,6 +70,58 @@ public class DeploymentServerHelper {
 
     DeploymentServerHelper(TWGameManager gameManager) {
         this.gameManager = gameManager;
+    }
+
+    static boolean canSurviveDeployment(Game game, Entity entity) {
+        return canSurviveDeployment(game, entity, entity.isOffBoard() ? game.getBoard() : game.getBoard(entity));
+    }
+
+    /** Only extreme temperatures can be escaped by picking a different hex on the target board. */
+    private static boolean canSurviveDeployment(Game game, Entity entity, @Nullable Board board) {
+        if (board == null) {
+            return false;
+        }
+        if (game.getPlanetaryConditions().whyDeploymentDoomed(entity, game, board, null, 0, false) == null) {
+            return true;
+        }
+        if (!entity.isOffBoard() && game.getPlanetaryConditions().isExtremeTemperature()
+              && entity.doomedInExtremeTemp()) {
+            for (IBuilding building : board.getBuildingsVector()) {
+                for (Coords coords : building.getCoordsList()) {
+                    if (board.isLegalDeployment(coords, entity)
+                          && !entity.isLocationProhibited(coords, board.getBoardId(), 0)
+                          && (game.getPlanetaryConditions().whyDeploymentDoomed(entity, game, board, coords,
+                                0, false) == null)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Check before loading passengers, moving the train or rolling for a building collapse. */
+    boolean refuseLethalDeployment(Entity entity, Coords coords, int boardId, int elevation, boolean assaultDrop) {
+        Game game = gameManager.getGame();
+        Board board = game.getBoard(boardId);
+        String reason = game.getPlanetaryConditions().whyDeploymentDoomed(entity, game, board,
+              coords, elevation, assaultDrop);
+        if (reason == null) {
+            return false;
+        }
+        if (game.getPhase().isDeployment() && entity.getOwner().isBot()
+              && !canSurviveDeployment(game, entity, board)) {
+            gameManager.excludeFromDeployment(entity);
+            gameManager.endCurrentTurn(entity);
+            return true;
+        }
+        int owner = entity.getOwnerId();
+        gameManager.sendServerChat(owner, Messages.getString("DeploymentDisplay.ConfirmDoomed.message",
+              entity.getShortName(), reason));
+        resendRefusedUnit(owner, entity);
+        gameManager.send(owner, gameManager.getPacketHelper().createTurnListPacket());
+        gameManager.send(owner, gameManager.getPacketHelper().createTurnIndexPacket(owner));
+        return true;
     }
 
     /**

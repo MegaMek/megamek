@@ -17,6 +17,8 @@ name: Backport Merged Pull Requests
 #
 # The label also works when added after the merge.
 #
+# Merge commits in the pull request, such as "Merge branch 'main'", are left out of the cherry-pick.
+#
 # main and the release branch drift apart, so some fixes will not fit. If the cherry-pick conflicts,
 # the workflow opens the patch pull request as a draft with the conflict committed, and comments on
 # the main pull request with how to resolve it. A draft is never merged automatically: fix the
@@ -28,8 +30,23 @@ name: Backport Merged Pull Requests
 # release branch holds older code than main. If the build fails, the patch pull request stays open
 # and a comment on it says why.
 #
+# The run is red when a backport that was asked for has no patch pull request, and when a patch pull
+# request should have been merged and was not. A comment on the pull request says why. Running it
+# again is safe: a target that already has a patch pull request, open or merged, is left alone. The
+# run is green when there is nothing to do: the patch pull request exists, or the target branch
+# already holds the changes.
+#
+# Calls to GitHub that fail or hang are tried again. If GitHub still does not answer, the run is red;
+# that is never taken to mean "there is no release branch".
+#
 # The App is set with the BACKPORT_APP_ID variable and the BACKPORT_APP_PRIVATE_KEY secret
-# (repository or organization level). It needs write access to contents and pull requests.
+# (repository or organization level). It needs these repository permissions:
+#
+#     Contents: read and write         push the backport branch and merge
+#     Pull requests: read and write    open, label and merge the patch pull request
+#     Actions: read                    see whether the patch pull request's CI passed
+#
+# If the App is missing one of them, no App token is made and the run carries on without the App.
 #
 # To keep the App but stop the automatic merge, set the BACKPORT_AUTO_MERGE variable to "false". The
 # patch pull request is still opened and built; a person merges it. Use this once main has moved far
@@ -39,7 +56,7 @@ name: Backport Merged Pull Requests
 # it then, and nothing is merged automatically: close and reopen it to run CI, then merge it by hand.
 #
 # pull_request_target gives the token write access when the main pull request came from a fork. The
-# workflow only cherry-picks the merged commit; it never builds or runs the pull request's code.
+# workflow only cherry-picks the merged commits; it never builds or runs the pull request's code.
 on:
   pull_request_target:
     types: [ closed, labeled ]
@@ -67,7 +84,11 @@ jobs:
       )
     runs-on: ubuntu-latest
     # Long enough to wait for the patch pull request's build before merging it.
-    timeout-minutes: 120
+    timeout-minutes: 90
+    defaults:
+      run:
+        # Naming the shell also turns on "pipefail", so a failed command in a pipe is not missed.
+        shell: bash
 
     steps:
       # Secrets cannot be read in an "if", so this step turns "is the App set up?" into an output.
@@ -77,6 +98,7 @@ jobs:
           APP_ID: ${{ vars.BACKPORT_APP_ID }}
           APP_KEY_PRESENT: ${{ secrets.BACKPORT_APP_PRIVATE_KEY != '' }}
         run: |
+          echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
           if [[ -n "$APP_ID" && "$APP_KEY_PRESENT" == "true" ]]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
@@ -98,6 +120,7 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-pull-requests: write
+          permission-actions: read
 
       # The title only reaches the shell through an environment variable.
       - name: Build the (PATCH) title
@@ -114,26 +137,132 @@ jobs:
           patch_title="${patch_title//\$\{/\{}"
           echo "patch_title=${patch_title}" >> "$GITHUB_OUTPUT"
 
-      # The branch the "Backport" label sends a fix to: the BACKPORT_BRANCH variable when it is set,
-      # otherwise the newest releases/<version> branch, compared as version numbers.
-      - name: Find the current release branch
-        id: release
+      # A connection to GitHub sometimes hangs, and git only gives up after five minutes. These
+      # commands go first on the PATH for the steps below, including the backport action's own git.
+      - name: Set up commands that try again
+        run: |
+          bin="$RUNNER_TEMP/backport-bin"
+          mkdir -p "$bin"
+
+          # retry COMMAND...: up to four attempts of 90 seconds. Prints the output of the last one.
+          cat > "$bin/retry" <<'EOF'
+          #!/usr/bin/env bash
+          out="$(mktemp)"
+          err="$(mktemp)"
+          trap 'rm -f "$out" "$err"' EXIT
+          for pause in 5 15 30 0; do
+            code=0
+            LC_ALL=C timeout --kill-after=10 90 "$@" > "$out" 2> "$err" || code=$?
+            # Git got a clear answer from GitHub, so asking again would not change it.
+            if (( code == 0 )) || grep -qE "couldn't find remote ref|\[(remote )?rejected\]" "$err"; then
+              cat "$out"
+              cat "$err" >&2
+              exit "$code"
+            fi
+            cat "$err" >&2
+            echo "Attempt failed with exit code ${code} (124 means it timed out): $1 $2" >&2
+            sleep "$pause"
+          done
+          # The backport action reads git's exit code 128 as "no such branch", so do not pass it on.
+          exit 1
+          EOF
+
+          # git: the real git, with "retry" for the commands that talk to GitHub.
+          cat > "$bin/git" <<EOF
+          #!/usr/bin/env bash
+          case "\$1" in
+            fetch | push | ls-remote) exec "$bin/retry" "$(command -v git)" "\$@" ;;
+            *) exec "$(command -v git)" "\$@" ;;
+          esac
+          EOF
+
+          # backport-comment NUMBER < TEXT: comments on a pull request. There is one comment for each
+          # run on a pull request, so trying again or re-running updates it instead of adding another.
+          cat > "$bin/backport-comment" <<'EOF'
+          #!/usr/bin/env bash
+          marker="<!-- backport run ${GITHUB_RUN_ID} -->"
+          body="$(cat)"$'\n\n'"$marker"
+          comments="repos/${GITHUB_REPOSITORY}/issues/$1/comments"
+          for pause in 5 15 0; do
+            ids="$(retry gh api --paginate "${comments}?per_page=100" \
+              --jq ".[] | select(.user.type == \"Bot\" and (.body | contains(\"${marker}\"))) | .id")" || exit 1
+            if [[ -n "$ids" ]]; then
+              call=(--method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${ids%%$'\n'*}")
+            else
+              call=(--method POST "$comments")
+            fi
+            timeout 90 gh api "${call[@]}" --raw-field body="$body" --silent && exit 0
+            sleep "$pause"
+          done
+          exit 1
+          EOF
+
+          chmod +x "$bin"/*
+          echo "$bin" >> "$GITHUB_PATH"
+
+      # The "Backport" label means the BACKPORT_BRANCH variable when it is set, otherwise the newest
+      # releases/<version> branch, compared as version numbers. A "backport <branch>" label names its
+      # own branch. A target that cannot be handled is written to the problems file, for the check
+      # further down to report, so that the other targets still get their patch pull request.
+      - name: Find the branches this fix goes to
+        id: targets
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PULL_NUMBER: ${{ github.event.pull_request.number }}
+          # The pull request's own branch, when it is a branch of this repository.
+          OWN_BRANCH: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref || '' }}
           PINNED_BRANCH: ${{ vars.BACKPORT_BRANCH }}
           REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
-          if [[ -n "$PINNED_BRANCH" ]]; then
-            branch="$PINNED_BRANCH"
-          else
-            branch="$(git ls-remote --heads "$REPOSITORY_URL" 'releases/*' | sed 's#.*refs/heads/##' | sort -V | tail -n 1)"
-          fi
-          if [[ -z "$branch" ]]; then
-            echo "::warning::No releases/* branch found, so the Backport label has nowhere to send this fix."
-          fi
-          echo "Current release branch: ${branch:-none}"
-          echo "branch=${branch}" >> "$GITHUB_OUTPUT"
+          problems="$RUNNER_TEMP/backport-problems"
+          : > "$problems"
+
+          # GitHub ignores case in label names, and in the "if" at the top of this job.
+          labels="$(jq -r '.[] | select(test("^backport( |$)"; "i"))' <<< "$LABELS")"
+          requested=()
+          while IFS= read -r label; do
+            if [[ -z "$label" ]]; then
+              continue
+            elif [[ "$label" == *" "* ]]; then
+              requested+=("${label#* }")
+            elif [[ -n "$PINNED_BRANCH" ]]; then
+              requested+=("$PINNED_BRANCH")
+            elif ! heads="$(git ls-remote --heads "$REPOSITORY_URL" 'refs/heads/releases/*')"; then
+              echo "- The current release branch: GitHub did not answer when asked for the list of release branches." >> "$problems"
+            elif [[ -z "$heads" ]]; then
+              echo "- The current release branch: this repository has no \`releases/*\` branch." >> "$problems"
+            else
+              requested+=("$(cut -d / -f 3- <<< "$heads" | sort -V | tail -n 1)")
+            fi
+          done <<< "$labels"
+
+          branches=""
+          for branch in "${requested[@]}"; do
+            if ! git check-ref-format --branch "$branch" > /dev/null 2>&1; then
+              echo "- \`${branch}\`: this is not a valid branch name." >> "$problems"
+            elif [[ " $branches " == *" $branch "* ]]; then
+              continue
+            elif [[ "$branch" == "$OWN_BRANCH" ]]; then
+              echo "::notice::${branch} is the branch this pull request came from. Nothing to backport to it."
+            # Forks can use the same branch name, so only a pull request from this repository counts.
+            elif ! existing="$(retry gh pr list --state all --base "$branch" \
+                --head "backport-${PULL_NUMBER}-to-${branch}" --json number,state,isCrossRepository \
+                --jq '[.[] | select((.isCrossRepository | not) and .state != "CLOSED") | .number] | max // empty')"; then
+              echo "- \`${branch}\`: GitHub did not answer when asked whether a patch pull request already exists." >> "$problems"
+            elif [[ -n "$existing" ]]; then
+              echo "::notice::${branch} already has patch pull request #${existing}. Nothing to do."
+            else
+              branches="${branches:+$branches }${branch}"
+            fi
+          done
+          echo "Branches to backport to: ${branches:-none}"
+          echo "branches=${branches}" >> "$GITHUB_OUTPUT"
 
       - name: Check out the repository
+        if: steps.targets.outputs.branches != ''
+        timeout-minutes: 15
         uses: actions/checkout@v7
         with:
           # The backport branch is pushed with this token.
@@ -141,13 +270,18 @@ jobs:
 
       - name: Open the patch pull request
         id: backport
+        if: steps.targets.outputs.branches != ''
+        timeout-minutes: 30
         uses: korthout/backport-action@v5
         with:
           github_token: ${{ steps.app.outputs.token || github.token }}
           pull_title: ${{ steps.title.outputs.patch_title }}
-          # The "Backport" label means the current release branch. A "backport <branch>" label names
-          # its own branch, and the action reads those by itself.
-          target_branches: ${{ contains(github.event.pull_request.labels.*.name, 'Backport') && steps.release.outputs.branch || '' }}
+          # Every target is in this list, so the action does not read the labels itself.
+          target_branches: ${{ steps.targets.outputs.branches }}
+          label_pattern: ''
+          # A merge from main in the pull request is not part of the fix. By default the action refuses
+          # the whole pull request because of it.
+          merge_commits: skip
           # The note at the top says plainly that no person opened this pull request.
           pull_description: |-
             > [!NOTE]
@@ -159,7 +293,7 @@ jobs:
 
             ${pull_description}
           # The same labels as the main pull request, apart from the backport labels.
-          copy_labels_pattern: '^(?!Backport$).*'
+          copy_labels_pattern: '^(?![Bb]ackport( |$)).*'
           # Marks the pull request as opened by this workflow, in pull request lists as well as on the page.
           add_labels: Automated Backport
           # The author of the fix owns the backport, and any conflict in it.
@@ -169,67 +303,180 @@ jobs:
           experimental: >
             {"conflict_resolution": "draft_commit_conflicts"}
 
+      # The action's step can be green when it opened nothing, and can stop halfway after opening some.
+      # So look at each target, and make the run red if one has no patch pull request.
+      - name: Check that every backport has a pull request
+        id: check
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PULL_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TARGETS_FOUND: ${{ steps.targets.outcome == 'success' }}
+          BRANCHES: ${{ steps.targets.outputs.branches }}
+          # The action's own account: "<branch>=true" or "<branch>=false" for each target. A target it
+          # left out had nothing to do, as long as the action got to the end ("true" or "false" here).
+          RESULTS: ${{ steps.backport.outputs.was_successful_by_target }}
+          FINISHED: ${{ steps.backport.outputs.was_successful }}
+          CREATED: ${{ steps.backport.outputs.created_pull_numbers }}
+        run: |
+          problems="$RUNNER_TEMP/backport-problems"
+          failed=0
+          if [[ "$TARGETS_FOUND" != "true" ]]; then
+            echo "- The run stopped before it knew which branches to backport to." >> "$problems"
+          fi
+
+          for branch in $BRANCHES; do
+            if grep -Fxq "${branch}=true" <<< "$RESULTS"; then
+              continue
+            elif [[ -n "$FINISHED" ]] && ! grep -Fxq "${branch}=false" <<< "$RESULTS"; then
+              echo "::notice::Nothing to backport to ${branch}: it already has the changes or a patch pull request, or this pull request only holds merge commits."
+              continue
+            fi
+
+            # The pull request can exist even so, if the action stopped after opening it.
+            if ! number="$(retry gh pr list --state all --base "$branch" \
+                --head "backport-${PULL_NUMBER}-to-${branch}" --json number,state,isCrossRepository \
+                --jq '[.[] | select((.isCrossRepository | not) and .state != "CLOSED") | .number] | max // empty')"; then
+              echo "- \`${branch}\`: the backport stopped with an error, and GitHub did not answer when asked whether its patch pull request exists." >> "$problems"
+            elif [[ -n "$number" ]]; then
+              CREATED="${CREATED:+$CREATED }${number}"
+            elif grep -Fxq "${branch}=false" <<< "$RESULTS"; then
+              # The action has already said why in a comment.
+              echo "::error::The backport to ${branch} was not created."
+              failed=1
+            else
+              echo "- \`${branch}\`: the backport stopped with an error before its patch pull request was opened." >> "$problems"
+            fi
+          done
+          echo "created=${CREATED}" >> "$GITHUB_OUTPUT"
+
+          if [[ -s "$problems" ]]; then
+            failed=1
+            while IFS= read -r problem; do
+              echo "::error::Backport not created. ${problem#- }"
+            done < "$problems"
+            {
+              echo "This pull request was not backported to:"
+              echo
+              cat "$problems"
+              echo
+              echo "[The workflow run](${RUN_URL}) has the details. Re-run it to try again, or open the patch pull request by hand."
+            } | backport-comment "$PULL_NUMBER" || echo "::warning::The comment on #${PULL_NUMBER} could not be posted."
+          fi
+          exit "$failed"
+
       # The fix was reviewed on main, so the patch pull request needs no second review. It does need
       # its own build, because the release branch holds older code. Wait for every CI run on the
-      # patch commit, then merge only if all of them passed.
+      # patch commit, then merge only if all of them passed. This also runs when another target failed.
       - name: Merge the patch pull request once its build passes
         if: >
+          !cancelled() &&
           steps.app.outputs.token != '' &&
-          steps.backport.outputs.created_pull_numbers != '' &&
+          steps.check.outputs.created != '' &&
           vars.BACKPORT_AUTO_MERGE != 'false'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           GH_REPO: ${{ github.repository }}
-          PATCH_PULL_NUMBERS: ${{ steps.backport.outputs.created_pull_numbers }}
+          # For the comments. Unlike the App's token, it lasts as long as the job.
+          JOB_TOKEN: ${{ github.token }}
+          PATCH_PULL_NUMBERS: ${{ steps.check.outputs.created }}
           # Time for GitHub to start the CI runs before the first look at them.
           SETTLE_SECONDS: 120
           POLL_SECONDS: 60
-          WAIT_MINUTES: 90
+          # The App's token stops working an hour after it was made, so stop well before that. All the
+          # patch pull requests are waited for together.
+          STARTED: ${{ steps.app_config.outputs.started }}
+          WAIT_MINUTES: 45
         run: |
           not_merged=0
+          leave_open() {
+            echo "::error::Patch pull request #$1 was not merged: $2."
+            echo "Not merged automatically: $2. This pull request stays open. Fix the branch and merge it by hand, or close it." \
+              | GH_TOKEN="$JOB_TOKEN" backport-comment "$1" || echo "::warning::The comment on #$1 could not be posted."
+            not_merged=1
+          }
+
+          # Refused by GitHub if anyone pushed to the branch after the build that was checked.
+          merge() {
+            local state
+            for pause in 10 20 0; do
+              if timeout 90 gh pr merge "$1" --repo "$GH_REPO" --merge --delete-branch --match-head-commit "$2"; then
+                echo "Merged patch pull request #$1."
+                return 0
+              fi
+              # The command can fail after the merge itself went through.
+              state="$(retry gh pr view "$1" --json state --jq .state || true)"
+              if [[ "$state" == "MERGED" || "$state" == "CLOSED" ]]; then
+                echo "Patch pull request #$1 is already ${state,,}."
+                return 0
+              fi
+              sleep "$pause"
+            done
+            return 1
+          }
+
+          declare -A heads
+          waiting=()
           for number in $PATCH_PULL_NUMBERS; do
+            if ! pull="$(retry gh pr view "$number" --json isDraft,headRefOid,headRefName \
+                --jq '"\(.isDraft) \(.headRefOid) \(.headRefName)"')"; then
+              leave_open "$number" "GitHub did not answer when asked about it"
+              continue
+            fi
+            read -r draft head_sha head_branch <<< "$pull"
             # A draft holds a cherry-pick conflict. It is left for its author.
-            if [[ "$(gh pr view "$number" --json isDraft --jq .isDraft)" == "true" ]]; then
+            if [[ "$draft" != "false" ]]; then
               echo "Patch pull request #${number} is a draft with a conflict to fix by hand. Not merged."
               continue
             fi
-            head_sha="$(gh pr view "$number" --json headRefOid --jq .headRefOid)"
+            # The action uses a backport branch that is already on GitHub as it is. Someone may have made
+            # it by hand, or an older run may have left it, so only merge what this run cherry-picked.
+            expected="$(git rev-parse --verify --quiet "refs/heads/${head_branch}^{tree}" || true)"
+            actual="$(retry gh api "repos/${GH_REPO}/git/commits/${head_sha}" --jq .tree.sha || true)"
+            if [[ -z "$expected" || "$actual" != "$expected" ]]; then
+              leave_open "$number" "its branch does not hold exactly the changes this run cherry-picked"
+              continue
+            fi
             echo "Patch pull request #${number} at ${head_sha}: waiting for its build."
-            sleep "$SETTLE_SECONDS"
+            heads[$number]="$head_sha"
+            waiting+=("$number")
+          done
 
-            deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
-            result="did not finish within ${WAIT_MINUTES} minutes"
-            while (( $(date +%s) < deadline )); do
+          (( ${#waiting[@]} == 0 )) || sleep "$SETTLE_SECONDS"
+          deadline=$(( STARTED + WAIT_MINUTES * 60 ))
+          while (( ${#waiting[@]} > 0 )); do
+            unfinished=()
+            for number in "${waiting[@]}"; do
               # One line for each CI workflow on the patch commit: "<status> <conclusion> <name>".
               # Only the newest run of a workflow counts, so a re-run replaces the run before it.
-              runs="$(gh run list --commit "$head_sha" --event pull_request --limit 50 \
-                --json status,conclusion,name,createdAt \
-                --jq 'group_by(.name) | map(max_by(.createdAt)) | .[] | "\(.status) \(.conclusion) \(.name)"' || true)"
-              if [[ -z "$runs" ]] || grep -q -v '^completed ' <<< "$runs"; then
-                sleep "$POLL_SECONDS"
+              if ! runs="$(retry gh run list --commit "${heads[$number]}" --event pull_request --limit 50 \
+                  --json status,conclusion,name,createdAt,workflowDatabaseId \
+                  --jq 'group_by(.workflowDatabaseId) | map(max_by(.createdAt)) | .[] | "\(.status) \(.conclusion) \(.name)"')"; then
+                reason="GitHub did not answer when asked about its build"
+              elif [[ -z "$runs" ]]; then
+                reason="no build started on it"
+              elif grep -q -v '^completed ' <<< "$runs"; then
+                reason="its build did not finish in time"
+              elif bad_runs="$(grep -v -E '^completed (success|skipped|neutral) ' <<< "$runs")"; then
+                leave_open "$number" "its build did not pass ($(sed -E 's/^completed ([a-z_]*) (.*)/\2: \1/' <<< "$bad_runs" | paste -sd ',' - | sed 's/,/, /g'))"
                 continue
-              fi
-              failed_runs="$(grep -v -E '^completed (success|skipped|neutral) ' <<< "$runs" \
-                | sed -E 's/^completed [a-z_]* //' | paste -sd ',' - || true)"
-              if [[ -n "$failed_runs" ]]; then
-                result="failed (${failed_runs})"
+              elif ! grep -q '^completed success ' <<< "$runs"; then
+                leave_open "$number" "every part of its build was skipped"
+                continue
               else
-                result="passed"
-              fi
-              break
-            done
-
-            if [[ "$result" == "passed" ]]; then
-              # Refused if anyone pushed to the branch after the build that was checked.
-              if gh pr merge "$number" --merge --delete-branch --match-head-commit "$head_sha"; then
-                echo "Merged patch pull request #${number}."
+                merge "$number" "${heads[$number]}" || leave_open "$number" "its build passed, but GitHub refused the merge"
                 continue
               fi
-              result="passed, but the merge was refused"
-            fi
 
-            echo "::error::Patch pull request #${number} was not merged: its build ${result}."
-            gh pr comment "$number" --body "Not merged automatically: the build ${result}. This pull request stays open. Fix the branch and merge it by hand, or close it." || true
-            not_merged=1
+              if (( $(date +%s) < deadline )); then
+                unfinished+=("$number")
+              else
+                leave_open "$number" "$reason"
+              fi
+            done
+            waiting=("${unfinished[@]}")
+            (( ${#waiting[@]} == 0 )) || sleep "$POLL_SECONDS"
           done
           exit "$not_merged"

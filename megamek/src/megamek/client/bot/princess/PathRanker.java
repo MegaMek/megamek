@@ -39,9 +39,11 @@ import static megamek.client.ui.SharedUtility.predictLeapFallDamage;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.ListIterator;
@@ -171,6 +173,8 @@ public abstract class PathRanker implements IPathRanker {
     public TreeSet<RankedPath> rankPaths(List<MovePath> movePaths, Game game, int maxRange,
           double fallTolerance, List<Entity> enemies,
           List<Entity> friends) {
+    	long start_time = System.nanoTime();
+    	
         // No point in ranking an empty list.
         if (movePaths.isEmpty()) {
             return new TreeSet<>();
@@ -178,7 +182,7 @@ public abstract class PathRanker implements IPathRanker {
 
         // the cached path probability data is really only relevant for one iteration
         // through this method
-        getPathRankerState().getPathSuccessProbabilities().clear();
+        getPathRankerState().clearPerRankPathsData();
 
         // Let's try to whittle down this list.
         List<MovePath> validPaths = validatePaths(movePaths, game, maxRange, fallTolerance);
@@ -250,6 +254,11 @@ public abstract class PathRanker implements IPathRanker {
             botLogger.append(rankedPath, i);
             i++;
         }
+        
+    	long end_time = System.nanoTime();
+    	double difference = (end_time - start_time) / 1e6;
+        
+        logger.info(difference + " milliseconds to rank paths");
 
         logSprintDecisionSummary(returnPaths);
 
@@ -716,7 +725,14 @@ public abstract class PathRanker implements IPathRanker {
     }
 
     protected List<TargetRoll> getPSRList(MovePath path) {
-        return SharedUtility.getPSRList(path);
+    	//List<TargetRoll> result = getOwner().getPathRankerState().getPSRList(path);
+    	
+    	//if (result == null) {
+    	//	result = SharedUtility.getPSRList(path);
+    	//	getOwner().getPathRankerState().putPSRList(path, result);
+    	//}
+    	
+        return SharedUtility.getPSRList(path);//result;
     }
 
     @Override

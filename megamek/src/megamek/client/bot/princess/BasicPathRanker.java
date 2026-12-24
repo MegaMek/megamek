@@ -528,11 +528,6 @@ public class BasicPathRanker extends PathRanker {
               || behaviorType.equals(BehaviorType.MoveToDestination);
     }
 
-    @Override
-    protected List<TargetRoll> getPSRList(MovePath path) {
-        return super.getPSRList(path);
-    }
-
     /**
      * Calculates a penalty modifier for paths with a risk of causing the unit to fall over.
      * <p>

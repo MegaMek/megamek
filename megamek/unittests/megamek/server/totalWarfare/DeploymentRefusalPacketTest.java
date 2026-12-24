@@ -483,6 +483,36 @@ class DeploymentRefusalPacketTest extends GameBoardTestCase {
     }
 
     @Test
+    void embeddedUnitsDoNotReplaceTheEscapePodForm(@TempDir Path tempDir) throws Exception {
+        Tank tank = bulldog(PLAYER_ID);
+        CombatVehicleEscapePod pod = new CombatVehicleEscapePod(tank, TARGET_HEX);
+        pod.applyDamage(2);
+        Path file = tempDir.resolve("pod.mul");
+        EntityListFile.saveTo(file.toFile(), new ArrayList<>(List.of(pod)), true);
+        String saved = Files.readString(file);
+        assertFalse(saved.contains(MULParser.ELE_CONSTRUCTION_DATA));
+        assertPodState(file);
+
+        // Older writers could embed a generic unit even when the form identified an escape pod.
+        Path other = tempDir.resolve("tank.mul");
+        tank.setCanon(false);
+        EntityListFile.saveTo(other.toFile(), new ArrayList<>(List.of(tank)), true);
+        String embedded = Files.readString(other);
+        String end = "</" + MULParser.ELE_CONSTRUCTION_DATA + ">";
+        String data = embedded.substring(embedded.indexOf("<" + MULParser.ELE_CONSTRUCTION_DATA),
+              embedded.indexOf(end) + end.length());
+        Files.writeString(file, saved.replace("</entity>", data + "</entity>"));
+        assertPodState(file);
+    }
+
+    private void assertPodState(Path file) throws Exception {
+        MULParser parser = new MULParser(file.toFile(), null);
+        CombatVehicleEscapePod pod = assertInstanceOf(CombatVehicleEscapePod.class, parser.getEntities().getFirst());
+        assertTrue(pod.isCrewInside());
+        assertEquals(2, pod.getCumulativeDamage());
+    }
+
+    @Test
     void exitingThePodExposesOnlyTheCrewToTheStorm(@TempDir Path tempDir) throws Exception {
         Tank tank = bulldog(PLAYER_ID);
         tank.setExternalIdAsString(UUID.randomUUID().toString());
@@ -574,6 +604,20 @@ class DeploymentRefusalPacketTest extends GameBoardTestCase {
         assertNull(new GameVictoryEvent(this, game).getEntity(tank.getId()));
         assertEquals(1, game.getTurnIndex());
         assertTrue(game.getTurn().isValidEntity(deployingMek, game));
+    }
+
+    @Test
+    void automaticEntryCannotUseShelterOnAnotherBoard() {
+        game.setBoard(1, game.getBoard());
+        game.setBoard(0, getBoard("DEPLOYMENT_SHELTER"));
+        ConvInfantry infantry = new ConvInfantry();
+        infantry.setMovementMode(EntityMovementMode.INF_LEG);
+        deployBeforeMek(infantry, PLAYER_ID);
+        game.getPlanetaryConditions().setTemperature(60);
+
+        assertTrue(DeploymentServerHelper.canSurviveDeployment(game, infantry));
+        infantry.setBoardId(1);
+        assertFalse(DeploymentServerHelper.canSurviveDeployment(game, infantry));
     }
 
     @Test

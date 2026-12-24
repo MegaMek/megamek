@@ -259,8 +259,11 @@ public class EjectedCrew extends ConvInfantry {
         return Integer.parseInt(originalRideExternalId);
     }
 
-    /** The campaign unit ID used to match a separately resolved crew to its original ride in victory records. */
-    public String getOriginalRideExternalIdAsString() {
+    /**
+     * @return the campaign unit ID used to match a separately resolved crew to its original ride in victory records,
+     *       or {@code null} if no original ride ID was recorded
+     */
+    public @Nullable String getOriginalRideExternalIdAsString() {
         return originalRideExternalId;
     }
 

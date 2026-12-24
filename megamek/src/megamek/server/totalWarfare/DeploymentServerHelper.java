@@ -72,21 +72,27 @@ public class DeploymentServerHelper {
         this.gameManager = gameManager;
     }
 
-    /** Only extreme temperatures can be escaped by picking a different hex on the same board. */
     static boolean canSurviveDeployment(Game game, Entity entity) {
-        for (Board board : game.getBoards().values()) {
-            if (game.getPlanetaryConditions().whyDeploymentDoomed(entity, game, board, null, 0, false) == null) {
-                return true;
-            }
-            if (game.getPlanetaryConditions().isExtremeTemperature() && entity.doomedInExtremeTemp()) {
-                for (IBuilding building : board.getBuildingsVector()) {
-                    for (Coords coords : building.getCoordsList()) {
-                        if (board.isLegalDeployment(coords, entity)
-                              && !entity.isLocationProhibited(coords, board.getBoardId(), 0)
-                              && (game.getPlanetaryConditions().whyDeploymentDoomed(entity, game, board, coords,
-                                    0, false) == null)) {
-                            return true;
-                        }
+        return canSurviveDeployment(game, entity, entity.isOffBoard() ? game.getBoard() : game.getBoard(entity));
+    }
+
+    /** Only extreme temperatures can be escaped by picking a different hex on the target board. */
+    private static boolean canSurviveDeployment(Game game, Entity entity, @Nullable Board board) {
+        if (board == null) {
+            return false;
+        }
+        if (game.getPlanetaryConditions().whyDeploymentDoomed(entity, game, board, null, 0, false) == null) {
+            return true;
+        }
+        if (!entity.isOffBoard() && game.getPlanetaryConditions().isExtremeTemperature()
+              && entity.doomedInExtremeTemp()) {
+            for (IBuilding building : board.getBuildingsVector()) {
+                for (Coords coords : building.getCoordsList()) {
+                    if (board.isLegalDeployment(coords, entity)
+                          && !entity.isLocationProhibited(coords, board.getBoardId(), 0)
+                          && (game.getPlanetaryConditions().whyDeploymentDoomed(entity, game, board, coords,
+                                0, false) == null)) {
+                        return true;
                     }
                 }
             }
@@ -97,13 +103,14 @@ public class DeploymentServerHelper {
     /** Check before loading passengers, moving the train or rolling for a building collapse. */
     boolean refuseLethalDeployment(Entity entity, Coords coords, int boardId, int elevation, boolean assaultDrop) {
         Game game = gameManager.getGame();
-        String reason = game.getPlanetaryConditions().whyDeploymentDoomed(entity, game, game.getBoard(boardId),
+        Board board = game.getBoard(boardId);
+        String reason = game.getPlanetaryConditions().whyDeploymentDoomed(entity, game, board,
               coords, elevation, assaultDrop);
         if (reason == null) {
             return false;
         }
         if (game.getPhase().isDeployment() && entity.getOwner().isBot()
-              && !canSurviveDeployment(game, entity)) {
+              && !canSurviveDeployment(game, entity, board)) {
             gameManager.excludeFromDeployment(entity);
             gameManager.endCurrentTurn(entity);
             return true;

@@ -719,7 +719,7 @@ public class MULParser {
         // Attempt to load the entity from the data embedded into the MUL file
         try {
             var constructionData = entityNode.getElementsByTagName(ELE_CONSTRUCTION_DATA);
-            if (constructionData.getLength() == 1) {
+            if (!(entity instanceof CombatVehicleEscapePod) && (constructionData.getLength() == 1)) {
                 var cd = (Element) constructionData.item(0);
                 LOGGER.info("Trying to load unit {} {} from embedded data instead of cache.", chassis, model);
 

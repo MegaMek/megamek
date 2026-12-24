@@ -1655,7 +1655,7 @@ public class EntityListFile {
 
             // Write out the mtf/blk/bfs file for the unit
             String data = null;
-            if (embedUnits && !entity.isCanon()) {
+            if (embedUnits && !entity.isCanon() && !(entity instanceof CombatVehicleEscapePod)) {
                 if (entity instanceof Mek mek) {
                     data = mek.getMtf();
                 } else if (entity instanceof BattlefieldSupportAsset asset) {

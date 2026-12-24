@@ -179,7 +179,7 @@ jobs:
           marker="<!-- backport run ${GITHUB_RUN_ID} -->"
           body="$(cat)"$'\n\n'"$marker"
           comments="repos/${GITHUB_REPOSITORY}/issues/$1/comments"
-          for pause in 5 15 0; do
+          for pause in 5 15 30 0; do
             ids="$(retry gh api --paginate "${comments}?per_page=100" \
               --jq ".[] | select(.user.type == \"Bot\" and (.body | contains(\"${marker}\"))) | .id")" || exit 1
             if [[ -n "$ids" ]]; then
@@ -189,7 +189,7 @@ jobs:
             else
               call=(--method POST "$comments")
             fi
-            timeout 90 gh api "${call[@]}" --raw-field body="$body" --silent && exit 0
+            timeout --kill-after=10 90 gh api "${call[@]}" --raw-field body="$body" --silent && exit 0
             sleep "$pause"
           done
           exit 1
@@ -248,7 +248,7 @@ jobs:
             # Forks can use the same branch name, so only a pull request from this repository counts.
             elif ! existing="$(retry gh pr list --state all --base "$branch" \
                 --head "backport-${PULL_NUMBER}-to-${branch}" --json number,state,isCrossRepository \
-                --jq '[.[] | select((.isCrossRepository | not) and .state != "CLOSED") | .number] | max // empty')"; then
+                --jq '[.[] | select(.isCrossRepository == false and (.state == "OPEN" or .state == "MERGED")) | .number] | max // empty')"; then
               echo "- \`${branch}\`: GitHub did not answer when asked whether a patch pull request already exists." >> "$problems"
             elif [[ -n "$existing" ]]; then
               echo "::notice::${branch} already has patch pull request #${existing}. Nothing to do."
@@ -392,17 +392,15 @@ jobs:
           fi
 
           for branch in $BRANCHES; do
-            if grep -Fxq "${branch}=true" <<< "$RESULTS"; then
-              continue
-            fi
-
-            # The pull request can exist even so, if the action stopped after opening it.
+            # A PR can be closed while other targets run, or exist despite an interrupted action.
             if ! number="$(retry gh pr list --state all --base "$branch" \
                 --head "backport-${PULL_NUMBER}-to-${branch}" --json number,state,isCrossRepository \
-                --jq '[.[] | select((.isCrossRepository | not) and .state != "CLOSED") | .number] | max // empty')"; then
+                --jq '[.[] | select(.isCrossRepository == false and (.state == "OPEN" or .state == "MERGED")) | .number] | max // empty')"; then
               echo "- \`${branch}\`: GitHub did not answer when asked whether its patch pull request exists." >> "$problems"
             elif [[ -n "$number" ]]; then
               echo "The patch pull request for ${branch} is #${number}."
+            elif grep -Fxq "${branch}=true" <<< "$RESULTS"; then
+              echo "- \`${branch}\`: the patch pull request was closed without merging or could not be found." >> "$problems"
             elif grep -Fxq "${branch}=false" <<< "$RESULTS"; then
               echo "::error::The backport to ${branch} was not created."
               refused+=("$branch")

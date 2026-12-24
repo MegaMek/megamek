@@ -1,9 +1,9 @@
 """Core cut tests against an in-memory GitHub; no network."""
 
-import contextlib
 import io
 import subprocess
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 
 import suite_release_cut as cut
@@ -15,7 +15,9 @@ class CutTests(unittest.TestCase):
     def setUp(self):
         self.fake = support.FakeGitHub(line="0.51.02")
         self.slept = []
-        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        notices = redirect_stderr(io.StringIO())
+        notices.__enter__()
+        self.addCleanup(notices.__exit__, None, None, None)
 
     def branches(self, line="0.51.02", dry_run=False):
         return cut.branches(line, dry_run, getter=self.fake.get, fetch=self.fake.fetch,

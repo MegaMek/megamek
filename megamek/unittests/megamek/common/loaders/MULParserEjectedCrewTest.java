@@ -34,6 +34,7 @@ package megamek.common.loaders;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static megamek.common.units.ConvInfantry.LOC_INFANTRY;
+import static megamek.common.units.Crew.DEATH;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -81,6 +82,18 @@ class MULParserEjectedCrewTest {
     }
 
     @Test
+    void deadPilotRemainsDeadAfterEjectionIsRestored() throws Exception {
+        EjectedCrew pilot = parse("Pilot", """
+              <pilot name="Alex" gunnery="4" piloting="5" hits="Dead" ejected="true"/>
+              <ONumberOfMen number="1"/>
+              """, "Alex is dead.\n");
+
+        assertTrue(pilot.getCrew().isEjected());
+        assertTrue(pilot.getCrew().isDead());
+        assertEquals(DEATH, pilot.getCrew().getHits());
+    }
+
+    @Test
     void legacyPilotWithoutOriginalStrengthStillLoadsDamage() throws Exception {
         EjectedCrew pilot = parse("MekWarrior", """
               <location index="0"><armor points="0" type="Internal"/></location>
@@ -90,6 +103,10 @@ class MULParserEjectedCrewTest {
     }
 
     private static EjectedCrew parse(String chassis, String elements) throws Exception {
+        return parse(chassis, elements, null);
+    }
+
+    private static EjectedCrew parse(String chassis, String elements, String expectedWarning) throws Exception {
         String mul = """
               <record version="0.47.6">
                   <survivors>
@@ -98,7 +115,7 @@ class MULParserEjectedCrewTest {
               </record>
               """.formatted(chassis, elements);
         MULParser parser = new MULParser(new ByteArrayInputStream(mul.getBytes(UTF_8)), null);
-        assertFalse(parser.hasWarningMessage(), parser.getWarningMessage());
+        assertEquals(expectedWarning, parser.getWarningMessage());
         return assertInstanceOf(EjectedCrew.class, parser.getSurvivors().getFirst());
     }
 }

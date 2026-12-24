@@ -168,9 +168,8 @@ jobs:
           exit 1
           EOF
 
-          # git: the real git, with "retry" for the commands that talk to GitHub. The backport action
-          # stops completely when it cannot fetch a target branch. Told that the fetch worked, it finds
-          # the branch missing, reports that one target as failed and goes on to the next.
+          # The action fetches targets from the snapshots taken below. A missing snapshot must fail
+          # the fetch, even if an earlier checkout left an origin/<branch> ref behind.
           cat > "$bin/git" <<EOF
           #!/usr/bin/env bash
           # checkout uses git -c protocol.version=2 fetch. Keep all options when invoking git.
@@ -182,13 +181,10 @@ jobs:
             fetch | push | ls-remote) ;;
             *) exec "$(command -v git)" "\${args[@]}" ;;
           esac
-          code=0
-          "$bin/retry" "$(command -v git)" "\${args[@]}" || code=\$?
-          if [[ "\$1 \$code" == "fetch 1" && " \$BACKPORT_TARGETS " == *" \${!#} "* ]]; then
-            echo "Gave up on fetching \${!#}. Only this target fails." >&2
-            exit 0
+          if [[ "\$1 \$2 \$3" == "fetch --depth=1 origin" && -n "\$4" && " \$BACKPORT_TARGETS " == *" \$4 "* ]]; then
+            exec "$(command -v git)" fetch --no-tags . "+refs/backport-targets/\$4:refs/remotes/origin/\$4"
           fi
-          exit "\$code"
+          exec "$bin/retry" "$(command -v git)" "\${args[@]}"
           EOF
 
           # backport-comment NUMBER < TEXT: comments on a pull request. There is one comment for each
@@ -290,14 +286,34 @@ jobs:
           # The backport branch is pushed with this token.
           token: ${{ steps.app.outputs.token || github.token }}
 
+      # v5 aborts its entire target loop on transport errors. Fetch each target independently and
+      # give both attempts only the snapshots that succeeded. Never treat a timeout as a missing ref.
+      - name: Fetch the target branches
+        id: fetched
+        if: steps.targets.outputs.branches != ''
+        env:
+          BRANCHES: ${{ steps.targets.outputs.branches }}
+        run: |
+          fetched=""
+          for branch in $BRANCHES; do
+            if git fetch --depth=1 origin "+refs/heads/${branch}:refs/backport-targets/${branch}"; then
+              fetched="${fetched:+$fetched }${branch}"
+            elif (( $? == 128 )); then
+              echo "- \`${branch}\`: GitHub could not find this branch." >> "$RUNNER_TEMP/backport-problems"
+            else
+              echo "- \`${branch}\`: could not fetch this branch after four attempts." >> "$RUNNER_TEMP/backport-problems"
+            fi
+          done
+          echo "branches=${fetched}" >> "$GITHUB_OUTPUT"
+
       # The check further down decides whether the run is red, not these steps.
       - name: Open the patch pull request
         id: backport
-        if: steps.targets.outputs.branches != ''
+        if: steps.fetched.outputs.branches != ''
         continue-on-error: true
         timeout-minutes: 30
         env: &backport_env
-          BACKPORT_TARGETS: ${{ steps.targets.outputs.branches }}
+          BACKPORT_TARGETS: ${{ steps.fetched.outputs.branches }}
           # With a fixed date, the same cherry-pick always gives the same commit. The merge step relies
           # on that to recognize a branch that an earlier attempt pushed.
           GIT_COMMITTER_DATE: ${{ github.event.pull_request.merged_at }}
@@ -306,7 +322,7 @@ jobs:
           github_token: ${{ steps.app.outputs.token || github.token }}
           pull_title: ${{ steps.title.outputs.patch_title }}
           # Every target is in this list, so the action does not read the labels itself.
-          target_branches: ${{ steps.targets.outputs.branches }}
+          target_branches: ${{ steps.fetched.outputs.branches }}
           label_pattern: ''
           # A merge from main in the pull request is not part of the fix. By default the action refuses
           # the whole pull request because of it.
@@ -343,7 +359,7 @@ jobs:
         id: prepare_retry
         if: steps.backport.outcome == 'failure'
         env:
-          BRANCHES: ${{ steps.targets.outputs.branches }}
+          BRANCHES: ${{ steps.fetched.outputs.branches }}
           PULL_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           rm -f .git/index.lock
@@ -376,7 +392,8 @@ jobs:
           PULL_NUMBER: ${{ github.event.pull_request.number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TARGETS_FOUND: ${{ steps.targets.outcome == 'success' }}
-          BRANCHES: ${{ steps.targets.outputs.branches }}
+          FETCH_INTERRUPTED: ${{ steps.targets.outputs.branches != '' && steps.fetched.outcome != 'success' }}
+          BRANCHES: ${{ steps.fetched.outputs.branches }}
           # The action's own account: "<branch>=true" or "<branch>=false" for each target. A target it
           # left out had nothing to do, as long as the action got to the end ("true" or "false" here).
           RESULTS: ${{ steps.backport_again.outputs.was_successful_by_target || steps.backport.outputs.was_successful_by_target }}
@@ -391,6 +408,8 @@ jobs:
           refused=()
           if [[ "$TARGETS_FOUND" != "true" ]]; then
             echo "- The run stopped before it knew which branches to backport to." >> "$problems"
+          elif [[ "$FETCH_INTERRUPTED" == "true" ]]; then
+            echo "- The run stopped before it finished fetching the target branches." >> "$problems"
           fi
 
           for branch in $BRANCHES; do
@@ -410,7 +429,9 @@ jobs:
               echo "::error::The backport to ${branch} was not created."
               refused+=("$branch")
               failed=1
-            elif [[ -n "$FINISHED" ]]; then
+            # v5 omits skips even when a different target failed. In that case a complete
+            # result must also name at least one failed target.
+            elif [[ "$FINISHED" == true ]] || { [[ "$FINISHED" == false ]] && grep -q '=false$' <<< "$RESULTS"; }; then
               echo "::notice::Nothing to backport to ${branch}: it already has the changes, or this pull request only holds merge commits."
             else
               echo "- \`${branch}\`: the backport stopped with an error before its patch pull request was opened." >> "$problems"
@@ -471,6 +492,7 @@ jobs:
           # long as the job.
           JOB_TOKEN: ${{ github.token }}
           PATCH_PULL_NUMBERS: ${{ steps.check.outputs.created }}
+          PULL_NUMBER: ${{ github.event.pull_request.number }}
           # Time for GitHub to start the CI runs before the first look at them.
           SETTLE_SECONDS: 120
           POLL_SECONDS: 60
@@ -534,28 +556,36 @@ jobs:
             return 1
           }
 
-          declare -A heads reasons
+          declare -A heads branches opened reasons
           waiting=()
           for number in $PATCH_PULL_NUMBERS; do
-            if ! pull="$(GH_TOKEN="$JOB_TOKEN" retry gh pr view "$number" --json isDraft,headRefOid,headRefName \
-                --jq '"\(.isDraft) \(.headRefOid) \(.headRefName)"')"; then
+            if ! pull="$(GH_TOKEN="$JOB_TOKEN" retry gh pr view "$number" \
+                --json isDraft,headRefOid,headRefName,baseRefName,isCrossRepository,createdAt \
+                --jq '"\(.isDraft) \(.headRefOid) \(.headRefName) \(.baseRefName) \(.isCrossRepository) \(.createdAt)"')"; then
               leave_open "$number" "GitHub did not answer when asked about it"
               continue
             fi
-            read -r draft head_sha head_branch <<< "$pull"
+            read -r draft head_sha head_branch base_branch cross_repo created_at <<< "$pull"
             # A draft holds a cherry-pick conflict. It is left for its author.
-            if [[ "$draft" != "false" ]]; then
+            if [[ "$draft" == "true" ]]; then
               echo "Patch pull request #${number} is a draft with a conflict to fix by hand. Not merged."
               continue
             fi
             # The action uses a backport branch that is already on GitHub as it is. Someone may have made
             # it by hand, or an older run may have left it, so only merge the commit this run made.
+            if [[ "$draft" != false || "$cross_repo" != false || "$head_branch" != "backport-${PULL_NUMBER}-to-${base_branch}" ||
+                  ! "$head_sha" =~ ^[0-9a-f]{40}$ || ! "$created_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]]; then
+              leave_open "$number" "its backport branch could not be verified"
+              continue
+            fi
             if [[ "$(git rev-parse --verify --quiet "refs/heads/${head_branch}" || true)" != "$head_sha" ]]; then
               leave_open "$number" "its branch does not hold exactly the changes this run cherry-picked"
               continue
             fi
             echo "Patch pull request #${number} at ${head_sha}: waiting for its build."
             heads[$number]="$head_sha"
+            branches[$number]="$head_branch"
+            opened[$number]="$created_at"
             reasons[$number]="there was no time left to wait for its build"
             waiting+=("$number")
           done
@@ -568,12 +598,21 @@ jobs:
                 leave_open "$number" "${reasons[$number]}"
                 continue
               fi
-              # One line for each CI workflow on the patch commit: "<status> <conclusion> <name>".
-              # Only the newest run of a workflow counts, so a re-run replaces the run before it.
-              if ! runs="$(within_deadline retry gh run list --commit "${heads[$number]}" --event pull_request --limit 50 \
-                  --json status,conclusion,name,createdAt,workflowDatabaseId \
-                  --jq 'group_by(.workflowDatabaseId) | map(max_by(.createdAt)) | .[] | "\(.status) \(.conclusion) \(.name)"')"; then
-                reasons[$number]="GitHub did not answer when asked about its build"
+              # Two backports can have the same SHA. Scope runs before selecting the latest per
+              # workflow. GitHub sometimes returns an empty pull_requests list even for local PRs.
+              if ! runs="$(within_deadline retry gh api --paginate \
+                  "repos/${GH_REPO}/actions/runs?event=pull_request&head_sha=${heads[$number]}&per_page=100" |
+                  jq -rs --arg repo "$GH_REPO" --arg branch "${branches[$number]}" --arg sha "${heads[$number]}" \
+                    --arg since "${opened[$number]}" --argjson number "$number" '
+                    [.[].workflow_runs[]
+                      | if (.head_branch // "") == "" or (.head_repository.full_name // "") == "" or
+                           .head_sha != $sha or .created_at == null or .workflow_id == null
+                        then error("Incomplete CI run identity") else . end
+                      | select(.head_repository.full_name == $repo and .head_branch == $branch and .created_at >= $since)
+                      | select(.pull_requests == [] or any(.pull_requests[]; .number == $number))]
+                    | group_by(.workflow_id) | map(max_by(.created_at)) | .[]
+                    | "\(.status) \(.conclusion) \(.name)"')"; then
+                reasons[$number]="its build could not be verified on GitHub"
               elif [[ -z "$runs" ]]; then
                 reasons[$number]="no build started on it"
               elif grep -q -v '^completed ' <<< "$runs"; then

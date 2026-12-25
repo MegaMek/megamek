@@ -176,14 +176,11 @@ inspects each uploaded asset's ID and name, and verifies its SHA-256 and byte
 size against the built bytes.
 
 For both channels, the pinned build also produces `Portraits-<version>.zip`
-from the same mm-data Git blobs. It preserves the paths under
-`data/images/portraits/` except `default.gif`. For release line `0.51.01`,
-`supplementalPortraitTrees` in `gradle/suite_data_rules.json` also pins a
-Git tree ID. Both build and publication require exactly one matching nested
-`data/images/portraits/` tree at the mm-data pin and map its contents into
-the portrait root. Other nested images are never added to the pack. There
-is no enclosing version directory. The build checks the member inventory
-and bytes and seals the ZIP separately, including in a
+from the same mm-data Git blobs. It includes only files under the top-level
+`data/images/portraits/` directory except `default.gif`, preserving their
+paths. Portraits elsewhere in the pinned tree are not included. There is no
+enclosing version directory. The build checks the member inventory and
+bytes and seals the ZIP separately, including in a
 dry run. Publication rechecks it against the pin, attaches it only to the
 MegaMek release, and verifies the uploaded identity, size and SHA-256 as for
 the product archives. It is not a product or a field in the launcher record.

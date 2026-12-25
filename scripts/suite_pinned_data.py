@@ -16,7 +16,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gradle"))
 from suite_archive_verifier import (  # noqa: E402
-    DATA_RULES, DEFAULT_PORTRAIT, GENERATED, PORTRAITS, pinned_tree, portable_path, require,
+    DEFAULT_PORTRAIT, GENERATED, PORTRAITS, pinned_tree, portable_path, require,
     safe_zip_name, verify_zip_contents,
 )
 
@@ -56,23 +56,9 @@ def copy_blobs(repo, blobs, open_output):
         child.stderr.close()
 
 
-def portrait_blobs(repo, pin, version):
-    # A release line can require a specific supplemental tree. Never collect arbitrary nested images.
-    line = version.rsplit(".", 1)[0]
-    supplemental = DATA_RULES["MekHQ"]["supplementalPortraitTrees"].get(line)
-    prefixes = [PORTRAITS]
+def portrait_blobs(repo, pin):
     try:
         blobs = pinned_tree(repo, pin)
-        if supplemental is not None:
-            trees = subprocess.run(["git", "-C", str(repo), "ls-tree", "-rdz", pin, "--", "data"],
-                                   capture_output=True, check=True).stdout
-            header = f"040000 tree {supplemental}\t".encode("ascii")
-            suffix = ("/" + PORTRAITS.rstrip("/")).encode("ascii")
-            matches = [entry.split(b"\t", 1)[1].decode("utf-8") + "/"
-                       for entry in trees.split(b"\0")
-                       if entry.startswith(header) and entry.endswith(suffix)]
-            require(len(matches) == 1, f"missing or ambiguous supplemental portrait tree for {line}")
-            prefixes.extend(matches)
     except subprocess.CalledProcessError as error:
         raise ValueError("unavailable pinned portrait tree") from error
     require(DEFAULT_PORTRAIT in blobs, "missing pinned default portrait")
@@ -80,19 +66,16 @@ def portrait_blobs(repo, pin, version):
     paths = {}
     # Reserve the placeholder even though it is never written to the pack.
     portable_path(DEFAULT_PORTRAIT, False, paths, raw_name_length=len(DEFAULT_PORTRAIT))
-    for prefix in prefixes:
-        before = len(members)
-        for name, oid in blobs.items():
-            if not name.startswith(prefix) or name == DEFAULT_PORTRAIT:
-                continue
-            member = PORTRAITS + name[len(prefix):]
-            safe_zip_name(member)
-            portable_path(member, False, paths, raw_name_length=len(member.encode("utf-16-le")) // 2)
-            require(member.lower().endswith((".gif", ".png", ".jpg", ".jpeg", ".webp"))
-                    and not re.search(r'[\x00-\x1f<>"|?*]', member),
-                    f"unexpected portrait path: {name}")
-            members[member] = oid
-        require(len(members) > before, f"empty pinned portrait set: {prefix}")
+    for name, oid in blobs.items():
+        if not name.startswith(PORTRAITS) or name == DEFAULT_PORTRAIT:
+            continue
+        safe_zip_name(name)
+        portable_path(name, False, paths, raw_name_length=len(name.encode("utf-16-le")) // 2)
+        require(name.lower().endswith((".gif", ".png", ".jpg", ".jpeg", ".webp"))
+                and not re.search(r'[\x00-\x1f<>"|?*]', name),
+                f"unexpected portrait path: {name}")
+        members[name] = oid
+    require(members, f"empty pinned portrait set: {PORTRAITS}")
     return members
 
 
@@ -104,8 +87,8 @@ def verify_portraits(path, members):
         raise ValueError("invalid portrait pack") from error
 
 
-def prepare_portraits(repo, pin, destination, version):
-    members = portrait_blobs(repo, pin, version)
+def prepare_portraits(repo, pin, destination):
+    members = portrait_blobs(repo, pin)
     # The images are already compressed. Stored entries keep the bytes reproducible.
     with zipfile.ZipFile(destination, "x") as archive:
         def output(name):

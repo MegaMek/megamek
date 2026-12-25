@@ -167,7 +167,7 @@ def build(inventory, sources, output, *, runner=subprocess.run):
             clean(root / source, commits[source], runner)
         output.mkdir(parents=True)
         portraits = output / f"Portraits-{version}.zip"
-        prepare_portraits(root / "mm-data", commits["mm-data"], portraits)
+        prepare_portraits(root / "mm-data", commits["mm-data"], portraits, version)
         results = {}
         for product in REPOS:
             destination = output / f"{product}-{version}.tar.gz"

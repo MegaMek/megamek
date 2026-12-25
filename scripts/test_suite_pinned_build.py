@@ -81,7 +81,8 @@ class PinnedBuildTests(unittest.TestCase):
             result = pinned.build(inventory or self.inventory, self.sources, self.output,
                                   runner=runner or self.fake)
             destination = self.output / f"Portraits-{result['versionCandidate']}.zip"
-            prepare.assert_called_once_with(self.data, self.commits["mm-data"], destination)
+            prepare.assert_called_once_with(self.data, self.commits["mm-data"], destination,
+                                            result["versionCandidate"])
             self.assertEqual(result["portraits"], str(destination.resolve()))
             return result
 

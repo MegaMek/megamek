@@ -10,6 +10,9 @@
   },
   "MekHQ": {
     "images": ["**/*"],
+    "supplementalPortraitTrees": {
+      "0.51.01": "684404bcb7ab8f32e64a748caf270ba39cc62719"
+    },
     "loose": ["**/*.*"]
   }
 }

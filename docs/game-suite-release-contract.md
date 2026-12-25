@@ -80,8 +80,8 @@ verification does not stage data or schedule any producer. The product
 Sync image/loose-data patterns and the verifier's expected pinned mm-data
 selection share `megamek/gradle/suite_data_rules.json`. MegaMek and MekHQ
 retain only the pinned `data/images/portraits/default.gif`. MegaMekLab
-ships no portraits. On older Core pins, MekHQ also excludes the legacy
-portrait tree while keeping the other pinned campaign files. The verifier
+ships no portraits. The archive checks also reject portraits under nested
+`images/portraits/` directories, without excluding adjacent data. The verifier
 also checks generated ZIP members against the pinned source tree and accounts
 for the product's image-atlas substitutions. TAR headers/extensions and JAR
 ZIP directories are bounded before parsing; payloads are streamed, never
@@ -177,12 +177,13 @@ size against the built bytes.
 
 For both channels, the pinned build also produces `Portraits-<version>.zip`
 from the same mm-data Git blobs. It preserves the paths under
-`data/images/portraits/` except `default.gif`. The pinned data determines
-the layout, not the channel: only pins that still contain Young Wolves
-require its `data/storyarcs/young_wolves/data/images/portraits/` files,
-which map directly into the portrait root. There is no enclosing version
-directory. The build checks
-the member inventory and bytes and seals the ZIP separately, including in a
+`data/images/portraits/` except `default.gif`. For release line `0.51.01`,
+`supplementalPortraitTrees` in `gradle/suite_data_rules.json` also pins a
+Git tree ID. Both build and publication require exactly one matching nested
+`data/images/portraits/` tree at the mm-data pin and map its contents into
+the portrait root. Other nested images are never added to the pack. There
+is no enclosing version directory. The build checks the member inventory
+and bytes and seals the ZIP separately, including in a
 dry run. Publication rechecks it against the pin, attaches it only to the
 MegaMek release, and verifies the uploaded identity, size and SHA-256 as for
 the product archives. It is not a product or a field in the launcher record.

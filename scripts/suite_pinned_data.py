@@ -16,7 +16,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gradle"))
 from suite_archive_verifier import (  # noqa: E402
-    DEFAULT_PORTRAIT, GENERATED, PORTRAITS, pinned_tree, portable_path, require,
+    DATA_RULES, DEFAULT_PORTRAIT, GENERATED, PORTRAITS, pinned_tree, portable_path, require,
     safe_zip_name, verify_zip_contents,
 )
 
@@ -56,17 +56,26 @@ def copy_blobs(repo, blobs, open_output):
         child.stderr.close()
 
 
-def portrait_blobs(repo, pin):
+def portrait_blobs(repo, pin, version):
+    # A release line can require a specific supplemental tree. Never collect arbitrary nested images.
+    line = version.rsplit(".", 1)[0]
+    supplemental = DATA_RULES["MekHQ"]["supplementalPortraitTrees"].get(line)
+    prefixes = [PORTRAITS]
     try:
         blobs = pinned_tree(repo, pin)
+        if supplemental is not None:
+            trees = subprocess.run(["git", "-C", str(repo), "ls-tree", "-rdz", pin, "--", "data"],
+                                   capture_output=True, check=True).stdout
+            header = f"040000 tree {supplemental}\t".encode("ascii")
+            suffix = ("/" + PORTRAITS.rstrip("/")).encode("ascii")
+            matches = [entry.split(b"\t", 1)[1].decode("utf-8") + "/"
+                       for entry in trees.split(b"\0")
+                       if entry.startswith(header) and entry.endswith(suffix)]
+            require(len(matches) == 1, f"missing or ambiguous supplemental portrait tree for {line}")
+            prefixes.extend(matches)
     except subprocess.CalledProcessError as error:
         raise ValueError("unavailable pinned portrait tree") from error
     require(DEFAULT_PORTRAIT in blobs, "missing pinned default portrait")
-    # The coordinator on main also builds Core pins that still ship Young Wolves.
-    prefixes = [PORTRAITS]
-    legacy = "data/storyarcs/young_wolves/"
-    if any(name.startswith(legacy) for name in blobs):
-        prefixes.append(legacy + PORTRAITS)
     members = {}
     paths = {}
     # Reserve the placeholder even though it is never written to the pack.
@@ -95,8 +104,8 @@ def verify_portraits(path, members):
         raise ValueError("invalid portrait pack") from error
 
 
-def prepare_portraits(repo, pin, destination):
-    members = portrait_blobs(repo, pin)
+def prepare_portraits(repo, pin, destination, version):
+    members = portrait_blobs(repo, pin, version)
     # The images are already compressed. Stored entries keep the bytes reproducible.
     with zipfile.ZipFile(destination, "x") as archive:
         def output(name):

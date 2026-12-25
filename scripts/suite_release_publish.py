@@ -348,7 +348,8 @@ def publish_approved(inventory, build_result, sources, *, getter=gh_get,
 
         def attest(record, paths, portraits):
             verify_portraits(portraits,
-                             portrait_blobs(Path(temporary) / "mm-data", record["mmData"]["commit"]))
+                             portrait_blobs(Path(temporary) / "mm-data", record["mmData"]["commit"],
+                                            record["version"]))
             attest_archives(record, paths, worktrees=worktrees)
             for repo in SOURCES:
                 clean(Path(temporary) / repo, inventory["commits"][repo], subprocess.run)

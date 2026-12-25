@@ -115,7 +115,7 @@ class CacheRebuildTest {
     @Test
     void oldUnitFolderIsNeitherScannedNorRestoredFromCache(@TempDir Path data) throws Exception {
         Path units = Files.createDirectories(data.resolve("mekfiles"));
-        Path legacy = Files.createDirectories(data.resolve("storyarcs/old/data/mekfiles"));
+        Path legacy = Files.createDirectories(data.resolve("retired/mekfiles"));
         Path design = Files.copy(Path.of("testresources/data/mekfiles/Archer ARC-2R.mtf"), legacy.resolve("old.mtf"));
         MekSummary summary = new MekSummary();
         summary.setName("Archer ARC-2R");

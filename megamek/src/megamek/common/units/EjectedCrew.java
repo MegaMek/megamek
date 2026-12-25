@@ -259,13 +259,16 @@ public class EjectedCrew extends ConvInfantry {
         return Integer.parseInt(originalRideExternalId);
     }
 
-    @Deprecated(since = "0.51.0", forRemoval = true)
-    public String getOriginalRideExternalIdAsString() {
+    /**
+     * @return the campaign unit ID used to match a separately resolved crew to its original ride in victory records,
+     *       or {@code null} if no original ride ID was recorded
+     */
+    public @Nullable String getOriginalRideExternalIdAsString() {
         return originalRideExternalId;
     }
 
     /**
-     * set the <code>int</code> external id of this MW's original ride
+     * Sets the campaign unit ID of this crew's original ride.
      */
     public void setOriginalRideExternalId(String originalRideExternalId) {
         this.originalRideExternalId = originalRideExternalId;

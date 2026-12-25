@@ -62,12 +62,16 @@ def portrait_blobs(repo, pin):
     except subprocess.CalledProcessError as error:
         raise ValueError("unavailable pinned portrait tree") from error
     require(DEFAULT_PORTRAIT in blobs, "missing pinned default portrait")
-    story = "data/storyarcs/young_wolves/" + PORTRAITS
+    # The coordinator on main also builds Core pins that still ship Young Wolves.
+    prefixes = [PORTRAITS]
+    legacy = "data/storyarcs/young_wolves/"
+    if any(name.startswith(legacy) for name in blobs):
+        prefixes.append(legacy + PORTRAITS)
     members = {}
     paths = {}
     # Reserve the placeholder even though it is never written to the pack.
     portable_path(DEFAULT_PORTRAIT, False, paths, raw_name_length=len(DEFAULT_PORTRAIT))
-    for prefix in (PORTRAITS, story):
+    for prefix in prefixes:
         before = len(members)
         for name, oid in blobs.items():
             if not name.startswith(prefix) or name == DEFAULT_PORTRAIT:

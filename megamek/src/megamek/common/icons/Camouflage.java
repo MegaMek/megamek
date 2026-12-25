@@ -102,9 +102,7 @@ public class Camouflage extends AbstractIcon {
     }
 
     /**
-     * Constructs a new camo of the "category" (directory, ending with "/") and filename. Can only be used for camos of
-     * the directories that are parsed automatically, i.e. the MM-internal camo dir, the user dir and the story arcs
-     * directory.
+     * Constructs a camo from a category and filename in the installed or user camouflage directory.
      *
      * @param category the directory, e.g. "Clans/Wolf/Alpha Galaxy/"
      * @param filename the filename, e.g. "Alpha Galaxy.jpg"
@@ -114,11 +112,7 @@ public class Camouflage extends AbstractIcon {
     }
 
     /**
-     * Constructs a new camo with the given file. Even though a file is accepted, this can only be used for camos of the
-     * directories that are parsed automatically, i.e. the MM-internal camo dir, the user dir and the story arcs
-     * directory! This method tries to parse the filename to find the camo. This requires replacing Windows backslashes
-     * with normal slashes in order to find the file in the way camos are stored (see
-     * {@link megamek.common.util.fileUtils.AbstractDirectory})
+     * Constructs a camo from a file in the installed or user camouflage directory.
      *
      * @param file The File, such as a file of "Clans/Wolf/Alpha Galaxy/Alpha Galaxy.jpg"
      */

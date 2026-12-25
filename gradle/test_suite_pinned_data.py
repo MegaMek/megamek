@@ -55,10 +55,24 @@ class PinnedDataTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "differs from pinned"):
                 verify_portraits(first, portrait_blobs(repo, head))
 
+            subprocess.run([*git, "rm", "-qr", "data/storyarcs"], check=True)
+            subprocess.run([*git, "commit", "-qm", "retire Young Wolves"], check=True)
+            current = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+            pack = repo / "current.zip"
+            prepare_portraits(repo, current, pack)
+            with zipfile.ZipFile(pack) as archive:
+                self.assertEqual({name: archive.read(name) for name in archive.namelist()}, {
+                    root + "Male/Tech/pilot.png": b"\x00pinned",
+                    root + "The Learning Ropes/crew.jpg": b"crew",
+                })
+            with self.assertRaisesRegex(ValueError, "differs from pinned"):
+                verify_portraits(first, portrait_blobs(repo, current))
+
     def test_unsafe_incomplete_or_colliding_portrait_trees_fail_closed(self):
         root = "data/images/portraits/"
         story = "data/storyarcs/young_wolves/" + root
         blobs = {root + "default.gif": "a", root + "Male/pilot.png": "b", story + "Mel.jpg": "c"}
+        legacy = "data/storyarcs/young_wolves/storyArc.xml"
         for name in ("Mel.jpg", "mel.jpg", "Default.gif", "male/other.png", "../other.png",
                      "NUL.jpg", "bad\\path.png", "secret.txt"):
             with self.subTest(path=name), \
@@ -67,6 +81,7 @@ class PinnedDataTests(unittest.TestCase):
                 portrait_blobs(None, None)
         for missing in blobs:
             partial = {name: oid for name, oid in blobs.items() if name != missing}
+            partial[legacy] = "d"
             with self.subTest(missing=missing), patch("suite_pinned_data.pinned_tree", return_value=partial), \
                     self.assertRaisesRegex(ValueError, "empty pinned|missing pinned"):
                 portrait_blobs(None, None)

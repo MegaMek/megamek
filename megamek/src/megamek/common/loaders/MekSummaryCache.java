@@ -415,6 +415,8 @@ public class MekSummaryCache {
                     InputStream inputStream = new BufferedInputStream(new FileInputStream(unit_cache_path));
                     ObjectInputStream fin = new ObjectInputStream(inputStream);
                     Integer newUnits = (Integer) fin.readObject();
+                    // A previous installation may have indexed folders we no longer scan. Check each ZIP only once.
+                    Map<File, Boolean> currentSources = new HashMap<>();
                     for (int i = 0; i < newUnits; i++) {
                         if (shouldStopLoading()) {
                             done();
@@ -423,10 +425,8 @@ public class MekSummaryCache {
                             return;
                         }
                         MekSummary ms = (MekSummary) fin.readObject();
-                        // Verify that this file still exists and is older than
-                        // the cache.
                         File fSource = ms.getSourceFile();
-                        if (fSource.exists()) {
+                        if (currentSources.computeIfAbsent(fSource, file -> file.exists() && isInUnitListFolder(file))) {
                             vMeks.addElement(ms);
                             if (ms.getEntryName() == null) {
                                 sKnownFiles.add(fSource.toString());
@@ -475,9 +475,8 @@ public class MekSummaryCache {
     }
 
     /**
-     * The folders the unit list reads besides the official units folder: the internal user data folder, the user
-     * directory set in the client settings, and the units folder of each story arc. Only folders that exist are
-     * listed.
+     * The folders the unit list reads besides the installed units folder: the internal user data folder and the
+     * user directory set in the client settings. Only folders that exist are listed.
      *
      * @return the user unit folders, in the order they are read
      */
@@ -494,16 +493,6 @@ public class MekSummaryCache {
             folders.add(userDirectoryFolder);
         }
 
-        File storyArcsDir = Configuration.storyArcsDir();
-        File[] storyArcs = storyArcsDir.isDirectory() ? storyArcsDir.listFiles() : null;
-        if (storyArcs != null) {
-            for (File storyArc : storyArcs) {
-                File storyArcUnitsDir = new File(storyArc.getPath() + "/data/mekfiles");
-                if (storyArc.isDirectory() && storyArcUnitsDir.isDirectory()) {
-                    folders.add(storyArcUnitsDir);
-                }
-            }
-        }
         return folders;
     }
 
@@ -579,8 +568,6 @@ public class MekSummaryCache {
         boolean bNeedsUpdate = loadMeksFromDirectory(vMeks, sKnownFiles,
               lLastCheck, Configuration.unitsDir(), ignoreUnofficial);
 
-        // Official units are in the internal dir, not in the user dirs or story arcs
-        // dir
         if (!ignoreUnofficial) {
             for (File userUnitFolder : getUserUnitFolders()) {
                 bNeedsUpdate |= loadMeksFromDirectory(vMeks, sKnownFiles, lLastCheck, userUnitFolder, false);
@@ -767,7 +754,8 @@ public class MekSummaryCache {
     }
 
     private void refreshCache(boolean ignoreUnofficial) {
-        if (data == null) {
+        // An existing list may contain user units or unofficial entries from a previous unrestricted load.
+        if (data == null || ignoreUnofficial) {
             rebuildCache(ignoreUnofficial);
             return;
         }
@@ -1292,7 +1280,7 @@ public class MekSummaryCache {
                     continue;
                 }
                 if (lowerCaseName.endsWith(".zip")) {
-                    bNeedsUpdate |= loadMeksFromZipFile(vMeks, sKnownFiles, lLastCheck, f);
+                    bNeedsUpdate |= loadMeksFromZipFile(vMeks, sKnownFiles, lLastCheck, f, ignoreUnofficial);
                     continue;
                 }
                 if ((f.lastModified() < lLastCheck) && sKnownFiles.contains(f.toString())) {
@@ -1337,7 +1325,7 @@ public class MekSummaryCache {
     }
 
     private boolean loadMeksFromZipFile(Vector<MekSummary> vMeks,
-          Set<String> sKnownFiles, long lLastCheck, File fZipFile) {
+          Set<String> sKnownFiles, long lLastCheck, File fZipFile, boolean ignoreUnofficial) {
         boolean bNeedsUpdate = false;
         ZipFile zFile;
         int thisZipFileCount = 0;
@@ -1375,7 +1363,10 @@ public class MekSummaryCache {
                 }
                 continue;
             }
-            String lowerCaseName = zEntry.getName().toLowerCase();
+            String lowerCaseName = zEntry.getName().toLowerCase(Locale.ROOT);
+            if (ignoreUnofficial && ("/" + lowerCaseName.replace('\\', '/')).contains("/unofficial/")) {
+                continue;
+            }
             if (SUPPORTED_FILE_EXTENSIONS.stream().noneMatch(lowerCaseName::endsWith)) {
                 continue;
             }

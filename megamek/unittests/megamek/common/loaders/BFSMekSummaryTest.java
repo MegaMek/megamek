@@ -38,15 +38,20 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import megamek.common.battlefieldSupport.BFSAssetType;
+import megamek.common.battlefieldSupport.BFSSpecial;
 import megamek.common.battlefieldSupport.BFSSpecialType;
+import megamek.common.battlefieldSupport.BattlefieldSupportAsset;
 import megamek.common.equipment.EquipmentType;
 import megamek.common.units.Entity;
 import megamek.common.units.EntityMovementMode;
 import megamek.common.units.UnitType;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Verifies that building a {@link MekSummary} from a Battlefield Support Asset does not throw and produces sane fields.
@@ -88,6 +93,26 @@ class BFSMekSummaryTest {
         assertTrue(summary.isBattlefieldSupportAsset());
         // This asset is Regular-only, so it has no Veteran BV.
         assertEquals(0, summary.getBfsVeteranBv());
+    }
+
+    @Test
+    void loadsFormatValidAssetAndMarksInvalidDesignInCache(@TempDir Path directory) throws Exception {
+        Path file = directory.resolve("Invalid Special.bfs");
+        Files.writeString(file, """
+              chassis: Invalid Special
+              assetType: Vehicle
+              specials: [Popup, Zipline, MASH2, ECM4]
+              """);
+
+        BattlefieldSupportAsset asset = (BattlefieldSupportAsset) new MekFileParser(file.toFile()).getEntity();
+        assertTrue(asset.getSpecials().contains(BFSSpecial.of("Popup")));
+        assertTrue(asset.getSpecials().contains(BFSSpecial.of("ECM", 4)));
+        MekSummary summary = MekSummaryCache.getSummaryFromFile(file.toFile());
+
+        assertNotNull(summary);
+        assertTrue(summary.getInvalid());
+        assertTrue(summary.getBfsSpecials().contains(BFSSpecialType.POPUP));
+        assertTrue(summary.getBfsSpecials().contains(BFSSpecialType.ZIPLINE));
     }
 
     @Test

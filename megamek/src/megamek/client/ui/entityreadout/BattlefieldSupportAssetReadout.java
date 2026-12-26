@@ -58,7 +58,7 @@ class BattlefieldSupportAssetReadout extends GeneralEntityReadout {
         result.add(new LabeledLine(Messages.getString("MekView.BFSAssetType"),
               asset.getAssetType().displayName()));
         result.add(new LabeledLine(Messages.getString("MekView.BFSCrewGrade"),
-              asset.getCrewSkillLevel().toString()));
+              asset.getCrewSkillLevelDisplay()));
         result.add(new LabeledLine(Messages.getString("MekView.BFSBV"), bvDisplay()));
         result.add(createRoleElement());
         return result;

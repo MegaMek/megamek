@@ -415,8 +415,7 @@ def pinned_tree(repo, pin):
 
 
 def portrait_path(path):
-    return (path.startswith(PORTRAITS)
-            or (path.startswith("data/storyarcs/") and "/images/portraits/" in path))
+    return path.startswith("data/") and "/images/portraits/" in path
 
 
 def selected(path, product):

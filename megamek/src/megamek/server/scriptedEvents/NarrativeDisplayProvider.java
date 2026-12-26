@@ -38,9 +38,7 @@ import java.awt.Image;
 import jakarta.annotation.Nullable;
 
 /**
- * This interface is implemented by scripted event objects that show a story or informative messages in a dialog. This
- * is meant to give a common interface to MHQ's story arc NarrativeStoryPoint as well as scripted event messages in MM
- * so that both can be displayed using a common dialog.
+ * Provides the narrative or informational message shown in a scripted event dialog.
  */
 public interface NarrativeDisplayProvider {
 

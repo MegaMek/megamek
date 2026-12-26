@@ -56,8 +56,8 @@ class SuiteArchiveTests(unittest.TestCase):
             "data/images/misc/megameklab.ico": b"icon",
             "data/images/portraits/default.gif": b"default",
             "data/images/portraits/Female/pilot.png": b"portrait",
-            "data/storyarcs/young_wolves/data/images/portraits/Mel.jpg": b"story",
-            "data/storyarcs/young_wolves/data/images/title.png": b"title",
+            "data/modules/example/data/images/portraits/crew.jpg": b"portrait",
+            "data/modules/example/data/images/title.png": b"title",
             "data/images/universe/factions/logo.png": b"faction",
             "data/boards/arena.board": b"board",
             "data/mekfiles/units.blk": b"unit",
@@ -173,15 +173,15 @@ class SuiteArchiveTests(unittest.TestCase):
                     self.assertTrue(all(call.args[0][0] == "git" for call in
                                         runner.call_args_list))
 
-    def test_only_pinned_placeholder_and_nonportrait_story_data_ship(self):
+    def test_only_pinned_placeholder_and_nonportrait_module_data_ship(self):
         default = "data/images/portraits/default.gif"
-        title = "data/storyarcs/young_wolves/data/images/title.png"
+        title = "data/modules/example/data/images/title.png"
         for product in verifier.PRODUCTS:
             files = self.entries(product)
             self.assertEqual(title in files, product == "MekHQ")
             self.assertEqual(default in files, product != "MegaMekLab")
             for path in ("data/images/portraits/Female/pilot.png",
-                         "data/storyarcs/young_wolves/data/images/portraits/Mel.jpg"):
+                         "data/modules/example/data/images/portraits/crew.jpg"):
                 with self.subTest(product=product, path=path):
                     self.assertNotIn(path, files)
                     self.write(product, {**files, path: self.payload[path]})

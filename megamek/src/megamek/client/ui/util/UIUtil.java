@@ -1143,7 +1143,7 @@ public final class UIUtil {
         String hintText;
 
         /**
-         * Set only while the box holds its own hint as text. Comparing the text with the hint instead would mistake a
+         * Set only whilmegamek/src/megamek/client/ui/util/UIUtil.java the box holds its own hint as text. Comparing the text with the hint instead would mistake a
          * player who typed exactly the hint, which for an example such as "3-7, 10" is a sensible thing to type.
          */
         private boolean isShowingHint = false;
@@ -1185,8 +1185,8 @@ public final class UIUtil {
 
         private void updateHint() {
             if (getText().isEmpty()) {
-                setText(hintText);
                 isShowingHint = true;
+                super.setText(hintText);
                 setForeground(uiGray());
                 setCaretPosition(0);
             }

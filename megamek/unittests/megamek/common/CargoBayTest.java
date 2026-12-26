@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2025-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -35,6 +35,7 @@ package megamek.common;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -44,8 +45,10 @@ import static org.mockito.Mockito.when;
 
 import megamek.client.Client;
 import megamek.client.ui.clientGUI.ClientGUI;
+import megamek.common.battleArmor.BattleArmor;
 import megamek.common.bays.CargoBay;
 import megamek.common.equipment.EquipmentType;
+import megamek.common.exceptions.LocationFullException;
 import megamek.common.game.Game;
 import megamek.common.options.GameOptions;
 import megamek.common.options.IOption;
@@ -57,6 +60,7 @@ import megamek.common.units.BipedMek;
 import megamek.common.units.ConvInfantry;
 import megamek.common.units.Crew;
 import megamek.common.units.EntityMovementMode;
+import megamek.common.units.EntityWeightClass;
 import megamek.common.units.Infantry;
 import megamek.common.units.Mek;
 import megamek.server.totalWarfare.TWGameManager;
@@ -65,6 +69,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 public class CargoBayTest {
@@ -192,14 +197,84 @@ public class CargoBayTest {
     @EnumSource(names = { "INF_LEG", "INF_MOTORIZED", "INF_JUMP", "INF_UMU", "HOVER", "SUBMARINE", "TRACKED", "VTOL",
                           "WHEELED" })
     void testCargoBaySpaceUsage(EntityMovementMode mode) {
-        Infantry unit = createInfantry(mode.name(), "", "John Q. Test", game);
-        unit.setMovementMode(mode);
-        unit.setSquadSize(7);
-        unit.setSquadCount(4);
+        Infantry unit = platoon(mode, 4);
         double space = unit.getWeight();
         CargoBay bay = new CargoBay(space, 1, 1);
         bay.load(unit);
         assertEquals(0, bay.getUnused());
+    }
+
+    private ConvInfantry platoon(EntityMovementMode mode, int squads) {
+        ConvInfantry unit = new ConvInfantry();
+        unit.setGame(game);
+        unit.setMovementMode(mode);
+        unit.setSquadSize(7);
+        unit.setSquadCount(squads);
+        unit.autoSetInternal();
+        return unit;
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "4, 0.0", "2, 1.0" })
+    void fractionalPlatoonsUseOnlyTheirTonnage(int squads, double remaining) {
+        Infantry unit = platoon(EntityMovementMode.INF_LEG, squads);
+        CargoBay bay = new CargoBay(2.5, 1, 1);
+
+        assertTrue(bay.canLoad(unit));
+        bay.load(unit);
+        assertEquals(remaining, bay.getUnused());
+        assertTrue(bay.unload(unit));
+        assertEquals(2.5, bay.getUnused());
+    }
+
+    @Test
+    void casualtiesDoNotReduceSpaceRequiredBeforeLoadingOrOnUnload() {
+        Infantry unit = platoon(EntityMovementMode.INF_LEG, 4);
+        unit.setInternal(14, ConvInfantry.LOC_INFANTRY);
+        assertEquals(1.5, unit.getWeight());
+        assertEquals(2.5, CargoBay.infantrySpaceRequired(unit));
+
+        CargoBay tooSmall = new CargoBay(2, 1, 1);
+        assertFalse(tooSmall.canLoad(unit));
+        assertThrows(IllegalArgumentException.class, () -> tooSmall.load(unit));
+        assertEquals(2, tooSmall.getUnused());
+
+        CargoBay bay = new CargoBay(2.5, 1, 1);
+        bay.load(unit);
+        assertEquals(0, bay.getUnused());
+        unit.setInternal(0, ConvInfantry.LOC_INFANTRY);
+        assertTrue(bay.unload(unit));
+        assertEquals(2.5, bay.getUnused());
+    }
+
+    @Test
+    void uncrewedFieldGunsStillCountTowardsTransportWeight() throws LocationFullException {
+        ConvInfantry unit = platoon(EntityMovementMode.INF_LEG, 4);
+        unit.addEquipment(EquipmentType.get("ISAC5"), ConvInfantry.LOC_FIELD_GUNS);
+        double fullWeight = unit.getWeight();
+
+        unit.setInternal(1, ConvInfantry.LOC_INFANTRY);
+        unit.damageOrRestoreFieldWeapons();
+        assertEquals(0.5, unit.getWeight());
+        assertEquals(fullWeight, CargoBay.infantrySpaceRequired(unit));
+    }
+
+    @Test
+    void battleArmorUsesOriginalSquadWeightWithTacticalOperations() {
+        Game battleArmorGame = new Game();
+        battleArmorGame.getOptions().getOption(OptionsConstants.ADVANCED_TAC_OPS_BA_WEIGHT).setValue(true);
+        BattleArmor squad = new BattleArmor();
+        squad.setGame(battleArmorGame);
+        squad.setSquadSize(5);
+        squad.setWeightClass(EntityWeightClass.WEIGHT_ULTRA_LIGHT);
+        squad.autoSetInternal();
+        squad.setInternal(0, BattleArmor.LOC_TROOPER_1);
+
+        CargoBay bay = new CargoBay(1.25, 1, 1);
+        bay.load(squad);
+        assertEquals(0, bay.getUnused());
+        assertTrue(bay.unload(squad));
+        assertEquals(1.25, bay.getUnused());
     }
 
     @Test

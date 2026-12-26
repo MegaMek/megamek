@@ -570,7 +570,17 @@ public class TestInfantry extends TestEntity {
      * @return The rounded weight in tons
      */
     public static double getWeight(ConvInfantry infantry) {
-        double weight = getWeightExact(infantry, new DummyCalculationReport());
+        return getWeight(infantry, false);
+    }
+
+    /**
+     * @param infantry     The conventional infantry
+     * @param fullStrength Whether to count the original troopers and equipment instead of the survivors
+     *
+     * @return The rounded weight in tons
+     */
+    public static double getWeight(ConvInfantry infantry, boolean fullStrength) {
+        double weight = getWeightExact(infantry, new DummyCalculationReport(), fullStrength);
         return ceil(weight, Ceil.HALF_TON);
     }
 
@@ -585,6 +595,10 @@ public class TestInfantry extends TestEntity {
      * @return The exact weight in tons
      */
     public static double getWeightExact(ConvInfantry infantry, CalculationReport report) {
+        return getWeightExact(infantry, report, false);
+    }
+
+    private static double getWeightExact(ConvInfantry infantry, CalculationReport report, boolean fullStrength) {
         String header = "Weight Calculation for ";
         String fullName = infantry.getChassis() + " " + infantry.getModel();
         if (fullName.length() < 20) {
@@ -600,7 +614,8 @@ public class TestInfantry extends TestEntity {
         report.addEmptyLine();
 
         InfantryMount mount = infantry.getMount();
-        int activeTroopers = Math.max(0, infantry.getInternal(ConvInfantry.LOC_INFANTRY));
+        int troopers = fullStrength ? infantry.getOriginalTrooperCount()
+              : Math.max(0, infantry.getInternal(ConvInfantry.LOC_INFANTRY));
         double weight;
 
         if (mount != null) {
@@ -612,8 +627,8 @@ public class TestInfantry extends TestEntity {
                 calculation = "(" + formatForReport(mount.weight()) + " + 0.2 x "
                       + infantry.getSquadSize() + ") x " + infantry.getSquadCount();
             } else {
-                weight = (mount.weight() + 0.2) * activeTroopers;
-                calculation = "(" + formatForReport(mount.weight()) + " + 0.2) x " + activeTroopers;
+                weight = (mount.weight() + 0.2) * troopers;
+                calculation = "(" + formatForReport(mount.weight()) + " + 0.2) x " + troopers;
             }
             report.addLine("", calculation, formatForReport(weight) + " t");
 
@@ -667,19 +682,20 @@ public class TestInfantry extends TestEntity {
                 report.addLine("", "Paramedics", "+ 0.05 t");
             }
 
-            if (infantry.hasAntiMekGear()) {
+            if (fullStrength ? infantry.hasMisc(MiscType.F_ANTI_MEK_GEAR) : infantry.hasAntiMekGear()) {
                 multiplier += .015;
                 report.addLine("", "Anti-Mek Gear", "+ 0.015 t");
             }
 
-            weight = activeTroopers * multiplier;
-            report.addLine("Trooper Weight:", activeTroopers + " x " + formatForReport(multiplier) + " t",
+            weight = troopers * multiplier;
+            report.addLine("Trooper Weight:", troopers + " x " + formatForReport(multiplier) + " t",
                   formatForReport(weight) + " t");
 
-            weight += infantry.activeFieldWeapons().stream().mapToDouble(Mounted::getTonnage).sum();
+            var fieldWeapons = fullStrength ? infantry.originalFieldWeapons() : infantry.activeFieldWeapons();
+            weight += fieldWeapons.stream().mapToDouble(Mounted::getTonnage).sum();
             weight += infantry.getAmmo().stream().mapToDouble(Mounted::getTonnage).sum();
 
-            infantry.activeFieldWeapons().forEach(mounted ->
+            fieldWeapons.forEach(mounted ->
                   report.addLine(mounted.getName(), "",
                         "+ " + formatForReport(mounted.getTonnage()) + " t"));
             infantry.getAmmo().forEach(mounted ->

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2024-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -41,6 +41,7 @@ import java.io.File;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -70,6 +71,7 @@ import megamek.common.Configuration;
 import megamek.common.preference.PreferenceManager;
 import megamek.common.scenario.Scenario;
 import megamek.common.scenario.ScenarioLoader;
+import megamek.common.scenario.ScenarioSummary;
 import megamek.logging.MMLogger;
 
 /**
@@ -77,16 +79,32 @@ import megamek.logging.MMLogger;
  * scenarios are grouped by subdirectory (only the one directly below scenarios, further subdirectories are scanned for
  * scenarios but not used for grouping). After closing, a chosen scenario can be retrieved by calling
  * {@link #getSelectedScenarioFilename()}. As a fallback, the dialog also allows choosing a scenario by file.
+ *
+ * <p>{@link #forServer} opens the same dialog on the scenarios a server offers instead, grouped by their first folder
+ * below the server's scenarios folder. There the chosen file is that path, and choosing a file on this computer is not
+ * offered, since the server could not open it.</p>
  */
 public class ScenarioChooserDialog extends AbstractButtonDialog {
     private static final MMLogger logger = MMLogger.create(ScenarioChooserDialog.class);
 
     private final JTabbedPane tabbedPane = new JTabbedPane();
-    private final Map<String, List<Scenario>> sortedScenarios = sortScenarios(getScenarioInfos());
+    private final Map<String, List<ScenarioSummary>> sortedScenarios;
+    /** Whether the "Select from File..." link is shown; a server cannot open a file on this computer. */
+    private final boolean offerFileChoice;
     private String scenarioFileName;
 
+    /**
+     * Opens the chooser on the scenarios on this computer.
+     */
     public ScenarioChooserDialog(final JFrame parentFrame) {
-        super(parentFrame, "ScenarioChooser", "ScenarioChooser.title");
+        this(parentFrame, "ScenarioChooser.title", sortScenarios(getScenarioInfos()), true);
+    }
+
+    private ScenarioChooserDialog(final JFrame parentFrame, String titleKey,
+          Map<String, List<ScenarioSummary>> sortedScenarios, boolean offerFileChoice) {
+        super(parentFrame, "ScenarioChooser", titleKey);
+        this.sortedScenarios = sortedScenarios;
+        this.offerFileChoice = offerFileChoice;
         initialize();
         setMinimumSize(
               new Dimension(ScenarioInfoPanel.BASE_MINIMUM_WIDTH, ScenarioInfoPanel.BASE_MINIMUM_HEIGHT * 3));
@@ -103,7 +121,7 @@ public class ScenarioChooserDialog extends AbstractButtonDialog {
         if (!(selectedTab instanceof ScenarioInfoPane selectedPane) || !getResult().isConfirmed()) {
             return null;
         } else if (selectedPane.getSelectedPreset() != null) {
-            return selectedPane.getSelectedPreset().getFileName();
+            return selectedPane.getSelectedPreset().fileName();
         } else {
             return null;
         }
@@ -128,6 +146,7 @@ public class ScenarioChooserDialog extends AbstractButtonDialog {
 
         ClickableLabel chooseFileLabel = new ClickableLabel(this::selectFromFile);
         chooseFileLabel.setText("Select from File...");
+        chooseFileLabel.setVisible(offerFileChoice);
 
         JPanel buttonPanel = new JPanel();
         buttonPanel.setLayout(new BoxLayout(buttonPanel, BoxLayout.LINE_AXIS));
@@ -154,8 +173,32 @@ public class ScenarioChooserDialog extends AbstractButtonDialog {
         return buttonPanel;
     }
 
-    private static List<Scenario> getScenarioInfos() {
-        List<Scenario> scenarios = new ArrayList<>(parseScenariosInDirectory(Configuration.scenariosDir()));
+    /**
+     * Opens the chooser on the scenarios a server offers, grouped by their first folder below the server's scenarios
+     * folder. {@link #getSelectedScenarioFilename()} then gives the chosen scenario's path below that folder.
+     *
+     * @param parentFrame the frame the dialog belongs to
+     * @param scenarios   the server's scenarios, each with its path below the server's scenarios folder
+     */
+    public static ScenarioChooserDialog forServer(final JFrame parentFrame, List<ScenarioSummary> scenarios) {
+        Map<String, List<ScenarioSummary>> grouped = new LinkedHashMap<>();
+        for (ScenarioSummary scenario : scenarios) {
+            grouped.computeIfAbsent(serverFolder(scenario.fileName()), folder -> new ArrayList<>()).add(scenario);
+        }
+        return new ScenarioChooserDialog(parentFrame, "ScenarioChooser.serverTitle", grouped, false);
+    }
+
+    /**
+     * @return the first folder of a path below the server's scenarios folder ({@code Kell Hounds} for
+     *       {@code Kell Hounds/LoweringTheBoom/LoweringTheBoom.mms}), or an empty text for a scenario directly in it
+     */
+    static String serverFolder(String relativePath) {
+        int firstSlash = relativePath.indexOf('/');
+        return (firstSlash > 0) ? relativePath.substring(0, firstSlash) : "";
+    }
+
+    private static List<ScenarioSummary> getScenarioInfos() {
+        List<ScenarioSummary> scenarios = new ArrayList<>(parseScenariosInDirectory(Configuration.scenariosDir()));
 
         String userDir = PreferenceManager.getClientPreferences().getUserDir();
         if (!userDir.isBlank()) {
@@ -178,13 +221,14 @@ public class ScenarioChooserDialog extends AbstractButtonDialog {
      *
      * @return a List of scenarios
      */
-    private static List<Scenario> parseScenariosInDirectory(final File directory) {
+    private static List<ScenarioSummary> parseScenariosInDirectory(final File directory) {
         logger.info("Parsing scenarios from {}", directory);
-        List<Scenario> scenarios = new ArrayList<>();
+        List<ScenarioSummary> scenarios = new ArrayList<>();
         for (String scenarioFile : CommonSettingsDialog.filteredFilesWithSubDirs(directory,
               SuiteConstants.SCENARIO_EXT)) {
             try {
-                scenarios.add(new ScenarioLoader(scenarioFile).load());
+                Scenario scenario = new ScenarioLoader(scenarioFile).load();
+                scenarios.add(ScenarioSummary.of(scenario.getFileName(), scenario));
             } catch (Exception ex) {
                 logger.warn(ex.getMessage());
             }
@@ -195,8 +239,9 @@ public class ScenarioChooserDialog extends AbstractButtonDialog {
     /**
      * Groups the given scenarios by the first subdirectory under scenarios they're in (disregards any deeper dirs)
      */
-    private Map<String, List<Scenario>> sortScenarios(List<Scenario> scenarioInfos) {
-        return scenarioInfos.stream().collect(Collectors.groupingBy(this::getSubDirectory, Collectors.toList()));
+    private static Map<String, List<ScenarioSummary>> sortScenarios(List<ScenarioSummary> scenarioInfos) {
+        return scenarioInfos.stream()
+              .collect(Collectors.groupingBy(ScenarioChooserDialog::getSubDirectory, Collectors.toList()));
     }
 
     private void selectFromFile(MouseEvent event) {
@@ -214,12 +259,12 @@ public class ScenarioChooserDialog extends AbstractButtonDialog {
      * @return The first subdirectory under the scenarios directory that the scenario is in; a scenario in
      *       scenarios/tukkayid/secondencounter/ would return "tukkayid". This is used for grouping
      */
-    private String getSubDirectory(Scenario scenarioInfo) {
+    private static String getSubDirectory(ScenarioSummary scenarioInfo) {
         String scenariosDir = Configuration.scenariosDir().toString();
-        if (!scenarioInfo.getFileName().contains(scenariosDir)) {
+        if (!scenarioInfo.fileName().contains(scenariosDir)) {
             return "";
         } else {
-            return subDirUnderScenarios(directoriesAsList(scenarioInfo.getFileName()));
+            return subDirUnderScenarios(directoriesAsList(scenarioInfo.fileName()));
         }
     }
 
@@ -235,7 +280,7 @@ public class ScenarioChooserDialog extends AbstractButtonDialog {
         return result;
     }
 
-    private String subDirUnderScenarios(List<String> directoryList) {
+    private static String subDirUnderScenarios(List<String> directoryList) {
         if (!directoryList.contains("scenarios")) {
             return "";
         } else {

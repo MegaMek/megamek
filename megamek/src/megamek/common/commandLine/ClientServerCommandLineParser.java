@@ -35,11 +35,15 @@ package megamek.common.commandLine;
 
 import java.io.File;
 import java.net.InetSocketAddress;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.Set;
 
 import jakarta.annotation.Nullable;
 import megamek.MMConstants;
 import megamek.client.ui.Messages;
 import megamek.common.Configuration;
+import megamek.common.util.SaveGameFiles;
 import megamek.logging.MMLogger;
 import megamek.server.Server;
 import megamek.server.status.ServerStatusService;
@@ -48,6 +52,8 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
     private static final MMLogger logger = MMLogger.create(ClientServerCommandLineParser.class);
 
     private String saveGameFileName;
+    private String scenarioFileName;
+    private String adminKeyFile;
     private int port;
     private boolean useDefaults;
     private String password;
@@ -127,6 +133,43 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
         return saveGameFileName;
     }
 
+    /**
+     * @return the admin key file named with -master_password_file, or {@code null} to use the default
+     */
+    public @Nullable String getAdminKeyFile() {
+        return adminKeyFile;
+    }
+
+    /**
+     * @return the scenario file name option value or {@code null} if it wasn't set
+     */
+    public @Nullable String getScenarioFileName() {
+        return scenarioFileName;
+    }
+
+    /** Options whose value is secret and must never appear in logs. */
+    private static final Set<String> SECRET_OPTIONS = Set.of(
+          ClientServerCommandLineFlag.PASSWORD.name().toLowerCase(Locale.ROOT));
+
+    /**
+     * Returns the arguments for logging, with the value after {@code -password} replaced by {@code <redacted>}, so
+     * that passwords are never written to the log files.
+     *
+     * @param args the command line arguments
+     *
+     * @return the arguments as one String, safe to log
+     */
+    public static String redactedForLog(String... args) {
+        String[] safe = args.clone();
+        for (int i = 0; i < safe.length - 1; i++) {
+            String option = safe[i].replaceFirst("^-+", "").toLowerCase(Locale.ROOT);
+            if (safe[i].startsWith("-") && SECRET_OPTIONS.contains(option)) {
+                safe[i + 1] = "<redacted>";
+            }
+        }
+        return Arrays.toString(safe);
+    }
+
     @Override
     public String help() {
         StringBuilder sb = new StringBuilder();
@@ -183,6 +226,14 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
                             case SAVEGAME:
                                 nextToken();
                                 parseSaveGame();
+                                break;
+                            case SCENARIO:
+                                nextToken();
+                                parseScenario();
+                                break;
+                            case MASTER_PASSWORD_FILE:
+                                nextToken();
+                                adminKeyFile = literal("master password key file name expected");
                                 break;
                             case DATA_DIR:
                                 nextToken();
@@ -287,6 +338,21 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
         }
     }
 
+    private String literal(String errorMessage) throws ParseException {
+        if (getTokenType() == TOK_LITERAL) {
+            return getTokenValue();
+        }
+        throw new ParseException(errorMessage);
+    }
+
+    private void parseScenario() throws ParseException {
+        if (getTokenType() == TOK_LITERAL) {
+            scenarioFileName = getTokenValue();
+        } else {
+            throw new ParseException("Scenario filename expected");
+        }
+    }
+
     private void processDataDir() throws ParseException {
         String dataDirName;
         if (getTokenType() == TOK_LITERAL) {
@@ -310,6 +376,7 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
         /** Where the {@code -statusport} web service listens; {@code null} when it is off. */
         public final @Nullable InetSocketAddress statusAddress;
         protected final String saveGameFileName;
+        protected final String scenarioFileName;
 
         public Resolver(ClientServerCommandLineParser parser, String defaultPassword, int defaultPort,
               String defaultServerAddress, String defaultPlayerName) {
@@ -324,6 +391,7 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
             int port = parser.getPort();
             String password = parser.getPassword();
             String saveGameFileName = parser.getSaveGameFileName();
+            String scenarioFileName = parser.getScenarioFileName();
             String announceUrl = parser.getAnnounceUrl();
             boolean registerServer = parser.getRegister();
             String mailPropertiesFile = parser.getMailProperties();
@@ -369,6 +437,7 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
             this.port = port;
             this.password = password;
             this.saveGameFileName = saveGameFileName;
+            this.scenarioFileName = scenarioFileName;
             this.announceUrl = announceUrl;
             this.registerServer = registerServer;
             this.mailPropertiesFile = mailPropertiesFile;
@@ -376,33 +445,46 @@ public class ClientServerCommandLineParser extends AbstractCommandLineParser {
         }
 
         /**
-         * path resolves the saveGameFileName arg if it was provided. If it is an absolute path, uses that, otherwise
-         * looks first in current working directory and then in ./savegame/
+         * Resolves the saveGameFileName arg if it was provided. The name may be given with or without its
+         * {@code .sav} / {@code .sav.gz} extension (see {@link SaveGameFiles}). It is looked for as given (an
+         * absolute path, or relative to the current working directory) and then, for a relative name, in
+         * ./savegames/.
          *
-         * @return File object if valid file, null if not
+         * @return File object if valid file, {@code null} if no saved game was requested or none could be found
          */
-        public File getSaveGameFile() {
+        public @Nullable File getSaveGameFile() {
             if (saveGameFileName == null) {
                 return null;
             }
-            File gameFile = new File(saveGameFileName);
-
-            if (gameFile.canRead()) {
-                return gameFile;
-            } else if (gameFile.isAbsolute()) {
-                logger.error("Unable to read savegame file: " + gameFile.getAbsolutePath());
-                return null;
-            } else {
-                String searched = '"' + gameFile.getAbsolutePath() + '"';
-                gameFile = new File("./savegames", saveGameFileName);
-                if (gameFile.canRead()) {
-                    return gameFile;
-                } else {
-                    searched += " or \"" + gameFile.getAbsolutePath() + '"';
-                    logger.error("Unable to read savegame file at " + searched);
-                    return null;
-                }
+            File asGiven = new File(saveGameFileName);
+            File found = findIn(asGiven);
+            if (found != null) {
+                return found;
             }
+            String searched = '"' + asGiven.getAbsolutePath() + '"';
+            if (!asGiven.isAbsolute()) {
+                File inSaveGames = new File(MMConstants.SAVEGAME_DIR, saveGameFileName);
+                found = findIn(inSaveGames);
+                if (found != null) {
+                    return found;
+                }
+                searched += " or \"" + inSaveGames.getAbsolutePath() + '"';
+            }
+            logger.error("Unable to find a readable saved game at {} (also tried adding .sav and .sav.gz)",
+                  searched);
+            return null;
+        }
+
+        private static @Nullable File findIn(File file) {
+            return SaveGameFiles.findPath(file);
+        }
+
+        /**
+         * @return the scenario file name given with -scenario, or {@code null} if none was given. The server looks it up
+         *       (see {@link megamek.server.ScenarioFiles}).
+         */
+        public @Nullable String getScenarioFileName() {
+            return scenarioFileName;
         }
     }
 }

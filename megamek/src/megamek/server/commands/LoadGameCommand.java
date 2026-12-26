@@ -35,23 +35,33 @@
 package megamek.server.commands;
 
 import java.io.File;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.List;
 
-import megamek.MMConstants;
-import megamek.common.Player;
+import megamek.client.ui.Messages;
+import megamek.common.util.SaveGameFiles;
 import megamek.server.Server;
 
 /**
- * Loads a saved game on the server
+ * Loads a saved game from the server's savegames directory, or a folder inside it. The name may be given with or
+ * without its {@code .sav} / {@code .sav.gz} extension; see {@link SaveGameFiles}. When the server has a password, it
+ * must be given as the last argument.
  *
  * @author Taharqa
  * @since November 19, 2008
  */
 public class LoadGameCommand extends ServerCommand {
+    private final File saveGameDirectory;
+
     public LoadGameCommand(Server server) {
-        super(server, "load",
-              "load a saved game from the savegames directory.  Usage: /load [filename]");
+        this(server, SaveGameFiles.saveGameDirectory());
+    }
+
+    /**
+     * @param saveGameDirectory the directory to load from; a parameter so that tests can use a temporary directory
+     */
+    LoadGameCommand(Server server, File saveGameDirectory) {
+        super(server, "load", Messages.getString("LoadGameCommand.help"));
+        this.saveGameDirectory = saveGameDirectory;
     }
 
     /**
@@ -60,41 +70,39 @@ public class LoadGameCommand extends ServerCommand {
     @Override
     public void run(int connId, String[] args) {
         if (!canRunRestrictedCommand(connId)) {
-            server.sendServerChat(connId,
-                  "Observers are restricted from loading games.");
+            server.sendServerChat(connId, Messages.getString("LoadGameCommand.restricted"));
             return;
         }
-        if (args.length > 1) {
-            String sFinalFile = args[1];
-            if (!sFinalFile.endsWith(MMConstants.SAVE_FILE_EXT)
-                  && !sFinalFile.endsWith(MMConstants.SAVE_FILE_GZ_EXT)) {
-                sFinalFile = sFinalFile + MMConstants.SAVE_FILE_EXT;
-            }
-            if (!sFinalFile.endsWith(MMConstants.GZ_FILE_EXT)) {
-                sFinalFile = sFinalFile + MMConstants.GZ_FILE_EXT;
-            }
-            load(new File(MMConstants.SAVEGAME_DIR, sFinalFile), connId);
-        } else {
-            server.sendServerChat(connId, "you must provide a file name");
+        List<String> arguments = argumentsAfterServerPassword(connId, args,
+              Messages.getString("LoadGameCommand.usage"));
+        if (arguments == null) {
+            return;
         }
+        if (arguments.isEmpty()) {
+            server.sendServerChat(connId, Messages.getString("LoadGameCommand.noName"));
+            return;
+        }
+        String name = nameFrom(arguments);
+        if (SaveGameFiles.resolveInside(saveGameDirectory, name) == null) {
+            server.sendServerChat(connId, Messages.getString("LoadGameCommand.outsideDirectory", name));
+            return;
+        }
+        File file = SaveGameFiles.find(saveGameDirectory, name);
+        if (file == null) {
+            server.sendServerChat(connId, Messages.getString("LoadGameCommand.notFound", name));
+            return;
+        }
+        load(file, connId);
     }
 
     private void load(File f, int connId) {
-        server.sendServerChat(server.getPlayer(connId).getName() + " loaded a new game.");
-        // Keep track of the current id to name mapping
-        Map<String, Integer> nameToIdMap = new HashMap<>();
-        Map<Integer, String> idToNameMap = new HashMap<>();
-        for (Player p : server.getGame().getPlayersList()) {
-            nameToIdMap.put(p.getName(), p.getId());
-            idToNameMap.put(p.getId(), p.getName());
-        }
-
-        if (!server.loadGame(f, false)) {
-            server.sendServerChat(f.getName() + " could not be loaded");
+        String loaderName = server.getPlayer(connId).getName();
+        if (GameReplacer.replace(server, () -> server.loadGame(f, false))) {
+            server.sendServerChat(Messages.getString("LoadGameCommand.loaded", loaderName,
+                  SaveGameFiles.displayName(saveGameDirectory, f)));
         } else {
-            server.remapConnIds(nameToIdMap, idToNameMap);
-            // update all the clients with the new game info
-            server.forEachConnection(conn -> server.sendCurrentInfo(conn.getId()));
+            server.sendServerChat(connId, Messages.getString("LoadGameCommand.failed",
+                  SaveGameFiles.displayName(saveGameDirectory, f)));
         }
     }
 }

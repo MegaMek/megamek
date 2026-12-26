@@ -61,6 +61,7 @@ public class MegaMekCommandLineParser extends AbstractCommandLineParser {
     private static final MMLogger logger = MMLogger.create(MegaMekCommandLineParser.class);
 
     private boolean dedicatedServer = false;
+    private boolean setMasterPassword = false;
     private boolean host = false;
     private boolean client = false;
     private boolean quick = false;
@@ -74,6 +75,14 @@ public class MegaMekCommandLineParser extends AbstractCommandLineParser {
 
     public boolean dedicatedServer() {
         return dedicatedServer;
+    }
+
+    /**
+     * @return {@code true} if MegaMek was started with -set_master_password, to set the dedicated server's master
+     *       password and quit
+     */
+    public boolean setMasterPassword() {
+        return setMasterPassword;
     }
 
     public boolean host() {
@@ -164,6 +173,9 @@ public class MegaMekCommandLineParser extends AbstractCommandLineParser {
                         break;
                     case DEDICATED:
                         dedicatedServer = true;
+                        break;
+                    case SET_MASTER_PASSWORD:
+                        setMasterPassword = true;
                         break;
                     case HOST:
                         host = true;

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2024-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -37,16 +37,16 @@ import java.awt.Component;
 import javax.swing.JList;
 import javax.swing.ListCellRenderer;
 
-import megamek.common.scenario.Scenario;
+import megamek.common.scenario.ScenarioSummary;
 
 /**
  * This is a JList renderer for {@link ScenarioInfoPanel}.
  */
-public class ScenarioInfoRenderer extends ScenarioInfoPanel implements ListCellRenderer<Scenario> {
+public class ScenarioInfoRenderer extends ScenarioInfoPanel implements ListCellRenderer<ScenarioSummary> {
 
     @Override
-    public Component getListCellRendererComponent(final JList<? extends Scenario> list,
-          final Scenario value, final int index,
+    public Component getListCellRendererComponent(final JList<? extends ScenarioSummary> list,
+          final ScenarioSummary value, final int index,
           final boolean isSelected,
           final boolean cellHasFocus) {
         final Color foreground = new Color((isSelected

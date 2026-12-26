@@ -171,6 +171,7 @@ public abstract class PathRanker implements IPathRanker {
     public TreeSet<RankedPath> rankPaths(List<MovePath> movePaths, Game game, int maxRange,
           double fallTolerance, List<Entity> enemies,
           List<Entity> friends) {
+
         // No point in ranking an empty list.
         if (movePaths.isEmpty()) {
             return new TreeSet<>();
@@ -178,7 +179,7 @@ public abstract class PathRanker implements IPathRanker {
 
         // the cached path probability data is really only relevant for one iteration
         // through this method
-        getPathRankerState().getPathSuccessProbabilities().clear();
+        getPathRankerState().clearPerRankPathsData();
 
         // Let's try to whittle down this list.
         List<MovePath> validPaths = validatePaths(movePaths, game, maxRange, fallTolerance);
@@ -716,7 +717,14 @@ public abstract class PathRanker implements IPathRanker {
     }
 
     protected List<TargetRoll> getPSRList(MovePath path) {
-        return SharedUtility.getPSRList(path);
+    	List<TargetRoll> result = getOwner().getPathRankerState().getPSRList(path);
+
+    	if (result == null) {
+    		result = SharedUtility.getPSRList(path);
+    		getOwner().getPathRankerState().putPSRList(path, result);
+    	}
+
+        return result;
     }
 
     @Override

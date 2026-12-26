@@ -34,10 +34,13 @@
 package megamek.client.bot.princess;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import megamek.common.board.Coords;
 import megamek.common.moves.Key;
+import megamek.common.moves.MovePath;
+import megamek.common.rolls.TargetRoll;
 
 /**
  * This class handles state information for Princess' path ranking algorithms, as the path ranker and its subclasses are
@@ -46,6 +49,7 @@ import megamek.common.moves.Key;
 public class PathRankerState {
     private final Map<Key, Double> pathSuccessProbabilities = new HashMap<>();
     private final Map<Coords, Double> incomingFriendlyArtilleryDamage = new HashMap<>();
+    private final Map<MovePath, List<TargetRoll>> pathPSRLists = new HashMap<>();
 
     /**
      * The map of success probabilities for given move paths. The calculation of a move success probability is pretty
@@ -67,10 +71,32 @@ public class PathRankerState {
     }
 
     /**
-     * Convenience method that clears the current path ranker state.
+     * Get the PSR list stored for the given path
      */
-    @Deprecated(since = "0.51.0", forRemoval = true)
+    public List<TargetRoll> getPSRList(MovePath path) {
+    	return pathPSRLists.getOrDefault(path, null);
+    }
+
+    /**
+     * Caches the given PSR list for the given path.
+     */
+    public void putPSRList(MovePath path, List<TargetRoll> psrList) {
+    	pathPSRLists.put(path, psrList);
+    }
+
+    /**
+     * This function clears the data that is only valid on a single pass through PathRanker.rankPaths
+     */
+    public void clearPerRankPathsData() {
+    	pathSuccessProbabilities.clear();
+    	pathPSRLists.clear();
+    }
+
+    /**
+     * Convenience method that clears the current path ranker state entirely.
+     */
     public void clearState() {
+    	incomingFriendlyArtilleryDamage.clear();
         pathSuccessProbabilities.clear();
         incomingFriendlyArtilleryDamage.clear();
     }

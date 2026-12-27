@@ -62,24 +62,20 @@ def portrait_blobs(repo, pin):
     except subprocess.CalledProcessError as error:
         raise ValueError("unavailable pinned portrait tree") from error
     require(DEFAULT_PORTRAIT in blobs, "missing pinned default portrait")
-    story = "data/storyarcs/young_wolves/" + PORTRAITS
     members = {}
     paths = {}
     # Reserve the placeholder even though it is never written to the pack.
     portable_path(DEFAULT_PORTRAIT, False, paths, raw_name_length=len(DEFAULT_PORTRAIT))
-    for prefix in (PORTRAITS, story):
-        before = len(members)
-        for name, oid in blobs.items():
-            if not name.startswith(prefix) or name == DEFAULT_PORTRAIT:
-                continue
-            member = PORTRAITS + name[len(prefix):]
-            safe_zip_name(member)
-            portable_path(member, False, paths, raw_name_length=len(member.encode("utf-16-le")) // 2)
-            require(member.lower().endswith((".gif", ".png", ".jpg", ".jpeg", ".webp"))
-                    and not re.search(r'[\x00-\x1f<>"|?*]', member),
-                    f"unexpected portrait path: {name}")
-            members[member] = oid
-        require(len(members) > before, f"empty pinned portrait set: {prefix}")
+    for name, oid in blobs.items():
+        if not name.startswith(PORTRAITS) or name == DEFAULT_PORTRAIT:
+            continue
+        safe_zip_name(name)
+        portable_path(name, False, paths, raw_name_length=len(name.encode("utf-16-le")) // 2)
+        require(name.lower().endswith((".gif", ".png", ".jpg", ".jpeg", ".webp"))
+                and not re.search(r'[\x00-\x1f<>"|?*]', name),
+                f"unexpected portrait path: {name}")
+        members[name] = oid
+    require(members, f"empty pinned portrait set: {PORTRAITS}")
     return members
 
 

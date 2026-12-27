@@ -69,7 +69,7 @@ class AttestationTests(unittest.TestCase):
     def test_pre_split_release_branch_outputs_block_publication_before_gradle(self):
         self.write_all()
         for product, path in (("MegaMek", "data/images/portraits/Male/pilot.png"),
-                              ("MekHQ", "data/storyarcs/young_wolves/data/images/portraits/Mel.jpg")):
+                              ("MekHQ", "data/modules/example/data/images/portraits/crew.jpg")):
             with self.subTest(product=product):
                 self.write(product, extra=[(path, b"portrait")])
                 with self.assertRaisesRegex(release.UnsafeInventory, "portrait inventory"):

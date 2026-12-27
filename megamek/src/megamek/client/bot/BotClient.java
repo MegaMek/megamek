@@ -1253,6 +1253,8 @@ public abstract class BotClient extends Client {
                                   deployed_ent.getElevation() :
                                   0)) &&
                       !deployed_ent.isLocationDeadly(c) &&
+                      (game.getPlanetaryConditions().whyDeploymentDoomed(deployed_ent, game, board, c, 0,
+                            false) == null) &&
                       trainFitsAt(deployed_ent, c, board.getBoardId())) {
                     validCoords.add(new RankedCoords(c, 0));
                 }

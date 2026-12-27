@@ -403,6 +403,11 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 return;
             }
 
+            if (deploymentProcess.refuseLethalDeployment(entity, position, boardId, entityElevation, assaultDrop)) {
+                deploymentRefused = true;
+                return;
+            }
+
             // Under double blind the client cannot see enemy units, so it may deploy onto one (issue 9488)
             Entity blocker = deploymentProcess.findDeploymentStackingViolation(entity, position, boardId,
                   entityElevation, assaultDrop);

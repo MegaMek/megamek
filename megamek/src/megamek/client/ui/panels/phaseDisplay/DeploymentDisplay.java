@@ -428,24 +428,15 @@ public class DeploymentDisplay extends StatusBarPhaseDisplay {
             }
         }
 
-        // Check nag for doomed planetary conditions
-        if (GUIP.getNagForDoomed()) {
-            String reason = game.getPlanetaryConditions().whyDoomed(entity, game);
-            if (reason != null) {
-                switch (askAboutDoomedDeployment(entity, reason)) {
-                    case DEPLOY_ANYWAY -> {
-                        // Fall through to the rest of the checks and deploy it.
-                    }
-                    case REMOVE_FROM_GAME -> {
-                        remove();
-                        return true;
-                    }
-                    case CANCEL -> {
-                        takeBackDeployment(entity, reason);
-                        return true;
-                    }
-                }
+        String reason = game.getPlanetaryConditions().whyDeploymentDoomed(entity, game, game.getBoard(entity),
+              entity.getPosition(), entity.getElevation(), assaultDropPreference);
+        if (reason != null) {
+            if (GUIP.getNagForDoomed() && askToRemoveDoomedUnit(entity, reason)) {
+                remove();
+            } else {
+                takeBackDeployment(entity, reason);
             }
+            return true;
         }
 
         if (clientgui.getAutomaticEjectionWarning().warnIfDue("Deploying " + entity.getShortName())) {
@@ -476,39 +467,7 @@ public class DeploymentDisplay extends StatusBarPhaseDisplay {
         endMyTurn();
     }
 
-    /**
-     * What the player chose to do about a unit the planetary conditions would destroy.
-     */
-    private enum DoomedDeploymentChoice {
-        /**
-         * Put it on the board anyway and accept the consequences.
-         */
-        DEPLOY_ANYWAY,
-        /**
-         * Take it out of the game, so it stops being offered for deployment.
-         */
-        REMOVE_FROM_GAME,
-        /**
-         * Neither - lift it back off the board and let the player think again.
-         */
-        CANCEL
-    }
-
-    /**
-     * Asks what to do about a unit the planetary conditions would destroy.
-     * <p>
-     * There are genuinely three answers here, not two. The conditions that raise this question - vacuum, a tainted
-     * atmosphere, a tornado - apply to the whole map, so a unit that cannot survive them cannot survive anywhere on
-     * this board, and the deployment phase keeps offering it until it is either deployed or taken out of the game.
-     * Removing it is therefore a real answer and needs its own button rather than being buried on the Remove button
-     * once the player works out that is what they need.
-     *
-     * @param entity the unit being deployed
-     * @param reason the reason the conditions would destroy it, as {@code whyDoomed} gave it
-     * @return what the player chose
-     */
-    private DoomedDeploymentChoice askAboutDoomedDeployment(Entity entity,
-                                                            String reason) {
+    private boolean askToRemoveDoomedUnit(Entity entity, String reason) {
         JCheckBox dontAskAgain = new JCheckBox(
                 Messages.getString("DeploymentDisplay.ConfirmDoomed.dontAskAgain"));
         Object[] message = {
@@ -516,7 +475,6 @@ public class DeploymentDisplay extends StatusBarPhaseDisplay {
                                    entity.getShortName(), reason), dontAskAgain
         };
         Object[] choices = {
-                Messages.getString("DeploymentDisplay.ConfirmDoomed.deployAnyway"),
                 Messages.getString("DeploymentDisplay.ConfirmDoomed.removeFromGame"),
                 Messages.getString("DeploymentDisplay.ConfirmDoomed.cancel")
         };
@@ -528,17 +486,12 @@ public class DeploymentDisplay extends StatusBarPhaseDisplay {
                                                        JOptionPane.WARNING_MESSAGE,
                                                        null,
                                                        choices,
-                                                       choices[2]);
+                                                       choices[1]);
 
         if (dontAskAgain.isSelected()) {
             GUIP.setNagForDoomed(false);
         }
-        return switch (chosenIndex) {
-            case 0 -> DoomedDeploymentChoice.DEPLOY_ANYWAY;
-            case 1 -> DoomedDeploymentChoice.REMOVE_FROM_GAME;
-            // Closing the dialog with the window button lands here too, and means the same as Cancel.
-            default -> DoomedDeploymentChoice.CANCEL;
-        };
+        return chosenIndex == 0;
     }
 
     /**
@@ -594,16 +547,6 @@ public class DeploymentDisplay extends StatusBarPhaseDisplay {
     private void remove() {
         disableButtons();
         clientgui.getClient().sendDeleteEntity(cen);
-        // Also remove units that are carried by the present unit
-
-        Entity entity = game.getNextEntity(cen);
-
-        if (entity != null) {
-            for (Entity carried : entity.getLoadedUnits()) {
-                clientgui.getClient().sendDeleteEntity(carried.getId());
-            }
-        }
-
         cen = Entity.NONE;
     }
 

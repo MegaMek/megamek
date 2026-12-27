@@ -45,7 +45,10 @@ import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import jakarta.annotation.Nullable;
 import megamek.common.Messages;
 import megamek.common.battleArmor.BattleArmor;
+import megamek.common.board.Board;
+import megamek.common.board.Coords;
 import megamek.common.compute.Compute;
+import megamek.common.enums.BuildingType;
 import megamek.common.game.Game;
 import megamek.common.units.*;
 
@@ -620,6 +623,54 @@ public class PlanetaryConditions implements Serializable {
      * @return a string given the reason for being doomed, null if not doomed
      */
     public String whyDoomed(Entity en, Game game) {
+        return whyDoomed(en, game, en.getPosition(), en.getBoardId(), en.getElevation());
+    }
+
+    /**
+     * Checks the proposed placement without moving the unit. Only the tractor and its exposed trailers need to
+     * survive the conditions; passengers are protected until they disembark. An assault drop starts in the air,
+     * not inside a building at the landing site.
+     */
+    public @Nullable String whyDeploymentDoomed(Entity entity, Game game, Board board, @Nullable Coords coords,
+          int elevation, boolean assaultDrop) {
+        if (entity.isBoardProhibited(board)) {
+            return Messages.getString("PlanetaryConditions.Doomed.Board");
+        }
+        // Deployment puts a unit on top of a wall regardless of the elevation requested by the client.
+        IBuilding building = (coords == null) ? null : board.getBuildingAt(coords);
+        boolean onWall = (building != null) && (building.getBuildingType() == BuildingType.WALL);
+        String reason = whyDoomed(entity, game, (assaultDrop || onWall) ? null : coords, board.getBoardId(), elevation);
+        if (reason != null) {
+            return reason;
+        }
+        // Trailers are vehicles: shelter from extreme temperature applies only to infantry.
+        for (int id : entity.getAllTowedUnits()) {
+            Entity trailer = game.getEntity(id);
+            if (trailer != null) {
+                if (trailer.isBoardProhibited(board)) {
+                    return Messages.getString("PlanetaryConditions.Doomed.Board");
+                }
+                reason = whyDoomed(trailer, game, null, board.getBoardId(), elevation);
+                if (reason != null) {
+                    return reason;
+                }
+            }
+        }
+        return null;
+    }
+
+    private @Nullable String whyDoomed(Entity en, Game game, @Nullable Coords coords, int boardId, int elevation) {
+        String reason = whyDoomedApartFromWind(en, game, coords, boardId, elevation);
+        return (reason == null) ? whyProhibitedByWind(en) : reason;
+    }
+
+    /** A definite loss takes precedence over a wind prohibition that the GM could rule survivable. */
+    public @Nullable String whyDoomedApartFromWind(Entity entity, Game game) {
+        return whyDoomedApartFromWind(entity, game, entity.getPosition(), entity.getBoardId(), entity.getElevation());
+    }
+
+    private @Nullable String whyDoomedApartFromWind(Entity en, Game game, @Nullable Coords coords, int boardId,
+          int elevation) {
         if (getAtmosphere().isLighterThan(Atmosphere.THIN) && en.doomedInVacuum()) {
             // "Vacuum" alone does not tell the player what to change, and three quite different things cause it.
             String vacuumReason = EnvironmentalSealingRules.whyCannotOperateInVacuum(en);
@@ -629,6 +680,15 @@ public class PlanetaryConditions implements Serializable {
         if (taintReason != null) {
             return taintReason;
         }
+        if (isExtremeTemperature() && en.doomedInExtremeTemp()
+              && !Compute.isInBuilding(game, elevation, coords, boardId)) {
+            return MSG_DOOMED_EXTREME_TEMPERATURE;
+        }
+        return null;
+    }
+
+    /** Wind restrictions apply equally to deployment and to a change of wind during play (TO:AR pp.55, 60). */
+    public @Nullable String whyProhibitedByWind(Entity en) {
         if (getWind().isTornadoF4() && !(en instanceof Mek)) {
             return MSG_DOOMED_TORNADO;
         }
@@ -638,9 +698,6 @@ public class PlanetaryConditions implements Serializable {
         }
         if (getWind().isStorm() && en.isConventionalInfantry()) {
             return MSG_DOOMED_STORM;
-        }
-        if (isExtremeTemperature() && en.doomedInExtremeTemp() && !Compute.isInBuilding(game, en)) {
-            return MSG_DOOMED_EXTREME_TEMPERATURE;
         }
         return null;
     }

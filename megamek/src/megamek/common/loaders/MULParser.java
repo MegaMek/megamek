@@ -220,6 +220,9 @@ public class MULParser {
     public static final String ATTR_DEPLOYMENT_ZONE_ANY_SEX = "deploymentZoneAnySEx";
     public static final String ATTR_DEPLOYMENT_ZONE_ANY_SEY = "deploymentZoneAnySEy";
     public static final String ATTR_NEVER_DEPLOYED = "neverDeployed";
+    public static final String ATTR_REMOVED_BY_WIND = "removedByWind";
+    public static final String ATTR_ORIGINAL_RIDE = "originalRideExternalId";
+    public static final String ATTR_CREW_INSIDE = "crewInside";
     /**
      * The unit-file UUID. Written for every unit that has one and used as the primary lookup on load (the chassis and
      * model remain for backwards-compatibility and readability). It is essential for Battlefield Support Assets, which
@@ -345,6 +348,7 @@ public class MULParser {
     public static final String VALUE_CONSOLE = "console";
     public static final String VALUE_SQUADRON = "Squadron";
     public static final String VALUE_BATTLEFIELD_SUPPORT_ASSET = "BattlefieldSupportAsset";
+    public static final String VALUE_VEHICLE_ESCAPE_POD = "CombatVehicleEscapePod";
 
     /**
      * Stores all the Entity's read in. This is for general use saving and loading to the chat lounge
@@ -706,12 +710,16 @@ public class MULParser {
             entity = new FighterSquadron();
             entity.setChassis(chassis);
             entity.setModel(model);
+        } else if (VALUE_VEHICLE_ESCAPE_POD.equals(entityNode.getAttribute(ATTR_ENTITY_FORM))) {
+            // The pod's sprite chassis, "Life Boat", also names an unrelated small craft in the unit cache.
+            entity = new CombatVehicleEscapePod();
+            entity.setModel(model);
         }
 
         // Attempt to load the entity from the data embedded into the MUL file
         try {
             var constructionData = entityNode.getElementsByTagName(ELE_CONSTRUCTION_DATA);
-            if (constructionData.getLength() == 1) {
+            if (!(entity instanceof CombatVehicleEscapePod) && (constructionData.getLength() == 1)) {
                 var cd = (Element) constructionData.item(0);
                 LOGGER.info("Trying to load unit {} {} from embedded data instead of cache.", chassis, model);
 
@@ -747,6 +755,9 @@ public class MULParser {
 
         // Deal with any child nodes
         NodeList nl = entityNode.getChildNodes();
+        if (entity instanceof EjectedCrew crew) {
+            parseOriginalCrewStrength(nl, crew);
+        }
         for (int i = 0; i < nl.getLength(); i++) {
             Node currNode = nl.item(i);
             if (currNode.getParentNode() != entityNode) {
@@ -806,8 +817,6 @@ public class MULParser {
                     parseEscapedCrew(currEle, entity);
                 } else if (nodeName.equalsIgnoreCase(ELE_ORIG_PODS)) {
                     parseOSI(currEle, entity);
-                } else if (nodeName.equalsIgnoreCase(ELE_ORIG_MEN)) {
-                    parseOMen(currEle, entity);
                 } else if (nodeName.equalsIgnoreCase(ELE_CONVEYANCE)) {
                     parseConveyance(currEle, entity);
                 } else if (nodeName.equalsIgnoreCase(ELE_TOWED_UNITS)) {
@@ -1099,6 +1108,24 @@ public class MULParser {
             entity.setNeverDeployed(true);
         }
 
+        entity.setRemovedByWind(Boolean.parseBoolean(entityTag.getAttribute(ATTR_REMOVED_BY_WIND)));
+        if ((entity instanceof EjectedCrew crew) && entityTag.hasAttribute(ATTR_ORIGINAL_RIDE)) {
+            crew.setOriginalRideExternalId(entityTag.getAttribute(ATTR_ORIGINAL_RIDE));
+        }
+        if (entity instanceof CombatVehicleEscapePod pod) {
+            if (entityTag.hasAttribute(ATTR_CREW_INSIDE)) {
+                pod.setCrewInside(Boolean.parseBoolean(entityTag.getAttribute(ATTR_CREW_INSIDE)));
+            }
+            if (entityTag.hasAttribute(ATTR_DAMAGE_TAKEN)) {
+                int damage = MathUtility.parseInt(entityTag.getAttribute(ATTR_DAMAGE_TAKEN), -1);
+                if (damage < 0) {
+                    warning.append("Invalid escape pod damage.\n");
+                } else {
+                    pod.applyDamage(damage);
+                }
+            }
+        }
+
         if (entity.isAero()) {
             String velString = entityTag.getAttribute(ATTR_VELOCITY);
             String altString = entityTag.getAttribute(ATTR_ALTITUDE);
@@ -1335,8 +1362,9 @@ public class MULParser {
         } else {
             crew = new Crew(CrewType.SINGLE);
         }
-        setCrewAttributes(options, entity, crew, attributes);
+        // As in parseCrew, restore saved hits before setting the ejected flag, which prevents further hits.
         setPilotAttributes(options, crew, 0, attributes);
+        setCrewAttributes(options, entity, crew, attributes);
         // LAMs have a second set of gunnery and piloting stats, so we create a dummy
         // crew
         // and parse a copy of the attributes with the aero stats altered to their
@@ -3090,17 +3118,18 @@ public class MULParser {
         }
     }
 
-    /**
-     * Parse an original men tag for the given <code>Entity</code>. Used by Escaped spacecraft crew
-     *
-     */
-    private void parseOMen(Element OMenTag, Entity entity) {
-        String value = OMenTag.getAttribute(ATTR_NUMBER);
-        try {
-            int newMen = Integer.parseInt(value);
-            entity.initializeInternal(newMen, ConvInfantry.LOC_INFANTRY);
-        } catch (Exception ignored) {
-            warning.append("Invalid internal value in original number of men tag.\n");
+    /** Initializing strength resets remaining troopers, so do it before location damage even in older MULs. */
+    private void parseOriginalCrewStrength(NodeList children, EjectedCrew crew) {
+        for (int i = 0; i < children.getLength(); i++) {
+            if (!(children.item(i) instanceof Element child) || !ELE_ORIG_MEN.equalsIgnoreCase(child.getTagName())) {
+                continue;
+            }
+            try {
+                int originalStrength = Integer.parseInt(child.getAttribute(ATTR_NUMBER));
+                crew.initializeInternal(originalStrength, ConvInfantry.LOC_INFANTRY);
+            } catch (NumberFormatException ignored) {
+                warning.append("Invalid internal value in original number of men tag.\n");
+            }
         }
     }
 

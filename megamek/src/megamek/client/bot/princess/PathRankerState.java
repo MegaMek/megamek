@@ -96,8 +96,7 @@ public class PathRankerState {
      * Convenience method that clears the current path ranker state entirely.
      */
     public void clearState() {
-    	incomingFriendlyArtilleryDamage.clear();
-        pathSuccessProbabilities.clear();
+    	clearPerRankPathsData();
         incomingFriendlyArtilleryDamage.clear();
     }
 }

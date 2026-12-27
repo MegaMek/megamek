@@ -70,11 +70,7 @@ public class Portrait extends AbstractIcon {
     }
 
     /**
-     * Constructs a new portrait with the given file. Even though a file is accepted, this can only be used for
-     * portraits of the directories that are parsed automatically, i.e. the MM-internal portrait dir, the user dir and
-     * the story arcs directory! This method tries to parse the filename to find the portrait. This requires replacing
-     * Windows backslashes with normal slashes in order to find the file in the way portraits are stored (see
-     * {@link megamek.common.util.fileUtils.AbstractDirectory})
+     * Constructs a portrait from a file in the installed or user portrait directory.
      *
      * @param file The File, such as a file of "Female/Aerospace Pilot/ASF_F_3.png"
      */

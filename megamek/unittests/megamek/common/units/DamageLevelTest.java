@@ -37,12 +37,18 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import megamek.common.CriticalSlot;
+import megamek.common.Player;
 import megamek.common.equipment.AmmoMounted;
 import megamek.common.equipment.AmmoType;
 import megamek.common.equipment.EquipmentType;
 import megamek.common.equipment.WeaponMounted;
 import megamek.common.equipment.WeaponType;
 import megamek.common.exceptions.LocationFullException;
+import megamek.common.game.Game;
+import megamek.common.options.OptionsConstants;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.core.CoreRulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -190,13 +196,39 @@ class DamageLevelTest {
         }
 
         @Test
-        void heavyDutyGyroDamageIsHeavyUntilTheThirdHit() {
+        void heavyDutyGyroFollowsTheOwningGamesRulesBeforeDeployment() {
             BipedMek mek = createUndamagedMek();
             mek.addHeavyDutyGyro();
+            Game game = new Game();
+            mek.setOwner(new Player(0, "Owner"));
+            mek.setGame(game);
 
+            game.getOptions().getOption(OptionsConstants.RULES_SYSTEM).setValue(OptionsConstants.RULES_CORE);
             assertGyroDamage(mek, 1, Entity.DMG_HEAVY);
             assertGyroDamage(mek, 2, Entity.DMG_HEAVY);
+            assertGyroDamage(mek, 3, Entity.DMG_HEAVY);
+            assertGyroDamage(mek, 4, Entity.DMG_CRIPPLED);
+
+            game.getOptions().getOption(OptionsConstants.RULES_SYSTEM).setValue(OptionsConstants.RULES_TW);
+            assertGyroDamage(mek, 2, Entity.DMG_HEAVY);
             assertGyroDamage(mek, 3, Entity.DMG_CRIPPLED);
+            assertGyroDamage(mek, 4, Entity.DMG_CRIPPLED);
+        }
+
+        @Test
+        void heavyDutyGyroWithoutAGameUsesTheActiveRules() {
+            BipedMek mek = createUndamagedMek();
+            mek.addHeavyDutyGyro();
+            RulesManager previousRules = Game.rulesManager;
+            try {
+                Game.rulesManager = new CoreRulesManager();
+                assertGyroDamage(mek, 3, Entity.DMG_HEAVY);
+                assertGyroDamage(mek, 4, Entity.DMG_CRIPPLED);
+                Game.rulesManager = new TWRulesManager();
+                assertGyroDamage(mek, 3, Entity.DMG_CRIPPLED);
+            } finally {
+                Game.rulesManager = previousRules;
+            }
         }
 
         @Test
@@ -210,6 +242,7 @@ class DamageLevelTest {
 
         private BipedMek createUndamagedMek() {
             BipedMek mek = new BipedMek();
+            mek.setOriginalWalkMP(4);
             for (int location = 0; location < mek.locations(); location++) {
                 mek.initializeInternal(10, location);
                 mek.initializeArmor(10, location);
@@ -220,6 +253,8 @@ class DamageLevelTest {
         private void assertGyroDamage(Mek mek, int hits, int expectedLevel) {
             mek.damageSystem(CriticalSlot.TYPE_SYSTEM, Mek.SYSTEM_GYRO, hits);
             assertEquals(hits, mek.getGyroHits());
+            assertEquals(expectedLevel == Entity.DMG_CRIPPLED, mek.isGyroDestroyed());
+            assertEquals(expectedLevel == Entity.DMG_CRIPPLED, mek.isPermanentlyImmobilized(false));
             assertEquals(expectedLevel, mek.getDamageLevel(false), hits + " gyro hits, ignoring crew");
             assertEquals(expectedLevel, mek.getDamageLevel(), hits + " gyro hits, checking crew");
         }

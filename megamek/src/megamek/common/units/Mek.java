@@ -6948,6 +6948,11 @@ public abstract class Mek extends Entity implements Fortifiable, RubbleClearer, 
 
         }
 
+        if (isGyroDestroyed()) {
+            LOGGER.debug("{} CRIPPLED: Gyro destroyed.", getDisplayName());
+            return true;
+        }
+
         if ((getEngineHits() >= 1) && (getGyroHits() >= 1)) {
             LOGGER.debug("{} CRIPPLED: Engine + Gyro hit.", getDisplayName());
             return true;
@@ -7100,7 +7105,7 @@ public abstract class Mek extends Entity implements Fortifiable, RubbleClearer, 
             return true;
         }
 
-        if (getGyroHits() == 1) {
+        if ((getGyroHits() > 0) && !isGyroDestroyed()) {
             LOGGER.debug("{} HEAVY DAMAGE: Gyro hit", getDisplayName());
             return true;
         }

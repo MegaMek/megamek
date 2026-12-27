@@ -36,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import megamek.common.CriticalSlot;
 import megamek.common.equipment.AmmoMounted;
 import megamek.common.equipment.AmmoType;
 import megamek.common.equipment.EquipmentType;
@@ -175,6 +176,53 @@ class DamageLevelTest {
     @Nested
     @DisplayName("Damaged Units Should Show Correct Damage Level")
     class DamagedUnitTests {
+
+        @Test
+        void standardGyroDamageRemainsCripplingBeyondTheSecondHit() {
+            BipedMek mek = createUndamagedMek();
+            mek.addGyro();
+
+            assertGyroDamage(mek, 1, Entity.DMG_HEAVY);
+            assertGyroDamage(mek, 2, Entity.DMG_CRIPPLED);
+            assertGyroDamage(mek, 3, Entity.DMG_CRIPPLED);
+            assertGyroDamage(mek, 4, Entity.DMG_CRIPPLED);
+            assertGyroDamage(mek, 0, Entity.DMG_NONE);
+        }
+
+        @Test
+        void heavyDutyGyroDamageIsHeavyUntilTheThirdHit() {
+            BipedMek mek = createUndamagedMek();
+            mek.addHeavyDutyGyro();
+
+            assertGyroDamage(mek, 1, Entity.DMG_HEAVY);
+            assertGyroDamage(mek, 2, Entity.DMG_HEAVY);
+            assertGyroDamage(mek, 3, Entity.DMG_CRIPPLED);
+        }
+
+        @Test
+        void extraLightGyroIsDestroyedBeforeAllSixSlotsAreHit() {
+            BipedMek mek = createUndamagedMek();
+            mek.addXLGyro();
+
+            assertGyroDamage(mek, 2, Entity.DMG_CRIPPLED);
+            assertGyroDamage(mek, 6, Entity.DMG_CRIPPLED);
+        }
+
+        private BipedMek createUndamagedMek() {
+            BipedMek mek = new BipedMek();
+            for (int location = 0; location < mek.locations(); location++) {
+                mek.initializeInternal(10, location);
+                mek.initializeArmor(10, location);
+            }
+            return mek;
+        }
+
+        private void assertGyroDamage(Mek mek, int hits, int expectedLevel) {
+            mek.damageSystem(CriticalSlot.TYPE_SYSTEM, Mek.SYSTEM_GYRO, hits);
+            assertEquals(hits, mek.getGyroHits());
+            assertEquals(expectedLevel, mek.getDamageLevel(false), hits + " gyro hits, ignoring crew");
+            assertEquals(expectedLevel, mek.getDamageLevel(), hits + " gyro hits, checking crew");
+        }
 
         @Test
         @DisplayName("Aero with armor damage should show correct damage level")

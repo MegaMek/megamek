@@ -6745,7 +6745,11 @@ public abstract class Mek extends Entity implements Fortifiable, RubbleClearer, 
 
     @Override
     public boolean isGyroDestroyed() {
-        int hits = getGyroHits();
+        return isGyroDestroyed(getGyroHits());
+    }
+
+    // Flight rolls count applied damage, while critical hit resolution also counts pending hits.
+    boolean isGyroDestroyed(int hits) {
         if (hits == 0) {
             return false;
         }

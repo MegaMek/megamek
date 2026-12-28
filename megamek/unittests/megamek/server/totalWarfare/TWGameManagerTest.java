@@ -41,7 +41,10 @@ import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.same;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -54,6 +57,7 @@ import megamek.common.GameBoardTestCase;
 import megamek.common.Hex;
 import megamek.common.Player;
 import megamek.common.Report;
+import megamek.common.TargetRollModifier;
 import megamek.common.actions.ActivateBloodStalkerAction;
 import megamek.common.actions.ProtoMekPhysicalAttackAction;
 import megamek.common.bays.CargoBay;
@@ -84,7 +88,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 
 class TWGameManagerTest {
     private static final String BASE_ROLL = "base roll";
@@ -386,6 +392,88 @@ class TWGameManagerTest {
         List<PilotingRollData> psrs = Collections.list(game.getPSRs());
         assertEquals(1, psrs.size(), "HD gyro fourth hit should trigger auto-fail PSR");
         assertEquals(PilotingRollData.AUTOMATIC_FAIL, psrs.getFirst().getValue(), "PSR should be automatic fail");
+    }
+
+    @Nested
+    class LandAirMekGyroTest {
+        private final LandAirMek lam = new LandAirMek(Mek.GYRO_STANDARD, Mek.COCKPIT_STANDARD, LandAirMek.LAM_STANDARD);
+
+        @BeforeEach
+        void setUpLam() {
+            lam.setOwner(game.getPlayer(0));
+            lam.setPosition(new Coords(1, 1));
+            lam.setConversionMode(LandAirMek.CONV_MODE_AIR_MEK);
+            lam.setElevation(2);
+            game.addEntity(lam);
+        }
+
+        @ParameterizedTest
+        @CsvSource({
+              OptionsConstants.RULES_CORE + ", true, 4",
+              OptionsConstants.RULES_TW + ", true, 3",
+              OptionsConstants.RULES_CORE + ", false, 2",
+              OptionsConstants.RULES_TW + ", false, 2"
+        })
+        void airborneAirMekCrashesOnlyOnGyroDestruction(String rules, boolean heavyDuty, int fatalHit) {
+            game.getOptions().getOption(OptionsConstants.RULES_SYSTEM).setValue(rules);
+            if (heavyDuty) {
+                lam.addHeavyDutyGyro();
+            } else {
+                lam.addGyro();
+            }
+
+            // Stop at crash resolution so random falling damage cannot cause additional critical hits.
+            TWGameManager manager = spy(gameManager);
+            doReturn(false).when(manager).crashAirMek(same(lam), Mockito.any(), Mockito.any());
+            int firstGyroSlot = 3;
+            for (int i = 0; i < fatalHit; i++) {
+                verify(manager, never()).crashAirMek(same(lam), Mockito.any(), Mockito.any());
+                CriticalSlot slot = lam.getCritical(Mek.LOC_CENTER_TORSO, firstGyroSlot + i);
+                manager.applyCriticalHit(lam, Mek.LOC_CENTER_TORSO, slot, true, 0, false);
+            }
+            verify(manager).crashAirMek(same(lam), Mockito.any(), Mockito.any());
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = { LandAirMek.CONV_MODE_AIR_MEK, LandAirMek.CONV_MODE_FIGHTER })
+        void heavyDutyFlightPenaltyCountsOnlyAppliedDamage(int mode) {
+            lam.setConversionMode(mode);
+            lam.addHeavyDutyGyro();
+            game.getOptions().getOption(OptionsConstants.RULES_SYSTEM).setValue(OptionsConstants.RULES_CORE);
+            assertFlightPenalty(1, 1, "HD Gyro damaged once");
+            assertFlightPenalty(2, 3, "HD Gyro damaged twice");
+            assertFlightPenalty(3, 3, "HD Gyro damaged three times");
+
+            lam.getCritical(Mek.LOC_CENTER_TORSO, 6).setHit(true);
+            assertTrue(lam.isGyroDestroyed());
+            assertFlightRoll(3, "HD Gyro damaged three times");
+            lam.applyDamage();
+            assertFlightRoll(6, "Gyro destroyed");
+
+            game.getOptions().getOption(OptionsConstants.RULES_SYSTEM).setValue(OptionsConstants.RULES_TW);
+            assertFlightPenalty(1, 1, "HD Gyro damaged once");
+            assertFlightPenalty(2, 3, "HD Gyro damaged twice");
+            assertFlightPenalty(3, 6, "Gyro destroyed");
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = { OptionsConstants.RULES_CORE, OptionsConstants.RULES_TW })
+        void standardGyroKeepsItsFlightPenalties(String rules) {
+            game.getOptions().getOption(OptionsConstants.RULES_SYSTEM).setValue(rules);
+            lam.addGyro();
+            assertFlightPenalty(1, 3, "Gyro damaged");
+            assertFlightPenalty(2, 6, "Gyro destroyed");
+        }
+
+        private void assertFlightPenalty(int hits, int penalty, String reason) {
+            lam.damageSystem(CriticalSlot.TYPE_SYSTEM, Mek.SYSTEM_GYRO, hits);
+            assertFlightRoll(penalty, reason);
+        }
+
+        private void assertFlightRoll(int penalty, String reason) {
+            PilotingRollData roll = lam.addEntityBonuses(new PilotingRollData(lam.getId(), 0, BASE_ROLL));
+            assertTrue(roll.getModifiers().contains(new TargetRollModifier(penalty, reason)), roll::getDesc);
+        }
     }
 
     void initializeBoard(Board board) {

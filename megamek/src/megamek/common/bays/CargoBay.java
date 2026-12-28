@@ -36,8 +36,11 @@ package megamek.common.bays;
 
 import java.io.Serial;
 
+import megamek.common.units.ConvInfantry;
 import megamek.common.units.Entity;
+import megamek.common.units.Infantry;
 import megamek.common.units.InfantryTransporter;
+import megamek.common.verifier.TestInfantry;
 
 /**
  * Represents a volume of space set aside for carrying general cargo aboard large spacecraft and mobile structures.
@@ -71,7 +74,7 @@ public final class CargoBay extends Bay implements InfantryTransporter {
 
     @Override
     public boolean canLoad(Entity unit) {
-        return InfantryTransporter.super.canLoad(unit);
+        return unit instanceof Infantry && getUnused() >= spaceForUnit(unit);
     }
 
     @Override
@@ -82,10 +85,19 @@ public final class CargoBay extends Bay implements InfantryTransporter {
               .anyMatch(e -> (e != null && e.isInfantry()));
     }
 
-    // Use the calculated original weight for infantry in cargo bays
+    /**
+     * @return The cargo space in tons required at full strength, regardless of casualties (TW p. 223).
+     *       Battle armor already uses its original squad size and the configured transport weight rules.
+     */
+    public static double infantrySpaceRequired(Infantry infantry) {
+        return infantry instanceof ConvInfantry conventional
+              ? TestInfantry.getWeight(conventional, true)
+              : infantry.getWeight();
+    }
+
     @Override
     public double spaceForUnit(Entity unit) {
-        return Math.round(unit.getWeight() / unit.getInternalRemainingPercent());
+        return unit instanceof Infantry infantry ? infantrySpaceRequired(infantry) : unit.getWeight();
     }
 
     @Override

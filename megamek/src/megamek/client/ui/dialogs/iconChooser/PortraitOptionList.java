@@ -35,6 +35,8 @@ package megamek.client.ui.dialogs.iconChooser;
 import java.awt.Component;
 import java.awt.Font;
 import java.awt.Image;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
@@ -66,10 +68,17 @@ class PortraitOptionList extends JList<PortraitOptionList.Option> {
     /**
      * One choice in the grid.
      *
-     * @param recipe the whole portrait with this choice made
+     * @param recipe the whole portrait to show for this choice
      * @param label  the text under the picture, which may be empty
+     * @param result the portrait the player gets with a click
+     * @param isWorn {@code true} to highlight the choice as one of several that are made now
      */
-    record Option(PortraitRecipe recipe, String label) {}
+    record Option(PortraitRecipe recipe, String label, PortraitRecipe result, boolean isWorn) {
+        /** A choice that gives the portrait it shows. */
+        Option(PortraitRecipe recipe, String label) {
+            this(recipe, label, recipe, false);
+        }
+    }
 
     /** A finished thumbnail on its way from the background to the grid. */
     private record Thumbnail(int index, ImageIcon icon) {}
@@ -93,10 +102,27 @@ class PortraitOptionList extends JList<PortraitOptionList.Option> {
         setFont(HudStyle.hudFont(Font.PLAIN, 0.88f, 0.0f));
         setCellRenderer(new OptionRenderer());
         setFixedCellWidth(UIUtil.scaleForGUI(THUMBNAIL_WIDTH + (2 * CELL_PADDING)));
+        addComponentListener(new ComponentAdapter() {
+            private int lastWidth = 0;
+
+            @Override
+            public void componentResized(ComponentEvent event) {
+                if (getWidth() != lastWidth) {
+                    boolean isFirstLayout = lastWidth == 0;
+                    lastWidth = getWidth();
+                    // Swing keeps the old number of columns until the next painting; this makes it count them again now
+                    PortraitOptionList.this.firePropertyChange("fixedCellWidth", 0, getFixedCellWidth());
+                    revalidate();
+                    if (isFirstLayout) {
+                        scrollToSelection();
+                    }
+                }
+            }
+        });
         addListSelectionListener(event -> {
             Option option = getSelectedValue();
             if (!isUpdating && !event.getValueIsAdjusting() && (option != null)) {
-                onChosen.accept(option.recipe());
+                onChosen.accept(option.result());
             }
         });
     }
@@ -117,14 +143,21 @@ class PortraitOptionList extends JList<PortraitOptionList.Option> {
             thumbnails.add(null);
         }
         for (int i = 0; i < options.size(); i++) {
-            if (options.get(i).recipe().equals(current)) {
+            if (options.get(i).result().equals(current)) {
                 setSelectedIndex(i);
-                ensureIndexIsVisible(i);
             }
         }
+        scrollToSelection();
         isUpdating = false;
         thumbnailWorker = new ThumbnailWorker(newOptions);
         thumbnailWorker.execute();
+    }
+
+    /** Brings the current choice into view. Before the window is laid out there is no telling where that is. */
+    private void scrollToSelection() {
+        if ((getWidth() > 0) && !isSelectionEmpty()) {
+            ensureIndexIsVisible(getSelectedIndex());
+        }
     }
 
     /** Stops building pictures, for when the grid is about to change or close. */
@@ -177,6 +210,7 @@ class PortraitOptionList extends JList<PortraitOptionList.Option> {
               boolean cellHasFocus) {
             super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
             Option option = (Option) value;
+            boolean isHighlighted = isSelected || option.isWorn();
             ImageIcon thumbnail = (index < thumbnails.size()) ? thumbnails.get(index) : null;
             // an empty text would leave the cells of an unlabelled grid without a fixed height
             setText(option.label().isEmpty() ? null : option.label());
@@ -184,10 +218,10 @@ class PortraitOptionList extends JList<PortraitOptionList.Option> {
             setHorizontalAlignment(SwingConstants.CENTER);
             setHorizontalTextPosition(SwingConstants.CENTER);
             setVerticalTextPosition(SwingConstants.BOTTOM);
-            setBackground(isSelected ? HudStyle.SURFACE_HIGHLIGHT : HudStyle.SURFACE_DEEP);
-            setForeground(isSelected ? HudStyle.TEXT : HudStyle.TEXT_MUTED);
+            setBackground(isHighlighted ? HudStyle.SURFACE_HIGHLIGHT : HudStyle.SURFACE_DEEP);
+            setForeground(isHighlighted ? HudStyle.TEXT : HudStyle.TEXT_MUTED);
             int padding = UIUtil.scaleForGUI(CELL_PADDING);
-            setBorder(isSelected
+            setBorder(isHighlighted
                   ? BorderFactory.createLineBorder(HudStyle.ACCENT, padding)
                   : BorderFactory.createEmptyBorder(padding, padding, padding, padding));
             return this;

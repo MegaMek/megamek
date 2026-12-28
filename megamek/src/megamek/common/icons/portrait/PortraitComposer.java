@@ -42,12 +42,14 @@ import java.util.List;
 import java.util.Random;
 import javax.imageio.ImageIO;
 
+import jakarta.annotation.Nullable;
 import megamek.common.icons.portrait.PortraitPartCatalog.Head;
 import megamek.common.icons.portrait.PortraitPartCatalog.Uniform;
+import megamek.logging.MMLogger;
 
 /**
  * Stacks the parts of a {@link PortraitRecipe} into a finished picture. Drawing order: background, hair behind the
- * head, head, eyes, eyebrows, beard, moustache, shadow of the hair, arms of the
+ * head, head, freckles, tattoo, scar, eyes, eyebrows, beard, moustache, shadow of the hair, arms of the
  * glasses, hair, front of the glasses, uniform, and the strip along the bottom edge.
  *
  * <p>Hair, eye and eyebrow pictures are grey and are tinted here. Heads are drawn at five angles; the one nearest to the
@@ -57,6 +59,8 @@ import megamek.common.icons.portrait.PortraitPartCatalog.Uniform;
  * mixed, so a face changes a little at a time.</p>
  */
 final class PortraitComposer {
+    private static final MMLogger LOGGER = MMLogger.create(PortraitComposer.class);
+
     static final int WIDTH = 256;
     static final int HEIGHT = 320;
     private static final int PIXELS = WIDTH * HEIGHT;
@@ -69,6 +73,8 @@ final class PortraitComposer {
 
     /** Tall hair lowers the whole person, by this much at most, so that this gap is left above it. */
     private static final int MAXIMUM_DROP = 40;
+    /** Hats are taller than hair, so they may lower the person further. */
+    private static final int MAXIMUM_DROP_FOR_HAT = 60;
     /** A wider gap beside the head is not a gap, for example under an afro. */
     private static final int WIDEST_HAIR_GAP = 11;
     /** Hair this far inside the edge of the head does not slide. */
@@ -87,6 +93,26 @@ final class PortraitComposer {
     private static final int STRIP_STEPS = 40;
 
     private static final String STUBBLE = "stubble";
+    private static final String MARK_FOLDER = "mark";
+
+    /** Pale, glowing eyes. Far brighter than any real eye color, so that they seem lit from within. */
+    private static final float[] PALE_EYES = { .99f, 1.14f, 1.20f };
+
+    /**
+     * The implants in one face.
+     *
+     * @param picture  the implants, before they are moved to fit a uniform
+     * @param hairless how much of each pixel is metal, where no hair grows
+     */
+    private record FaceImplants(PortraitLayer picture, float[] hairless) {}
+
+    /**
+     * The hat one person wears.
+     *
+     * @param picture  the hat and the shadow it casts on the face
+     * @param hairMask its coverage says where hair can still be seen: not above the hat's lower edge, nor on the forehead
+     */
+    private record WornHat(PortraitLayer picture, PortraitLayer hairMask) {}
 
     /** Where the parts of one person go. */
     private record Placement(double shiftX, double shiftY, double scaleX, double scaleY, double chinX, double chinY) {
@@ -122,7 +148,9 @@ final class PortraitComposer {
         Placement upright = new Placement(uniform.shiftX(), uniform.shiftY(), uniform.widthScale(),
               uniform.heightScale(), CHIN_X + uniform.shiftX() + (CHIN_SHIFT_PER_DEGREE * uniform.headTurn()),
               CHIN_Y + uniform.shiftY());
-        int drop = dropForTallHair(hairPart, upright);
+        WornHat hat = loadHat(recipe, head, angle);
+        int drop = (hat == null) ? dropForTallPart(hairPart, upright, MAXIMUM_DROP)
+              : dropForTallPart(hat.picture(), upright, MAXIMUM_DROP_FOR_HAT);
         Placement placement = upright.lowerBy(drop);
 
         float greyShare = PortraitAging.greyShare(recipe);
@@ -132,17 +160,35 @@ final class PortraitComposer {
         if (hairBehind.isFile()) {
             PortraitLayer hairBack = place(load(hairBehind), placement);
             tint(hairBack, recipe.hairColor().hairTint(greyShare));
+            keepHairUnderHat(hairBack, hat, placement);
             drawOver(portrait, hairBack);
         }
 
-        PortraitLayer face = place(loadForAge("head", head, angle, recipe), placement);
-        paintOnFace(face, place(loadForAge("iris", head, angle, recipe), placement), recipe.eyeColor().tint());
-        paintOnFace(face, place(loadForAge("brow", head, angle, recipe), placement),
+        PortraitLayer bareHead = loadForAge("head", head, angle, recipe);
+        PortraitMarkPainter markPainter = createMarkPainter(recipe, head, angle);
+        FaceImplants implants = (markPainter == null) ? null : createImplants(markPainter, bareHead, recipe, head, angle);
+        if (markPainter != null) {
+            paintMarks(markPainter, bareHead, recipe, head);
+        }
+        File scar = (markPainter == null) ? null : scarFile(recipe, head);
+        PortraitLayer face = place(bareHead, placement);
+        paintOnFace(face, place(loadForAge("iris", head, angle, recipe), placement),
+              recipe.marks().implants().has(PortraitImplant.PALE_EYES) ? PALE_EYES : recipe.eyeColor().tint());
+        if (implants != null) {
+            drawOver(face, place(implants.picture(), placement));
+        }
+        PortraitLayer brows = loadForAge("brow", head, angle, recipe);
+        if (scar != null) {
+            markPainter.removeHair(brows, scar);
+        }
+        removeHairUnder(brows, implants);
+        paintOnFace(face, place(brows, placement),
               recipe.hairColor().browTint(greyShare));
-        addFacialHair(face, recipe, head, angle, placement);
+        addFacialHair(face, recipe, head, angle, placement, markPainter, implants);
 
         PortraitLayer hair = place(hairPart, placement);
         tint(hair, recipe.hairColor().hairTint(greyShare));
+        keepHairUnderHat(hair, hat, placement);
         closeGapBesideHead(hair, face);
         shadeFaceUnderHair(face, hair);
 
@@ -156,11 +202,14 @@ final class PortraitComposer {
               && partFile("glasses", head.name() + glasses).isFile();
         PortraitLayer glassesPart = wearsGlasses ? loadForAge("glasses", head, glasses, recipe) : null;
         if (wearsGlasses) {
-            drawOver(portrait, place(rowsOf(glassesPart, HEIGHT), placement));
+            drawOver(portrait, place(rowsOf(glassesPart, HEIGHT, HEIGHT), placement));
         }
         drawOver(portrait, hair);
         if (wearsGlasses) {
-            drawOver(portrait, place(rowsOf(glassesPart, 0), placement));
+            drawOver(portrait, place(rowsOf(glassesPart, 0, HEIGHT), placement));
+        }
+        if (hat != null) {
+            drawOver(portrait, place(hat.picture(), placement));
         }
         PortraitLayer wornUniform = moveDown(load("uniform", uniform.name()), drop);
         shadeNeck(portrait, face, wornUniform);
@@ -168,6 +217,129 @@ final class PortraitComposer {
         addFilmFinish(portrait);
         stampStrip(portrait);
         return portrait.toOpaqueImage();
+    }
+
+    /** @return the hat this person wears, or {@code null} if there is none or none fits this head */
+    private @Nullable WornHat loadHat(PortraitRecipe recipe, Head head, String angle) throws IOException {
+        if (recipe.hat() == PortraitHat.NONE) {
+            return null;
+        }
+        // both versions of a head have the same outline, so they share their hats
+        File file = partFile("hat", head.name() + "-" + recipe.hat().part() + angle);
+        if (!file.isFile()) {
+            LOGGER.debug("[PortraitBuilder] {} has no picture of the hat {}", head.name(), recipe.hat());
+            return null;
+        }
+        // hats come as one picture with the hair mask below the hat
+        PortraitLayer both = load(file);
+        int height = both.height / 2;
+        return new WornHat(rowsOf(both, 0, height), rowsOf(both, height, height));
+    }
+
+    private static void keepHairUnderHat(PortraitLayer hair, @Nullable WornHat hat, Placement placement) {
+        if (hat == null) {
+            return;
+        }
+        float[] shown = place(hat.hairMask(), placement).alpha();
+        for (float[] channel : hair.channels) {
+            for (int index = 0; index < channel.length; index++) {
+                channel[index] *= shown[index];
+            }
+        }
+    }
+
+    /** @return what puts marks on this head, or {@code null} if there are no marks or none can be put on it */
+    private @Nullable PortraitMarkPainter createMarkPainter(PortraitRecipe recipe, Head head, String angle)
+          throws IOException {
+        if (recipe.marks().equals(PortraitMarks.NONE)) {
+            return null;
+        }
+        // both versions of a head have the same outline, so they share a map
+        File faceMap = partFile("facemap", head.name() + angle);
+        return faceMap.isFile() ? new PortraitMarkPainter(faceMap) : null;
+    }
+
+    private void paintMarks(PortraitMarkPainter painter, PortraitLayer face, PortraitRecipe recipe, Head head)
+          throws IOException {
+        PortraitMarks marks = recipe.marks();
+        File freckles = partFile(MARK_FOLDER, marks.freckles().part());
+        if ((marks.freckles() != PortraitFreckles.NONE) && freckles.isFile()) {
+            painter.paintSkinMark(face, freckles);
+        }
+        File tattoo = partFile(MARK_FOLDER, marks.tattoo().part());
+        if ((marks.tattoo() != PortraitTattoo.NONE) && tattoo.isFile()) {
+            painter.paintTattoo(face, tattoo, marks.ink(), PortraitAging.olderShare(head, recipe.age()));
+        }
+        File scar = scarFile(recipe, head);
+        if (scar != null) {
+            painter.paintSkinMark(face, scar);
+        }
+    }
+
+    /**
+     * Draws all implants of a person but the pale eyes, which are only a color.
+     *
+     * @param bareHead the head before it gets any marks, so that a scar does not cast a shadow on metal
+     *
+     * @return the implants, or {@code null} if there are none to draw
+     */
+    private @Nullable FaceImplants createImplants(PortraitMarkPainter painter, PortraitLayer bareHead,
+          PortraitRecipe recipe, Head head, String angle) throws IOException {
+        if (recipe.marks().implants().isEmpty()) {
+            return null;
+        }
+        float[] shades = painter.findShades(bareHead);
+        File eyeMap = partFile("eyemap", head.name() + angle);
+        PortraitLayer picture = new PortraitLayer(bareHead.width, bareHead.height);
+        float[] hairless = new float[picture.alpha().length];
+        for (PortraitImplant implant : recipe.marks().implants().worn()) {
+            File flatPicture = partFile(MARK_FOLDER, implant.part());
+            if (!flatPicture.isFile()) {
+                continue;
+            }
+            float[] alphaBefore = picture.alpha().clone();
+            painter.addImplant(picture, implant.glows() ? null : shades, flatPicture,
+                  (implant.replacesEye() && eyeMap.isFile()) ? eyeMap : null);
+            if (implant.stopsHair()) {
+                addMetal(hairless, alphaBefore, picture.alpha());
+            }
+        }
+        return new FaceImplants(picture, hairless);
+    }
+
+    /** Adds what one more implant covers, worked out from the coverage of all implants before and after it. */
+    private static void addMetal(float[] hairless, float[] alphaBefore, float[] alphaAfter) {
+        for (int index = 0; index < hairless.length; index++) {
+            if (alphaBefore[index] < 1) {
+                float uncovered = (1 - alphaAfter[index]) / (1 - alphaBefore[index]);
+                hairless[index] = 1 - ((1 - hairless[index]) * uncovered);
+            }
+        }
+    }
+
+    /** Takes away the eyebrows and the facial hair where there is metal. */
+    private static void removeHairUnder(PortraitLayer hair, @Nullable FaceImplants implants) {
+        if ((implants == null) || (hair.width != implants.picture().width)) {
+            return;
+        }
+        int pixels = Math.min(hair.alpha().length, implants.hairless().length);
+        for (float[] channel : hair.channels) {
+            for (int index = 0; index < pixels; index++) {
+                channel[index] *= 1 - implants.hairless()[index];
+            }
+        }
+    }
+
+    /** @return the picture of the scar, which differs for dark skin, or {@code null} if there is none */
+    private @Nullable File scarFile(PortraitRecipe recipe, Head head) {
+        PortraitScar scar = recipe.marks().scar();
+        if (scar == PortraitScar.NONE) {
+            return null;
+        }
+        File onDarkSkin = partFile(MARK_FOLDER, scar.part() + "-dark");
+        File picture = ((head.skin() == PortraitSkin.DARK) && onDarkSkin.isFile()) ? onDarkSkin
+              : partFile(MARK_FOLDER, scar.part());
+        return picture.isFile() ? picture : null;
     }
 
     static int nearestAngle(int headTurn) {
@@ -232,10 +404,11 @@ final class PortraitComposer {
     }
 
     /** Glasses come as one picture with the front above the arms, because hair goes between the two. */
-    private static PortraitLayer rowsOf(PortraitLayer source, int firstRow) {
-        PortraitLayer rows = new PortraitLayer(WIDTH, HEIGHT);
+    private static PortraitLayer rowsOf(PortraitLayer source, int firstRow, int height) {
+        int width = source.width;
+        PortraitLayer rows = new PortraitLayer(width, height);
         for (int channel = 0; channel < source.channels.length; channel++) {
-            System.arraycopy(source.channels[channel], firstRow * WIDTH, rows.channels[channel], 0, PIXELS);
+            System.arraycopy(source.channels[channel], firstRow * width, rows.channels[channel], 0, height * width);
         }
         return rows;
     }
@@ -315,7 +488,9 @@ final class PortraitComposer {
     }
 
     private void addFacialHair(PortraitLayer face, PortraitRecipe recipe, Head head, String angle,
-          Placement placement) throws IOException {
+          Placement placement, @Nullable PortraitMarkPainter markPainter, @Nullable FaceImplants implants)
+          throws IOException {
+        File scar = (markPainter == null) ? null : scarFile(recipe, head);
         List<String> parts = new ArrayList<>(recipe.beard().parts());
         if (recipe.moustache() != PortraitMoustache.NONE) {
             if (parts.isEmpty()) {
@@ -329,7 +504,12 @@ final class PortraitComposer {
             String partOfHead = "-" + part + angle;
             if (partFile("beard", head.name() + partOfHead).isFile()) {
                 boolean isFaint = part.equals(STUBBLE) && (parts.size() > 1);
-                addFacialHairPart(face, place(loadForAge("beard", head, partOfHead, recipe), placement), tint,
+                PortraitLayer hair = loadForAge("beard", head, partOfHead, recipe);
+                if (scar != null) {
+                    markPainter.removeHair(hair, scar);
+                }
+                removeHairUnder(hair, implants);
+                addFacialHairPart(face, place(hair, placement), tint,
                       part.equals(STUBBLE), isFaint);
             }
         }
@@ -527,7 +707,7 @@ final class PortraitComposer {
         }
     }
 
-    private static int dropForTallHair(PortraitLayer hair, Placement placement) {
+    private static int dropForTallPart(PortraitLayer hair, Placement placement, int maximumDrop) {
         int sideMargin = (hair.width - WIDTH) / 2;
         int extraTop = hair.height - HEIGHT - (2 * sideMargin);
         for (int row = 0; row < hair.height; row++) {
@@ -540,7 +720,7 @@ final class PortraitComposer {
             if (solidPixels > 6) {
                 double top = ((row - sideMargin - extraTop + placement.shiftY() - placement.chinY())
                       * placement.scaleY()) + placement.chinY();
-                return Math.clamp((int) Math.ceil(GAP_ABOVE_HAIR - top), 0, MAXIMUM_DROP);
+                return Math.clamp((int) Math.ceil(GAP_ABOVE_HAIR - top), 0, maximumDrop);
             }
         }
         return 0;
@@ -592,7 +772,7 @@ final class PortraitComposer {
         return stripCurves;
     }
 
-    private static float[] blur(float[] source, double sigma) {
+    static float[] blur(float[] source, double sigma) {
         int radius = (int) ((3 * sigma) + 1);
         float[] kernel = new float[(2 * radius) + 1];
         float total = 0;

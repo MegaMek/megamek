@@ -32,16 +32,48 @@
  */
 package megamek.common.icons.portrait;
 
+import java.util.List;
+import java.util.Set;
+
 import jakarta.annotation.Nullable;
 
 /**
  * What is known about the person a random portrait is for.
  *
- * @param isFemale {@code true} for a woman
+ * @param isFemale {@code true} for a female face, {@code false} for a male one
  * @param age      the age in years, or {@code null} if it is not known. MekHQ knows it; MegaMek does not, because its
  *                 pilots have no age, and then one from 20 to 50 is rolled for the portrait
  * @param role     the person's job, or {@code null} for any uniform
  * @param ancestry the mix of features that goes with the person's name, or {@code null} for anyone
+ * @param implants the kinds of implants the person has that would show in a portrait
+ * @param parents  the built portraits of their parents, for someone who takes after them; empty if there are none
  */
 public record PortraitSubject(boolean isFemale, @Nullable Integer age, @Nullable PortraitRole role,
-      @Nullable PortraitAncestry ancestry) {}
+      @Nullable PortraitAncestry ancestry, Set<PortraitImplantKind> implants,
+      List<PortraitRecipe> parents) {
+
+    public PortraitSubject {
+        parents = List.copyOf(parents);
+    }
+
+    /** Someone without implants. */
+    public PortraitSubject(boolean isFemale, @Nullable Integer age, @Nullable PortraitRole role,
+          @Nullable PortraitAncestry ancestry) {
+        this(isFemale, age, role, ancestry, Set.of());
+    }
+
+    /** Someone who does not take after anyone. */
+    public PortraitSubject(boolean isFemale, @Nullable Integer age, @Nullable PortraitRole role,
+          @Nullable PortraitAncestry ancestry, Set<PortraitImplantKind> implants) {
+        this(isFemale, age, role, ancestry, implants, List.of());
+    }
+
+    /**
+     * @param newParents the built portraits of their parents
+     *
+     * @return the same person, who takes after these parents
+     */
+    public PortraitSubject withParents(List<PortraitRecipe> newParents) {
+        return new PortraitSubject(isFemale, age, role, ancestry, implants, newParents);
+    }
+}

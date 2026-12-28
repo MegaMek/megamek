@@ -104,6 +104,61 @@ class PortraitRandomizerTest {
     }
 
     @Test
+    void partsWithoutMarksGiveClearSkin() {
+        for (int i = 0; i < ROLLS; i++) {
+            assertEquals(PortraitMarks.NONE, randomizer.roll(new PortraitSubject(true, null, null, null)).marks());
+        }
+    }
+
+    @Test
+    void aFewPeopleHaveScarsAndTattoosAndHiddenOnesAreNotRolled() throws IOException {
+        PortraitRandomizer markRandomizer = createRandomizerWithMarks();
+        int rolls = 20000;
+        int scars = 0;
+        int tattoos = 0;
+        for (int i = 0; i < rolls; i++) {
+            PortraitRecipe person = markRandomizer.roll(new PortraitSubject(i % 2 == 0, 30, null, null));
+            scars += (person.marks().scar() == PortraitScar.NONE) ? 0 : 1;
+            tattoos += (person.marks().tattoo() == PortraitTattoo.NONE) ? 0 : 1;
+            // the tanker's head is turned far enough to hide the left cheek
+            if (person.uniform().equals("tanker")) {
+                assertNotEquals(PortraitScar.CHEEK_LEFT, person.marks().scar());
+                assertNotEquals(PortraitTattoo.BARS_LEFT, person.marks().tattoo());
+            }
+        }
+        assertEquals(0.04, scars / (double) rolls, 0.006);
+        assertEquals(0.03, tattoos / (double) rolls, 0.006);
+    }
+
+    @Test
+    void lockedMarksStayAndFrecklesBelongToTheFace() throws IOException {
+        PortraitRandomizer markRandomizer = createRandomizerWithMarks();
+        PortraitSubject subject = new PortraitSubject(true, 30, null, null);
+        PortraitMarks marks = new PortraitMarks(PortraitScar.NOSE, PortraitTattoo.BARS_RIGHT, PortraitInk.RED,
+              PortraitFreckles.FEW);
+        PortraitRecipe current = markRandomizer.roll(subject).withMarks(marks);
+        Set<PortraitSection> all = EnumSet.of(PortraitSection.FACE, PortraitSection.SCAR, PortraitSection.TATTOO);
+        int keptScars = 0;
+        int keptFreckles = 0;
+        for (int i = 0; i < ROLLS; i++) {
+            assertEquals(marks, markRandomizer.reroll(subject, current, all).marks());
+            PortraitMarks tattooKept = markRandomizer.reroll(subject, current, EnumSet.of(PortraitSection.TATTOO))
+                  .marks();
+            assertEquals(PortraitTattoo.BARS_RIGHT, tattooKept.tattoo());
+            assertEquals(PortraitInk.RED, tattooKept.ink());
+            keptScars += (tattooKept.scar() == PortraitScar.NOSE) ? 1 : 0;
+            keptFreckles += (tattooKept.freckles() == PortraitFreckles.FEW) ? 1 : 0;
+        }
+        assertTrue(keptScars < (ROLLS / 4), "scars: " + keptScars);
+        assertTrue(keptFreckles < (ROLLS / 2), "freckles: " + keptFreckles);
+    }
+
+    private PortraitRandomizer createRandomizerWithMarks() throws IOException {
+        SamplePortraitParts.addMarksTo(directory);
+        return new PortraitRandomizer(new PortraitPartCatalog(directory.toFile()), new Random(42));
+    }
+
+    @Test
     void roleWithoutItsOwnUniformStillGetsOne() {
         PortraitRecipe recipe = randomizer.roll(new PortraitSubject(true, null, PortraitRole.DOCTOR, null));
         assertTrue(Set.of("pilot", "tanker").contains(recipe.uniform()));
@@ -343,7 +398,8 @@ class PortraitRandomizerTest {
     @Test
     void lockedSectionsAreKept() {
         PortraitRecipe current = new PortraitRecipe("m-two", "crew", PortraitHairColor.RED, PortraitEyeColor.GREEN,
-              PortraitBeard.FULL, PortraitMoustache.PENCIL, true, "tanker", "road", PortraitGlasses.ROUND, null);
+              PortraitBeard.FULL, PortraitMoustache.PENCIL, true, "tanker", "road", PortraitGlasses.ROUND, null,
+              PortraitMarks.NONE, PortraitHat.BLACK_BERET);
         PortraitSubject subject = new PortraitSubject(false, null, null, null);
         assertEquals(current, randomizer.reroll(subject, current, EnumSet.allOf(PortraitSection.class)));
 
@@ -353,6 +409,7 @@ class PortraitRandomizerTest {
             PortraitRecipe rolled = randomizer.reroll(subject, current,
                   EnumSet.of(PortraitSection.FACIAL_HAIR, PortraitSection.GLASSES, PortraitSection.BACKGROUND));
             assertEquals(PortraitGlasses.ROUND, rolled.glasses());
+            assertEquals(PortraitHat.NONE, rolled.hat(), "hats are only chosen by hand");
             assertEquals(PortraitBeard.FULL, rolled.beard());
             assertEquals(PortraitMoustache.PENCIL, rolled.moustache());
             assertEquals("road", rolled.background());
@@ -361,5 +418,73 @@ class PortraitRandomizerTest {
         }
         assertEquals(2, heads.size());
         assertEquals(2, uniforms.size());
+    }
+
+    @Test
+    void onlyPeopleWithImplantsShowThemAndALensNeedsNoGlasses() throws IOException {
+        PortraitRandomizer markRandomizer = createRandomizerWithMarks();
+        PortraitSubject augmented = new PortraitSubject(true, 60, null, null,
+              EnumSet.of(PortraitImplantKind.SOCKETS, PortraitImplantKind.MASK));
+        for (int i = 0; i < ROLLS; i++) {
+            PortraitRecipe ordinary = markRandomizer.roll(new PortraitSubject(true, 60, null, null));
+            assertTrue(ordinary.marks().implants().isEmpty());
+
+            PortraitRecipe person = markRandomizer.roll(augmented);
+            PortraitImplants implants = person.marks().implants();
+            assertTrue(implants.hasKind(PortraitImplantKind.SOCKETS));
+            assertTrue(implants.hasKind(PortraitImplantKind.MASK));
+            // the mask would hide them
+            assertEquals(implants.has(PortraitImplant.MASK_LEFT), implants.has(PortraitImplant.SOCKETS_RIGHT));
+            assertEquals(PortraitGlasses.NONE, person.glasses());
+            if (person.uniform().equals("tanker")) {
+                assertTrue(implants.has(PortraitImplant.MASK_RIGHT));
+            }
+        }
+    }
+
+    @Test
+    void lockedImplantsStayAndOthersGoByWhatThePersonHas() throws IOException {
+        PortraitRandomizer markRandomizer = createRandomizerWithMarks();
+        PortraitSubject ordinary = new PortraitSubject(true, 30, null, null);
+        PortraitImplants chosen = PortraitImplants.NONE.with(PortraitImplant.PALE_EYES);
+        PortraitRecipe current = markRandomizer.roll(ordinary).withMarks(PortraitMarks.NONE.withImplants(chosen));
+        assertEquals(chosen, markRandomizer.reroll(ordinary, current, EnumSet.of(PortraitSection.IMPLANT)).marks()
+              .implants());
+        assertTrue(markRandomizer.reroll(ordinary, current, EnumSet.of(PortraitSection.FACE)).marks().implants()
+              .isEmpty());
+    }
+
+    @Test
+    void armorKeepsClearOfTattoosAndLenses() throws IOException {
+        PortraitRandomizer markRandomizer = createRandomizerWithMarks();
+        PortraitRecipe facing = markRandomizer.roll(new PortraitSubject(true, 30, null, null))
+              .withOutfit("pilot", "hangar");
+        Set<PortraitImplantKind> armor = EnumSet.of(PortraitImplantKind.ARMOR);
+        PortraitMarks lens = PortraitMarks.NONE.withImplants(PortraitImplants.NONE.with(PortraitImplant.EYE_RIGHT));
+        for (int i = 0; i < 20; i++) {
+            PortraitRecipe tattooed = facing.withMarks(PortraitMarks.NONE.withTattoo(PortraitTattoo.BARS_RIGHT,
+                  PortraitInk.BLACK));
+            assertTrue(markRandomizer.fitImplants(tattooed, armor).marks().implants().has(PortraitImplant.ARMOR_LEFT));
+            assertTrue(markRandomizer.fitImplants(facing.withMarks(lens), armor).marks().implants()
+                  .has(PortraitImplant.ARMOR_LEFT));
+        }
+    }
+
+    @Test
+    void imagingLinesAreGreenUnlessChosenByHand() throws IOException {
+        PortraitRandomizer markRandomizer = createRandomizerWithMarks();
+        Set<PortraitImplantKind> imaging = EnumSet.of(PortraitImplantKind.IMAGING);
+        PortraitSubject subject = new PortraitSubject(true, 30, null, null, imaging);
+        PortraitImplants green = PortraitImplants.NONE.with(PortraitImplant.IMAGING_GREEN);
+        for (int i = 0; i < 100; i++) {
+            assertEquals(green, markRandomizer.roll(subject).marks().implants());
+        }
+        // a color someone picked stays when more implants are fitted
+        PortraitImplants red = PortraitImplants.NONE.with(PortraitImplant.IMAGING_RED);
+        PortraitRecipe chosen = markRandomizer.roll(subject);
+        chosen = chosen.withMarks(chosen.marks().withImplants(red));
+        assertEquals(red, markRandomizer.fitImplants(chosen, imaging).marks().implants());
+        assertEquals(PortraitImplants.NONE.with(PortraitImplant.IMAGING_RED),
+              PortraitImplants.NONE.with(PortraitImplant.IMAGING_BLUE).with(PortraitImplant.IMAGING_RED));
     }
 }

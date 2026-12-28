@@ -58,6 +58,9 @@ public final class PortraitPartCatalog {
     static final String ASIAN_ROW = "asian";
     private static final String FACIAL_HAIR_TABLE = "facial_hair.csv";
     private static final String GLASSES_TABLE = "glasses.csv";
+    private static final String HATS_TABLE = "hats.csv";
+    private static final String MARKS_TABLE = "marks.csv";
+    private static final String LIKENESS_TABLE = "likeness.csv";
     /** The older version of a head has the name of that head with this at the end. */
     private static final String OLDER_VERSION = "-old";
 
@@ -65,7 +68,7 @@ public final class PortraitPartCatalog {
      * A head. Its color and hair odds follow from its skin and ancestry.
      *
      * @param name     the name of the part
-     * @param isFemale {@code true} for a woman's head
+     * @param isFemale {@code true} for a female head
      * @param age      the age it was made to look
      * @param skin     the skin tone
      * @param ancestry the mix of features
@@ -75,10 +78,10 @@ public final class PortraitPartCatalog {
           PortraitFaceShape shape) {}
 
     /**
-     * A hairstyle, cut to fit either the women's or the men's heads.
+     * A hairstyle, cut to fit either the female or the male heads.
      *
      * @param name         the name of the part
-     * @param isFemale     {@code true} if it fits the women's heads
+     * @param isFemale     {@code true} if it fits the female heads
      * @param label        the name shown to the player
      * @param asianOdds    how often it is rolled for Asian features
      * @param europeanOdds how often it is rolled for European features
@@ -139,6 +142,11 @@ public final class PortraitPartCatalog {
     private final Map<Integer, PortraitAncestry> nameOrigins = new HashMap<>();
     private final Map<String, Map<PortraitFaceShape, Double>> facialHairFit = new HashMap<>();
     private final Map<PortraitGlasses, Frame> frames = new EnumMap<>(PortraitGlasses.class);
+    private final Set<PortraitHat> hats = EnumSet.noneOf(PortraitHat.class);
+    /** How often each mark is rolled, by the name of the part. */
+    private final Map<String, Double> markOdds = new HashMap<>();
+    /** The features of each head compared to the average for its sex, by the name of the head. */
+    private final Map<String, double[]> features = new HashMap<>();
     private final boolean isComplete;
 
     PortraitPartCatalog(File directory) {
@@ -213,6 +221,18 @@ public final class PortraitPartCatalog {
         return directory;
     }
 
+    /**
+     * @param head a head
+     *
+     * @return how its features differ from the average head of the same sex, in the order {@link PortraitFamily} reads
+     *         them, or {@code null} if the parts are from before heads were measured
+     */
+    @Nullable double[] featuresOf(Head head) {
+        String name = head.name();
+        return features.get(name.endsWith(OLDER_VERSION) ? name.substring(0, name.length() - OLDER_VERSION.length())
+              : name);
+    }
+
     double[] hairColorOdds(String row) {
         return hairColorOdds.get(row);
     }
@@ -260,6 +280,98 @@ public final class PortraitPartCatalog {
     }
 
     /**
+     * @return {@code true} if there are hats to choose from, {@code false} if the parts are from before there were any
+     */
+    public boolean hasHats() {
+        return !hats.isEmpty();
+    }
+
+    /**
+     * @param hat a hat
+     *
+     * @return {@code true} if it is installed; wearing none is always possible
+     */
+    public boolean hasHat(PortraitHat hat) {
+        return (hat == PortraitHat.NONE) || hats.contains(hat);
+    }
+
+    /**
+     * @return {@code true} if there are scars and tattoos to choose from, {@code false} if the parts are from before
+     *       there were any
+     */
+    public boolean hasMarks() {
+        return !markOdds.isEmpty();
+    }
+
+    /**
+     * @param scar a scar or healed burn
+     *
+     * @return {@code true} if it is installed; having none is always possible
+     */
+    public boolean hasScar(PortraitScar scar) {
+        return (scar == PortraitScar.NONE) || markOdds.containsKey(scar.part());
+    }
+
+    /**
+     * @param tattoo a tattoo
+     *
+     * @return {@code true} if it is installed; having none is always possible
+     */
+    public boolean hasTattoo(PortraitTattoo tattoo) {
+        return (tattoo == PortraitTattoo.NONE) || markOdds.containsKey(tattoo.part());
+    }
+
+    /**
+     * @return {@code true} if there are implants to choose from, {@code false} if the parts are from before there were
+     *       any
+     */
+    public boolean hasImplants() {
+        for (PortraitImplant implant : PortraitImplant.values()) {
+            if (hasImplant(implant)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @param implant an implant
+     *
+     * @return {@code true} if it is installed
+     */
+    public boolean hasImplant(PortraitImplant implant) {
+        return markOdds.containsKey(implant.part());
+    }
+
+    /**
+     * @param part the name of a scar, a tattoo or a kind of freckles
+     *
+     * @return how often it is rolled compared to the others of its kind, or 0 if it is not installed
+     */
+    double markOdds(String part) {
+        return markOdds.getOrDefault(part, 0.0);
+    }
+
+    private PortraitMarks withInstalledMarks(PortraitMarks marks) {
+        PortraitMarks installed = marks;
+        if (!hasScar(marks.scar())) {
+            installed = installed.withScar(PortraitScar.NONE);
+        }
+        if (!hasTattoo(marks.tattoo())) {
+            installed = installed.withTattoo(PortraitTattoo.NONE, marks.ink());
+        }
+        if ((marks.freckles() != PortraitFreckles.NONE) && !markOdds.containsKey(marks.freckles().part())) {
+            installed = installed.withFreckles(PortraitFreckles.NONE);
+        }
+        for (PortraitImplant implant : marks.implants().worn()) {
+            if (!hasImplant(implant)) {
+                installed = installed.withImplants(installed.implants().without(implant));
+            }
+        }
+        return installed;
+    }
+
+    /**
      * @param ethnicCode a code from the historical ethnicity list the random names use
      *
      * @return the mix of features that goes with names of that origin, or {@code null} if the origin is not listed
@@ -296,7 +408,8 @@ public final class PortraitPartCatalog {
         PortraitRecipe result = new PortraitRecipe(head.name(), hairstyle.name(), recipe.hairColor(),
               recipe.eyeColor(), recipe.beard(), recipe.moustache(), recipe.lighterFacialHair(), uniform.name(),
               background.name(), hasGlasses(recipe.glasses()) ? recipe.glasses() : PortraitGlasses.NONE,
-              recipe.age());
+              recipe.age(), withInstalledMarks(recipe.marks()),
+              hasHat(recipe.hat()) ? recipe.hat() : PortraitHat.NONE);
         if (!result.equals(recipe)) {
             LOGGER.debug("[PortraitBuilder] {} uses parts that are not installed, built as {}", recipe.toCode(),
                   result.toCode());
@@ -391,6 +504,23 @@ public final class PortraitPartCatalog {
                 readFrame(row);
             }
         }
+        // nor do parts from before there were hats
+        if (new File(directory, HATS_TABLE).isFile()) {
+            for (String[] row : readTable(HATS_TABLE)) {
+                readHat(row[0]);
+            }
+        }
+        // nor do parts from before there were scars, tattoos and freckles
+        if (new File(directory, MARKS_TABLE).isFile()) {
+            for (String[] row : readTable(MARKS_TABLE)) {
+                markOdds.put(row[0], Double.parseDouble(row[1]));
+            }
+        }
+        // nor do parts from before children took after their parents
+        if (new File(directory, LIKENESS_TABLE).isFile()) {
+            readOdds(LIKENESS_TABLE, features);
+            features.values().removeIf(measured -> measured.length != PortraitFamily.FEATURES);
+        }
     }
 
     private void readFrame(String[] row) {
@@ -401,6 +531,16 @@ public final class PortraitPartCatalog {
             }
         }
         LOGGER.warn("[PortraitBuilder] Unknown glasses {} in the portrait part tables", row[0]);
+    }
+
+    private void readHat(String name) {
+        for (PortraitHat hat : PortraitHat.values()) {
+            if ((hat != PortraitHat.NONE) && hat.part().equals(name)) {
+                hats.add(hat);
+                return;
+            }
+        }
+        LOGGER.warn("[PortraitBuilder] Unknown hat {} in the portrait part tables", name);
     }
 
     private void readOdds(String filename, Map<String, double[]> table) throws IOException {

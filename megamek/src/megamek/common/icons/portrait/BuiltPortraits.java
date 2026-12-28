@@ -208,6 +208,42 @@ public final class BuiltPortraits {
     }
 
     /**
+     * Shows a change in someone's implants. Only what changed is added or taken away, so implants that were chosen by
+     * hand stay. The person stays the same, but a lens in place of an eye takes off their glasses.
+     *
+     * @param portrait the portrait as it is now
+     * @param before   the kinds of implants the person had
+     * @param after    the kinds of implants the person has now
+     *
+     * @return the changed portrait, or the same object if it is not a built one, already shows the change, or cannot be
+     *       changed because the parts are not installed
+     */
+    public static Portrait changeImplants(Portrait portrait, Set<PortraitImplantKind> before,
+          Set<PortraitImplantKind> after) {
+        PortraitRecipe recipe = getRecipe(portrait.getCategory(), portrait.getFilename());
+        if ((recipe == null) || before.equals(after)) {
+            return portrait;
+        }
+        PortraitPartCatalog parts = getCatalog();
+        if (!parts.isComplete()) {
+            return portrait;
+        }
+        PortraitImplants implants = recipe.marks().implants();
+        for (PortraitImplantKind kind : before) {
+            if (!after.contains(kind)) {
+                implants = implants.withoutKind(kind);
+            }
+        }
+        Set<PortraitImplantKind> gained = new HashSet<>(after);
+        gained.removeAll(before);
+        PortraitRecipe changed = new PortraitRandomizer(parts, new Random())
+              .fitImplants(recipe.withMarks(recipe.marks().withImplants(implants)), gained);
+        LOGGER.debug("[PortraitBuilder] Implants went from {} to {}: {} is now {}", before, after, recipe.toCode(),
+              changed.toCode());
+        return changed.equals(recipe) ? portrait : toPortrait(changed);
+    }
+
+    /**
      * Builds pictures in the background, so that a long list of people does not have to wait for them when it is first
      * shown. Stops when the memory for finished pictures is full.
      *

@@ -48,7 +48,8 @@ class PortraitRecipeTest {
                 for (PortraitBeard beard : PortraitBeard.values()) {
                     for (PortraitMoustache moustache : PortraitMoustache.values()) {
                         PortraitRecipe recipe = new PortraitRecipe("m-2-05", "buzz", hairColor, eyeColor, beard,
-                              moustache, true, "grey", "yard-01", PortraitGlasses.NONE, null);
+                              moustache, true, "grey", "yard-01", PortraitGlasses.NONE, null, PortraitMarks.NONE,
+                              PortraitHat.NONE);
                         assertEquals(recipe, PortraitRecipe.parse(recipe.toCode()));
                     }
                 }
@@ -61,7 +62,7 @@ class PortraitRecipeTest {
     void codeFromTheFirstReleaseStaysReadable() {
         PortraitRecipe expected = new PortraitRecipe("m-2-05", "buzz", PortraitHairColor.LIGHT_BROWN,
               PortraitEyeColor.HAZEL, PortraitBeard.GOATEE, PortraitMoustache.CHEVRON, true, "grey", "yard-01",
-              PortraitGlasses.NONE, null);
+              PortraitGlasses.NONE, null, PortraitMarks.NONE, PortraitHat.NONE);
         assertEquals(expected, PortraitRecipe.parse(SAVED_CODE));
         assertEquals(SAVED_CODE, expected.toCode());
     }
@@ -78,6 +79,22 @@ class PortraitRecipeTest {
     }
 
     @Test
+    void hatsSurviveTheTripThroughACodeWithAndWithoutOtherChoices() {
+        PortraitRecipe person = PortraitRecipe.parse(SAVED_CODE);
+        assertNotNull(person);
+        PortraitRecipe marked = person.withAge(47)
+              .withGlasses(PortraitGlasses.VISOR)
+              .withMarks(PortraitMarks.NONE.withImplants(PortraitImplants.NONE.with(PortraitImplant.EYE_RIGHT)));
+        for (PortraitHat hat : PortraitHat.values()) {
+            assertEquals(person.withHat(hat), PortraitRecipe.parse(person.withHat(hat).toCode()));
+            assertEquals(marked.withHat(hat), PortraitRecipe.parse(marked.withHat(hat).toCode()));
+        }
+        assertEquals(SAVED_CODE, person.withHat(PortraitHat.NONE).toCode());
+        assertEquals(SAVED_CODE + "_none_none_none_none_black_none_none_side-cap",
+              person.withHat(PortraitHat.SIDE_CAP).toCode());
+    }
+
+    @Test
     void ageSurvivesTheTripThroughACodeWithAndWithoutGlasses() {
         PortraitRecipe person = PortraitRecipe.parse(SAVED_CODE);
         assertNotNull(person);
@@ -88,6 +105,37 @@ class PortraitRecipeTest {
         PortraitRecipe agedWithGlasses = aged.withGlasses(PortraitGlasses.VISOR);
         assertEquals(agedWithGlasses, PortraitRecipe.parse(agedWithGlasses.toCode()));
         assertEquals(person, aged.withAge(null));
+    }
+
+    @Test
+    void marksSurviveTheTripThroughACodeWithAndWithoutAge() {
+        PortraitRecipe person = PortraitRecipe.parse(SAVED_CODE);
+        assertNotNull(person);
+        assertEquals(PortraitMarks.NONE, person.marks());
+        for (PortraitScar scar : PortraitScar.values()) {
+            for (PortraitTattoo tattoo : PortraitTattoo.values()) {
+                for (PortraitInk ink : PortraitInk.values()) {
+                    for (PortraitFreckles freckles : PortraitFreckles.values()) {
+                        PortraitRecipe marked = person.withMarks(new PortraitMarks(scar, tattoo, ink, freckles));
+                        assertEquals(marked, PortraitRecipe.parse(marked.toCode()));
+                        assertEquals(marked.withAge(47), PortraitRecipe.parse(marked.withAge(47).toCode()));
+                    }
+                }
+            }
+        }
+    }
+
+    /** Codes are kept in campaigns, so this one must be readable forever. */
+    @Test
+    void codeWithMarksStaysReadable() {
+        PortraitRecipe person = PortraitRecipe.parse(SAVED_CODE);
+        assertNotNull(person);
+        PortraitMarks marks = new PortraitMarks(PortraitScar.BURN_CHEEK_LEFT, PortraitTattoo.WING_RIGHT,
+              PortraitInk.BLUE, PortraitFreckles.FEW);
+        String code = SAVED_CODE + "_none_none_burn-cheek-left_wing-right_blue_few";
+        assertEquals(person.withMarks(marks), PortraitRecipe.parse(code));
+        assertEquals(code, person.withMarks(marks).toCode());
+        assertEquals(marks, person.withMarks(marks).withOutfit("pilot", "hangar").withAge(60).marks());
     }
 
     @Test
@@ -122,5 +170,37 @@ class PortraitRecipeTest {
         assertNull(PortraitRecipe.parse(""));
         assertNull(PortraitRecipe.parse("MW_M_12.png"));
         assertNull(PortraitRecipe.parse("2" + SAVED_CODE.substring(1)));
+    }
+
+    /** Codes are kept in campaigns, so this one must be readable forever. */
+    @Test
+    void codeWithImplantsStaysReadable() {
+        PortraitRecipe person = PortraitRecipe.parse(SAVED_CODE);
+        assertNotNull(person);
+        PortraitImplants implants = PortraitImplants.NONE.with(PortraitImplant.EYE_RIGHT)
+              .with(PortraitImplant.SOCKETS_LEFT);
+        String code = SAVED_CODE + "_none_none_none_none_black_none_sockets-left+eye-right";
+        assertEquals(code, person.withMarks(PortraitMarks.NONE.withImplants(implants)).toCode());
+        PortraitRecipe read = PortraitRecipe.parse(code);
+        assertNotNull(read);
+        assertEquals(implants, read.marks().implants());
+        assertEquals(read, PortraitRecipe.parse(code + "+from-the-future"));
+        assertEquals(read.withAge(50), PortraitRecipe.parse(read.withAge(50).toCode()));
+    }
+
+    @Test
+    void everyImplantSurvivesTheTripThroughACode() {
+        for (PortraitImplant implant : PortraitImplant.values()) {
+            PortraitImplants implants = PortraitImplants.NONE.with(implant);
+            assertEquals(implants, PortraitImplants.parse(implants.toCode()));
+        }
+    }
+
+    @Test
+    void maskTakesThePlaceOfTheLensUnderItAndOfTheOtherMask() {
+        PortraitImplants lenses = PortraitImplants.NONE.with(PortraitImplant.EYE_LEFT).with(PortraitImplant.EYE_RIGHT);
+        PortraitImplants masked = lenses.with(PortraitImplant.MASK_LEFT);
+        assertEquals(PortraitImplants.NONE.with(PortraitImplant.EYE_RIGHT).with(PortraitImplant.MASK_LEFT), masked);
+        assertEquals(PortraitImplants.NONE.with(PortraitImplant.MASK_RIGHT), masked.with(PortraitImplant.MASK_RIGHT));
     }
 }

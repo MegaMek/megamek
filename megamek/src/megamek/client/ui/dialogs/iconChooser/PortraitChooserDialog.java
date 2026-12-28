@@ -32,46 +32,44 @@
  */
 package megamek.client.ui.dialogs.iconChooser;
 
-import java.awt.event.ActionEvent;
 import javax.swing.JFrame;
-import javax.swing.JLabel;
 import javax.swing.JPanel;
 
 import jakarta.annotation.Nullable;
-import megamek.client.ui.enums.DialogResult;
 import megamek.client.ui.hud.Hud;
 import megamek.client.ui.hud.HudButton;
 import megamek.common.icons.AbstractIcon;
 import megamek.common.icons.Portrait;
-import megamek.common.icons.portrait.BuiltPortraits;
+import megamek.common.icons.portrait.PortraitSubject;
 
 /**
- * PortraitChooserDialog is an implementation of AbstractIconChooserDialog that is used to select a Portrait from the
- * Portrait Directory.
+ * PortraitChooserDialog lets the player give someone a portrait. It opens on the portrait builder with a face already
+ * there; the portrait folders with finished pictures are on the left.
  *
  * @see AbstractIconChooserDialog
  */
 public class PortraitChooserDialog extends AbstractIconChooserDialog {
-    /** The portrait made in the builder, or {@code null} if one is picked from the list. */
-    private @Nullable Portrait builtPortrait;
-    private @Nullable Integer personAge;
-
     //region Constructors
     public PortraitChooserDialog(final JFrame frame, final @Nullable AbstractIcon icon) {
-        super(frame, "PortraitChooserDialog", "PortraitChoiceDialog.select_portrait",
-              new PortraitChooserPanel(frame, icon), true);
-        setMinimumSize(Hud.sizeWithinScreen(this, 860, 480));
+        this(frame, icon, null, false, false);
     }
-    //endregion Constructors
 
     /**
-     * Makes portraits from the builder show the person's real age.
-     *
-     * @param personAge the age in years, or {@code null} to let the player choose one, which is how it starts
+     * @param frame      the frame this dialog belongs to
+     * @param icon       the person's portrait now, or {@code null} if they have none
+     * @param subject    what is known about the person, which a rolled face suits, or {@code null} for anyone
+     * @param isAgeFixed {@code true} if a built portrait always shows the subject's age, {@code false} if the player can
+     *                   choose another one
+     * @param hasOnlyOwnImplants {@code true} if a built portrait can only show the kinds of implants the subject has,
+     *                           {@code false} if the player can choose any
      */
-    public void setPersonAge(final @Nullable Integer personAge) {
-        this.personAge = personAge;
+    public PortraitChooserDialog(final JFrame frame, final @Nullable AbstractIcon icon,
+          final @Nullable PortraitSubject subject, final boolean isAgeFixed, final boolean hasOnlyOwnImplants) {
+        super(frame, "PortraitChooserDialog", "PortraitChoiceDialog.select_portrait",
+              new PortraitChooserPanel(frame, icon, subject, isAgeFixed, hasOnlyOwnImplants), true);
+        setMinimumSize(Hud.sizeWithinScreen(this, 1080, 580));
     }
+    //endregion Constructors
 
     //region Getters
     @Override
@@ -81,57 +79,26 @@ public class PortraitChooserDialog extends AbstractIconChooserDialog {
 
     @Override
     public @Nullable Portrait getSelectedItem() {
-        return (builtPortrait == null) ? getChooser().getSelectedItem() : builtPortrait;
+        return getChooser().getSelectedItem();
     }
     //endregion Getters
 
     //region Initialization
     @Override
     protected JPanel createButtonPanel() {
-        final HudButton buildButton = new HudButton("btnBuildPortrait",
-              resources.getString("PortraitChoiceDialog.build.text"),
-              resources.getString("PortraitChoiceDialog.build.toolTipText"), false, this::buildPortrait);
-        if (!BuiltPortraits.isAvailable()) {
-            buildButton.setEnabled(false);
-            buildButton.setToolTipText(resources.getString("PortraitChoiceDialog.build.unavailable"));
-        }
-        final JLabel selection = new JLabel();
-        getChooser().getImageList().addListSelectionListener(event -> showSelection(selection));
-        showSelection(selection);
-        return Hud.footer(selection,
-              new HudButton("btnRefresh", resources.getString("RefreshDirectory.text"),
-                    resources.getString("RefreshDirectory.toolTipText"), false,
-                    event -> getChooser().refreshDirectory()),
-              buildButton,
+        return Hud.footer(getChooser().getSummary(),
               new HudButton("btnCancel", resources.getString("Cancel.text"),
                     resources.getString("Cancel.toolTipText"), false, this::cancelActionPerformed),
               new HudButton("btnOk", resources.getString("PortraitChoiceDialog.use.text"),
                     resources.getString("PortraitChoiceDialog.use.toolTipText"), true,
                     this::okButtonActionPerformed));
     }
-
-    /** Says in the footer which portrait the person gets. */
-    private void showSelection(final JLabel label) {
-        final Portrait portrait = getChooser().getSelectedItem();
-        if (portrait == null) {
-            label.setText(resources.getString("PortraitChoiceDialog.selection.none"));
-        } else if (BuiltPortraits.getRecipe(portrait.getCategory(), portrait.getFilename()) != null) {
-            label.setText(resources.getString("PortraitChoiceDialog.selection.built"));
-        } else {
-            label.setText(PortraitChooserPanel.nameOf(portrait));
-        }
-    }
     //endregion Initialization
 
-    //region Button Actions
-    private void buildPortrait(final ActionEvent event) {
-        final PortraitBuilderDialog builder = new PortraitBuilderDialog(this, getFrame(),
-              getChooser().getSelectedItem(), personAge);
-        if (builder.showDialog().isConfirmed()) {
-            builtPortrait = builder.getPortrait();
-            setResult(DialogResult.CONFIRMED);
-            setVisible(false);
-        }
+    @Override
+    public void setVisible(final boolean isVisible) {
+        super.setVisible(isVisible);
+        // showing a modal dialog only returns once it is closed
+        getChooser().stopDrawing();
     }
-    //endregion Button Actions
 }

@@ -54,6 +54,7 @@ import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import javax.swing.text.DefaultFormatterFactory;
@@ -61,6 +62,7 @@ import javax.swing.text.NumberFormatter;
 
 import com.formdev.flatlaf.extras.components.FlatTabbedPane;
 import megamek.client.Client;
+import megamek.client.generator.CrewPortraitGenerator;
 import megamek.client.ui.GBC;
 import megamek.client.ui.Messages;
 import megamek.client.ui.clientGUI.ClientGUI;
@@ -87,6 +89,8 @@ import megamek.common.equipment.WeaponMounted;
 import megamek.common.equipment.WeaponType;
 import megamek.common.exceptions.LocationFullException;
 import megamek.common.game.Game;
+import megamek.common.icons.portrait.BuiltPortraits;
+import megamek.common.icons.portrait.PortraitImplantKind;
 import megamek.common.loaders.MapSettings;
 import megamek.common.options.GameOptions;
 import megamek.common.options.IOption;
@@ -221,6 +225,8 @@ public class CustomMekDialog extends AbstractButtonDialog
     private final boolean space;
 
     private PilotOptions options;
+    /** What the crew's portraits had to show when the dialog opened; some implants are set before it is confirmed. */
+    private Set<PortraitImplantKind> originalImplants = Set.of();
     private PartialRepairs partReps;
     private final HashMap<Integer, WeaponQuirks> h_wpnQuirks = new HashMap<>();
     private ArrayList<DialogOptionComponentYPanel> partRepsComps = new ArrayList<>();
@@ -278,6 +284,7 @@ public class CustomMekDialog extends AbstractButtonDialog
             throw new IllegalStateException("Must pass at least one Entity!");
         }
 
+        originalImplants = CrewPortraitGenerator.findImplants(entities.getFirst().getCrew().getOptions());
         bindArrowKeys();
         initialize();
     }
@@ -300,6 +307,7 @@ public class CustomMekDialog extends AbstractButtonDialog
             throw new IllegalStateException("Must pass at least one Entity!");
         }
 
+        originalImplants = CrewPortraitGenerator.findImplants(entities.getFirst().getCrew().getOptions());
         bindArrowKeys();
         initialize();
     }
@@ -358,6 +366,14 @@ public class CustomMekDialog extends AbstractButtonDialog
             return clientGUI.getClient();
         } else {
             return client;
+        }
+    }
+
+    /** Adds implants the crew gained in this dialog to their built portraits, and takes away the ones they lost. */
+    private void showImplantChanges(Crew crew) {
+        Set<PortraitImplantKind> implants = CrewPortraitGenerator.findImplants(crew.getOptions());
+        for (int slot = 0; slot < crew.getSlotCount(); slot++) {
+            crew.setPortrait(BuiltPortraits.changeImplants(crew.getPortrait(slot), originalImplants, implants), slot);
         }
     }
 
@@ -1837,6 +1853,7 @@ public class CustomMekDialog extends AbstractButtonDialog
             entity.setCommander(chCommander.isSelected());
 
             setOptions();
+            showImplantChanges(entity.getCrew());
             setQuirks();
             setPartReps();
             equipChoicePanel.applyChoices();

@@ -488,7 +488,8 @@ public class CustomPilotViewPanel extends JPanel implements Scrollable {
             portraitButton.setName("portrait");
             portraitButton.addActionListener(event -> {
                 final PortraitChooserDialog portraitDialog = new PortraitChooserDialog(
-                      parent.getFrame(), portrait);
+                      parent.getFrame(), portrait,
+                      CrewPortraitGenerator.describe(entity, fldName.getText(), shownGender(slot)), false, false);
                 if (portraitDialog.showDialog().isConfirmed()) {
                     portrait = portraitDialog.getSelectedItem();
                     portraitButton.setIcon(portraitDialog.getSelectedItem().getImageIcon());
@@ -552,15 +553,18 @@ public class CustomPilotViewPanel extends JPanel implements Scrollable {
         return identitySection;
     }
 
+    /** @return the crew member's gender; this panel only has one of its own after a random name has been rolled */
+    private Gender shownGender(int slot) {
+        return (gender == Gender.RANDOMIZE) ? entity.getCrew().getGender(slot) : gender;
+    }
+
     /** Creates the button that builds a random portrait to suit the name, gender and unit shown in this panel. */
     private JButton createRandomPortraitButton(JButton portraitButton, int slot) {
         JButton randomPortraitButton = new JButton(Messages.getString("CustomMekDialog.RandomPortrait"));
         randomPortraitButton.setToolTipText(Messages.getString("CustomMekDialog.RandomPortrait.tooltip"));
         randomPortraitButton.setEnabled(BuiltPortraits.isAvailable());
         randomPortraitButton.addActionListener(event -> {
-            // this panel only has a gender of its own after a random name has been rolled
-            Gender shownGender = (gender == Gender.RANDOMIZE) ? entity.getCrew().getGender(slot) : gender;
-            Portrait randomPortrait = CrewPortraitGenerator.generate(entity, fldName.getText(), shownGender);
+            Portrait randomPortrait = CrewPortraitGenerator.generate(entity, fldName.getText(), shownGender(slot));
             if (randomPortrait != null) {
                 portrait = randomPortrait;
                 portraitButton.setIcon(randomPortrait.getImageIcon());

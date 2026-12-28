@@ -55,6 +55,7 @@ import javax.swing.border.Border;
 import javax.swing.tree.DefaultTreeCellRenderer;
 
 import com.formdev.flatlaf.FlatClientProperties;
+import jakarta.annotation.Nullable;
 import megamek.client.ui.util.UIUtil;
 
 /**
@@ -83,11 +84,12 @@ public final class Hud {
      * @param eyebrow  the small line above the title
      * @param title    the title
      * @param subtitle the line below the title
-     * @param selector the window's page selector
+     * @param selector the window's page selector, or {@code null} if it has none here
      *
      * @return the bar
      */
-    public static JPanel commandBar(String eyebrow, String title, String subtitle, JComponent selector) {
+    public static JPanel commandBar(String eyebrow, String title, String subtitle,
+          @Nullable JComponent selector) {
         JPanel identity = transparentPanel(null);
         identity.setLayout(new BoxLayout(identity, BoxLayout.Y_AXIS));
         identity.add(caption(eyebrow));
@@ -107,7 +109,9 @@ public final class Hud {
               BorderFactory.createMatteBorder(0, 0, UIUtil.scaleForGUI(1), 0, HudStyle.BORDER),
               padding(14, 16, 12, 16)));
         bar.add(identity, BorderLayout.CENTER);
-        bar.add(selector, BorderLayout.SOUTH);
+        if (selector != null) {
+            bar.add(selector, BorderLayout.SOUTH);
+        }
         return bar;
     }
 

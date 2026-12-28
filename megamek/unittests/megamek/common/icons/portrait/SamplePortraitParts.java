@@ -62,6 +62,55 @@ final class SamplePortraitParts {
         }
     }
 
+    /** Adds marks that cover the whole face, and the face maps for every head but the second man's. */
+    static void addMarksTo(Path directory) throws IOException {
+        write(directory, "marks.csv", """
+              name,odds
+              scar-cheek-left,1
+              scar-nose,1
+              tattoo-bars-left,1
+              tattoo-bars-right,1
+              freckles-few,1
+              implant-imaging-blue,1
+              implant-imaging-green,1
+              implant-imaging-red,1
+              implant-armor-left,1
+              implant-armor-right,1
+              implant-sockets-left,1
+              implant-sockets-right,1
+              implant-eye-right,1
+              implant-mask-left,1
+              implant-mask-right,1
+              implant-pale-eyes,1
+              """);
+        for (int angle : ANGLES) {
+            for (String head : new String[] { "f-one", "f-two", "m-one" }) {
+                // every pixel of the face shows the middle of the mark
+                writePicture(directory, "facemap/" + head + "_" + angle, 0xFF808000, 80, 90);
+            }
+        }
+        // half as bright as the skin, and no hair grows there
+        writeMark(directory, "mark/scar-cheek-left", 0x01404040);
+        writeMark(directory, "mark/scar-nose", 0xFF404040);
+        writeMark(directory, "mark/tattoo-bars-left", 0xFFFFFFFF);
+        writeMark(directory, "mark/tattoo-bars-right", 0xFFFFFFFF);
+        writeMark(directory, "mark/freckles-few", 0xFF606060);
+        writeMark(directory, "mark/implant-armor-left", 0xFF101010);
+        writeMark(directory, "mark/implant-eye-right", 0xFF101010);
+    }
+
+    private static void writeMark(Path directory, String name, int color) throws IOException {
+        BufferedImage image = new BufferedImage(512, 512, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < 512; y++) {
+            for (int x = 0; x < 512; x++) {
+                image.setRGB(x, y, color);
+            }
+        }
+        File file = directory.resolve(name + ".png").toFile();
+        Files.createDirectories(file.getParentFile().toPath());
+        ImageIO.write(image, "png", file);
+    }
+
     static void writeTo(Path directory) throws IOException {
         write(directory, "heads.csv", """
               name,sex,age,skin,asian,european,african
@@ -90,6 +139,7 @@ final class SamplePortraitParts {
               name,odds,oval,round,square,diamond,oblong,heart
               round,1,1,1,1,1,1,1
               """);
+        write(directory, "hats.csv", "name\nblack-beret\n");
         String[] skins = { "light", "medium", "tan", "dark", "asian" };
         StringBuilder hairColors = new StringBuilder("skin,black,brown,blonde,red,light_brown\n");
         StringBuilder eyeColors = new StringBuilder("skin,brown,hazel,green,blue,grey\n");
@@ -111,6 +161,9 @@ final class SamplePortraitParts {
                 writePicture(directory, "iris/" + head + "_" + angle, GREY, 110, 150);
                 writePicture(directory, "brow/" + head + "_" + angle, GREY, 120, 140);
                 writeGlasses(directory, "glasses/" + head + "-round_" + angle);
+            }
+            for (String head : new String[] { "f-one", "f-two", "m-one" }) {
+                writeHat(directory, "hat/" + head + "-black-beret_" + angle);
             }
             for (String hairstyle : new String[] { "f-bob", "f-bun", "m-crew" }) {
                 writePicture(directory, "hair/" + hairstyle + "-front_" + angle, GREY, 90, 60, 130);
@@ -140,6 +193,23 @@ final class SamplePortraitParts {
             for (int x = 90; x < 166; x++) {
                 boolean isFront = (x >= 105) && (x < 151);
                 image.setRGB(x, isFront ? y : (y + PortraitComposer.HEIGHT), 0xFF2040A0);
+            }
+        }
+        File file = directory.resolve(name + ".png").toFile();
+        Files.createDirectories(file.getParentFile().toPath());
+        ImageIO.write(image, "png", file);
+    }
+
+    /** Writes a hat the way the real ones are stored: the hat, and one picture below it, where hair can be seen. */
+    private static void writeHat(Path directory, String name) throws IOException {
+        BufferedImage image = new BufferedImage(PortraitComposer.WIDTH, 2 * PortraitComposer.HEIGHT,
+              BufferedImage.TYPE_INT_ARGB);
+        for (int x = 0; x < image.getWidth(); x++) {
+            for (int y = 50; y < 80; y++) {
+                image.setRGB(x, y, 0xFF902020);
+            }
+            for (int y = 110; y < PortraitComposer.HEIGHT; y++) {
+                image.setRGB(x, y + PortraitComposer.HEIGHT, 0xFF000000);
             }
         }
         File file = directory.resolve(name + ".png").toFile();

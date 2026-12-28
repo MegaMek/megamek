@@ -32,13 +32,20 @@
  */
 package megamek.client.generator;
 
+import java.util.EnumSet;
+import java.util.Set;
+import java.util.function.Predicate;
+
 import jakarta.annotation.Nullable;
 import megamek.common.enums.Gender;
 import megamek.common.icons.Portrait;
 import megamek.common.icons.portrait.BuiltPortraits;
 import megamek.common.icons.portrait.PortraitAncestry;
+import megamek.common.icons.portrait.PortraitImplantKind;
 import megamek.common.icons.portrait.PortraitRole;
 import megamek.common.icons.portrait.PortraitSubject;
+import megamek.common.options.OptionsConstants;
+import megamek.common.options.PilotOptions;
 import megamek.common.units.Entity;
 
 /** Builds random portraits for the crews of units, to suit their gender, their name and the unit they crew. */
@@ -56,11 +63,68 @@ public final class CrewPortraitGenerator {
      * @return the portrait, or {@code null} if the portrait parts are not installed
      */
     public static @Nullable Portrait generate(Entity entity, String name, Gender gender) {
+        return BuiltPortraits.createRandom(describe(entity, name, gender));
+    }
+
+    /**
+     * Gathers what is known about one crew member, for a portrait that suits them.
+     *
+     * @param entity the unit they crew
+     * @param name   their full name
+     * @param gender their gender; if it was never set, one is rolled
+     *
+     * @return what is known about them; MegaMek's pilots have no age
+     */
+    public static PortraitSubject describe(Entity entity, String name, Gender gender) {
         Gender knownGender = (gender == Gender.RANDOMIZE) ? RandomGenderGenerator.generate() : gender;
-        return BuiltPortraits.createRandom(new PortraitSubject(knownGender.isFemale(),
+        return new PortraitSubject(knownGender.isFemale(),
               null,
               PortraitRole.forCrewOf(entity),
-              findAncestry(name, entity.getOwner().getName())));
+              findAncestry(name, entity.getOwner().getName()),
+              findImplants(entity.getCrew().getOptions()));
+    }
+
+    /**
+     * @param options the implants and abilities of a crew
+     *
+     * @return the kinds of implants to show in their portraits
+     */
+    public static Set<PortraitImplantKind> findImplants(PilotOptions options) {
+        return findImplants(options::booleanOption);
+    }
+
+    /**
+     * Finds the implants that show in a portrait. Others, such as artificial limbs, a pain shunt or an ear implant, are
+     * out of sight.
+     *
+     * @param hasImplant says whether someone has the implant with the given option name
+     *
+     * @return the kinds of implants to show
+     */
+    public static Set<PortraitImplantKind> findImplants(Predicate<String> hasImplant) {
+        Set<PortraitImplantKind> implants = EnumSet.noneOf(PortraitImplantKind.class);
+        if (hasImplant.test(OptionsConstants.MD_EI_IMPLANT)) {
+            implants.add(PortraitImplantKind.IMAGING);
+        }
+        if (hasImplant.test(OptionsConstants.MD_DERMAL_ARMOR)
+              || hasImplant.test(OptionsConstants.MD_DERMAL_CAMO_ARMOR)) {
+            implants.add(PortraitImplantKind.ARMOR);
+        }
+        if (hasImplant.test(OptionsConstants.MD_VDNI)
+              || hasImplant.test(OptionsConstants.MD_BVDNI)
+              || hasImplant.test(OptionsConstants.MD_PROTO_DNI)) {
+            implants.add(PortraitImplantKind.SOCKETS);
+        }
+        // a multi-modal implant does what the single ones do, so it takes their place
+        if (hasImplant.test(OptionsConstants.MD_MM_IMPLANTS)
+              || hasImplant.test(OptionsConstants.MD_ENH_MM_IMPLANTS)) {
+            implants.add(PortraitImplantKind.MASK);
+        } else if (hasImplant.test(OptionsConstants.MD_CYBER_IMP_VISUAL)
+              || hasImplant.test(OptionsConstants.MD_CYBER_IMP_LASER)
+              || hasImplant.test(OptionsConstants.MD_CYBER_IMP_TELE)) {
+            implants.add(PortraitImplantKind.EYE);
+        }
+        return implants;
     }
 
     /**

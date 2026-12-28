@@ -34,13 +34,20 @@ package megamek.common.icons.portrait;
 
 /** The parts of a portrait that are chosen, or kept while randomizing, as one. */
 public enum PortraitSection {
-    /** The head and its eye color. */
+    /** The head, its eye color and its freckles. */
     FACE,
     /** The hairstyle and hair color. */
     HAIR,
     /** The beard, the moustache and their shade. */
     FACIAL_HAIR,
     GLASSES,
+    HAT,
+    /** The scar or healed burn. */
+    SCAR,
+    /** The tattoo and its color. */
+    TATTOO,
+    /** All implants together. */
+    IMPLANT,
     UNIFORM,
     BACKGROUND
 }

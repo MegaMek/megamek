@@ -56,6 +56,14 @@ import megamek.common.icons.portrait.PortraitPartCatalog.Uniform;
 public final class PortraitRandomizer {
     /** How far a head's features may be from the name's before it becomes unlikely. */
     private static final double ANCESTRY_SPREAD = 0.4;
+    /** The usual color of Enhanced Imaging lines. The others are only chosen by hand. */
+    private static final PortraitImplant USUAL_IMAGING = PortraitImplant.IMAGING_GREEN;
+
+    /** The colors people are born with, the darkest first. A darker one shows more often in a child. */
+    private static final List<PortraitHairColor> HAIR_DARKER_FIRST = List.of(PortraitHairColor.BLACK,
+          PortraitHairColor.BROWN, PortraitHairColor.LIGHT_BROWN, PortraitHairColor.RED, PortraitHairColor.BLONDE);
+    private static final List<PortraitEyeColor> EYES_DARKER_FIRST = List.of(PortraitEyeColor.BROWN,
+          PortraitEyeColor.HAZEL, PortraitEyeColor.GREEN, PortraitEyeColor.BLUE, PortraitEyeColor.GREY);
 
     /** Someone whose age is not known gets one from these years, every year as likely as the next. */
     private static final int YOUNGEST_ROLLED = 20;
@@ -73,6 +81,18 @@ public final class PortraitRandomizer {
     /** How many of those still would a thousand years on, after better eye surgery. A choice, not a statistic. */
     private static final double GLASSES_STILL_WORN = 0.2;
 
+    /** The share of people with a scar or healed burn on their face, and with a tattoo there. */
+    private static final double SCAR_CHANCE = 0.04;
+    private static final double TATTOO_CHANCE = 0.03;
+    /** How often people with light skin have freckles that show. Red hair makes it likelier, darker skin rarer. */
+    private static final double FRECKLES_CHANCE = 0.10;
+    private static final double FRECKLES_RED_HAIR = 5;
+    private static final double FRECKLES_DARKER_SKIN = 0.25;
+    private static final double FRECKLES_IN_FAMILY = 4;
+    /** A head turned this many degrees no longer shows a mark on its left side, so none is rolled there. */
+    private static final int HIDES_LEFT_CHEEK = 11;
+    private static final String LEFT_SIDE = "-left";
+
     private final PortraitPartCatalog catalog;
     private final RandomGenerator random;
 
@@ -82,7 +102,7 @@ public final class PortraitRandomizer {
     }
 
     /**
-     * Rolls a new person.
+     * Rolls a new person. Nobody is given a hat, because those are only chosen by hand.
      *
      * @param subject what is known about the person
      *
@@ -92,24 +112,28 @@ public final class PortraitRandomizer {
         int years = (subject.age() == null) ? random.nextInt(YOUNGEST_ROLLED, OLDEST_ROLLED + 1)
               : subject.age();
         PortraitAge age = PortraitAge.fromYears(years);
-        Head head = rollHead(subject, age);
+        PortraitFamily family = PortraitFamily.of(subject.parents(), catalog, random);
+        Head head = rollHead(subject, age, family);
         PortraitRecipe person = new PortraitRecipe(head.name(),
               rollHairstyle(head),
-              rollHairColor(head),
-              rollEyeColor(head),
+              rollHairColor(head, family),
+              rollEyeColor(head, family),
               PortraitBeard.NONE,
               PortraitMoustache.NONE,
               random.nextBoolean(),
               rollUniform(subject.role()),
               rollBackground(subject.role()),
               rollGlasses(head, age),
-              years);
-        return withRandomFacialHair(person, head);
+              years,
+              PortraitMarks.NONE,
+              PortraitHat.NONE);
+        PortraitRecipe marked = withRandomFacialHair(person.withMarks(rollMarks(head, person, family)), head);
+        return fitImplants(marked, subject.implants());
     }
 
     /**
      * Rolls again, but keeps the locked sections. New hair, beards and glasses are rolled to suit a locked face. The
-     * age belongs to the face.
+     * age and the freckles belong to the face.
      *
      * @param subject what is known about the person
      * @param current the portrait as it is now
@@ -119,6 +143,7 @@ public final class PortraitRandomizer {
      */
     public PortraitRecipe reroll(PortraitSubject subject, PortraitRecipe current, Set<PortraitSection> locked) {
         PortraitRecipe fresh = roll(subject);
+        PortraitFamily family = PortraitFamily.of(subject.parents(), catalog, random);
         Head currentHead = catalog.findHead(current.head());
         boolean keepsFace = locked.contains(PortraitSection.FACE) && (currentHead != null);
         Head head = keepsFace ? currentHead : Objects.requireNonNull(catalog.findHead(fresh.head()));
@@ -130,9 +155,9 @@ public final class PortraitRandomizer {
               && (catalog.findHairstyle(current.hairstyle(), head.isFemale()) != null);
         boolean keepsFacialHair = locked.contains(PortraitSection.FACIAL_HAIR);
         PortraitRecipe facialHair = keepsFacialHair ? current : withRandomFacialHair(fresh, head);
-        return new PortraitRecipe(head.name(),
+        PortraitRecipe person = new PortraitRecipe(head.name(),
               keepsHair ? current.hairstyle() : rollHairstyle(head),
-              keepsHair ? current.hairColor() : rollHairColor(head),
+              keepsHair ? current.hairColor() : rollHairColor(head, family),
               keepsFace ? current.eyeColor() : fresh.eyeColor(),
               facialHair.beard(),
               facialHair.moustache(),
@@ -140,7 +165,97 @@ public final class PortraitRandomizer {
               locked.contains(PortraitSection.UNIFORM) ? current.uniform() : fresh.uniform(),
               locked.contains(PortraitSection.BACKGROUND) ? current.background() : fresh.background(),
               locked.contains(PortraitSection.GLASSES) ? current.glasses() : rollGlasses(head, ageGroup),
-              age);
+              age,
+              PortraitMarks.NONE,
+              locked.contains(PortraitSection.HAT) ? current.hat() : PortraitHat.NONE);
+        PortraitMarks marks = keepMarks(current.marks(), rollMarks(head, person, family), locked, keepsFace);
+        if (locked.contains(PortraitSection.IMPLANT)) {
+            return person.withMarks(marks.withImplants(current.marks().implants()));
+        }
+        PortraitRecipe fitted = fitImplants(person.withMarks(marks), subject.implants());
+        return locked.contains(PortraitSection.GLASSES) ? fitted.withGlasses(current.glasses()) : fitted;
+    }
+
+    private static PortraitMarks keepMarks(PortraitMarks current, PortraitMarks fresh, Set<PortraitSection> locked,
+          boolean keepsFace) {
+        PortraitMarks tattooed = locked.contains(PortraitSection.TATTOO) ? current : fresh;
+        return new PortraitMarks(locked.contains(PortraitSection.SCAR) ? current.scar() : fresh.scar(),
+              tattooed.tattoo(),
+              tattooed.ink(),
+              keepsFace ? current.freckles() : fresh.freckles());
+    }
+
+    /**
+     * Gives someone implants of the kinds they do not show yet, on the side of the face that shows best. A lens in
+     * place of an eye takes off their glasses.
+     *
+     * @param recipe the person as they are now
+     * @param kinds  the kinds of implants they have
+     *
+     * @return the same person with implants of at least those kinds
+     */
+    PortraitRecipe fitImplants(PortraitRecipe recipe, Set<PortraitImplantKind> kinds) {
+        PortraitImplants worn = recipe.marks().implants();
+        List<PortraitImplantKind> missing = new ArrayList<>();
+        for (PortraitImplantKind kind : PortraitImplantKind.values()) {
+            if (kinds.contains(kind) && !worn.hasKind(kind)) {
+                missing.add(kind);
+            }
+        }
+        if (missing.isEmpty()) {
+            return recipe;
+        }
+        boolean showsLeftCheek = showsLeftCheek(recipe);
+        boolean hasMask = worn.hasKind(PortraitImplantKind.MASK) || missing.contains(PortraitImplantKind.MASK);
+        boolean isMaskOnLeft = worn.has(PortraitImplant.MASK_LEFT)
+              || (!worn.has(PortraitImplant.MASK_RIGHT) && showsLeftCheek && random.nextBoolean());
+        PortraitImplants fitted = worn;
+        for (PortraitImplantKind kind : missing) {
+            if (kind == PortraitImplantKind.IMAGING) {
+                fitted = catalog.hasImplant(USUAL_IMAGING) ? fitted.with(USUAL_IMAGING) : fitted;
+                continue;
+            }
+            boolean isOnLeft;
+            if (kind == PortraitImplantKind.MASK) {
+                isOnLeft = isMaskOnLeft;
+            } else if (hasMask) {
+                // under the mask it would not be seen
+                isOnLeft = !isMaskOnLeft;
+            } else {
+                isOnLeft = showsLeftCheek && isBetterOnLeft(kind, recipe.marks().tattoo(), fitted);
+            }
+            PortraitImplant implant = findInstalledImplant(kind, isOnLeft);
+            fitted = (implant == null) ? fitted : fitted.with(implant);
+        }
+        PortraitRecipe person = recipe.withMarks(recipe.marks().withImplants(fitted));
+        boolean hasNewLens = fitted.replacesEye() && !worn.replacesEye();
+        return hasNewLens ? person.withGlasses(PortraitGlasses.NONE) : person;
+    }
+
+    /** Picks a side at random, unless the implant would land on a tattoo or on another implant there. */
+    private boolean isBetterOnLeft(PortraitImplantKind kind, PortraitTattoo tattoo, PortraitImplants fitted) {
+        boolean isLens = kind == PortraitImplantKind.EYE;
+        boolean isOnCheek = kind == PortraitImplantKind.ARMOR;
+        if (isLens && fitted.hasKind(PortraitImplantKind.ARMOR)) {
+            return fitted.has(PortraitImplant.ARMOR_RIGHT);
+        }
+        if (isOnCheek && fitted.hasKind(PortraitImplantKind.EYE)) {
+            return fitted.has(PortraitImplant.EYE_RIGHT);
+        }
+        if (isOnCheek && (tattoo != PortraitTattoo.NONE)) {
+            return !tattoo.name().endsWith("_LEFT");
+        }
+        return random.nextBoolean();
+    }
+
+    private @Nullable PortraitImplant findInstalledImplant(PortraitImplantKind kind, boolean isOnLeft) {
+        for (PortraitImplant implant : PortraitImplant.values()) {
+            boolean isOnThatSide = (implant.isOnLeft() == isOnLeft) || (kind == PortraitImplantKind.PALE_EYES);
+            if ((implant.kind() == kind) && isOnThatSide && catalog.hasImplant(implant)) {
+                return implant;
+            }
+        }
+        return null;
     }
 
     /**
@@ -155,7 +270,8 @@ public final class PortraitRandomizer {
         return recipe.withOutfit(rollUniform(role), rollBackground(role));
     }
 
-    private Head rollHead(PortraitSubject subject, PortraitAge age) {
+    private Head rollHead(PortraitSubject subject, PortraitAge age, @Nullable PortraitFamily family) {
+        PortraitAncestry ancestry = (family == null) ? subject.ancestry() : family.ancestry(subject.ancestry());
         List<Head> people = catalog.people();
         List<Head> choices = new ArrayList<>();
         Map<PortraitAge, Integer> headsPerAge = new EnumMap<>(PortraitAge.class);
@@ -168,12 +284,12 @@ public final class PortraitRandomizer {
             }
         }
         if (choices.isEmpty()) {
-            return pick(people, head -> ancestryFit(head.ancestry(), subject.ancestry()));
+            return pick(people, head -> ancestryFit(head.ancestry(), ancestry));
         }
         // the heads of one age group share the chance of that group, so adding heads does not change the mix of ages
         double[] shares = canAge ? sharesOfAgingHeads(age) : sharesOfFixedHeads(age);
         return pick(choices, head -> (shares[head.age().ordinal()] / headsPerAge.get(head.age()))
-              * ancestryFit(head.ancestry(), subject.ancestry()));
+              * ancestryFit(head.ancestry(), ancestry) * ((family == null) ? 1 : family.fitOf(head)));
     }
 
     /**
@@ -218,12 +334,32 @@ public final class PortraitRandomizer {
     }
 
     /** Rolls the color a person was born with; {@link PortraitAging} turns it grey as they get older. */
-    private PortraitHairColor rollHairColor(Head head) {
-        return rollColor(head, catalog::hairColorOdds, PortraitHairColor.values());
+    private PortraitHairColor rollHairColor(Head head, @Nullable PortraitFamily family) {
+        PortraitHairColor rolled = rollColor(head, catalog::hairColorOdds, PortraitHairColor.values());
+        if (family == null) {
+            return rolled;
+        }
+        PortraitHairColor inherited = family.inheritColor(PortraitRecipe::hairColor, rolled,
+              HAIR_DARKER_FIRST);
+        return isColorOf(head, catalog::hairColorOdds, inherited) ? inherited : rolled;
     }
 
-    private PortraitEyeColor rollEyeColor(Head head) {
-        return rollColor(head, catalog::eyeColorOdds, PortraitEyeColor.values());
+    private PortraitEyeColor rollEyeColor(Head head, @Nullable PortraitFamily family) {
+        PortraitEyeColor rolled = rollColor(head, catalog::eyeColorOdds, PortraitEyeColor.values());
+        if (family == null) {
+            return rolled;
+        }
+        PortraitEyeColor inherited = family.inheritColor(PortraitRecipe::eyeColor, rolled, EYES_DARKER_FIRST);
+        return isColorOf(head, catalog::eyeColorOdds, inherited) ? inherited : rolled;
+    }
+
+    /** Says whether people who look like this can have a color at all, so that nobody inherits one that looks wrong. */
+    private static boolean isColorOf(Head head, Function<String, double[]> oddsByRow, Enum<?> color) {
+        int column = color.ordinal();
+        double asianShare = Math.sqrt(head.ancestry().asian());
+        double[] ofSkin = oddsByRow.apply(head.skin().name().toLowerCase(Locale.ROOT));
+        double[] ofAsians = oddsByRow.apply(PortraitPartCatalog.ASIAN_ROW);
+        return (((1 - asianShare) * ofSkin[column]) + (asianShare * ofAsians[column])) > 0;
     }
 
     /**
@@ -238,8 +374,8 @@ public final class PortraitRandomizer {
     }
 
     /**
-     * Rolls a beard, a moustache or neither. The ones that suit the shape of the face come up more often. Women get
-     * neither.
+     * Rolls a beard, a moustache or neither. The ones that suit the shape of the face come up more often. Female
+     * faces get neither.
      */
     private PortraitRecipe withRandomFacialHair(PortraitRecipe person, Head head) {
         PortraitBeard[] beards = PortraitBeard.values();
@@ -279,6 +415,47 @@ public final class PortraitRandomizer {
             }
         }
         return pick(frames, glasses -> catalog.glassesOdds(glasses, head.shape()));
+    }
+
+    /** Rolls the scar, the tattoo and the freckles, each on its own, so that a few people have more than one. */
+    private PortraitMarks rollMarks(Head head, PortraitRecipe person, @Nullable PortraitFamily family) {
+        if (!catalog.hasMarks()) {
+            return PortraitMarks.NONE;
+        }
+        boolean showsLeftCheek = showsLeftCheek(person);
+        PortraitScar scar = rollMark(PortraitScar.values(), PortraitScar::part, SCAR_CHANCE, showsLeftCheek);
+        PortraitTattoo tattoo = rollMark(PortraitTattoo.values(), PortraitTattoo::part, TATTOO_CHANCE,
+              showsLeftCheek);
+        PortraitInk ink = (tattoo == PortraitTattoo.NONE) ? PortraitInk.BLACK
+              : pick(List.of(PortraitInk.values()), color -> (color == PortraitInk.BLACK) ? 6 : 1);
+        double frecklesChance = FRECKLES_CHANCE
+              * ((person.hairColor() == PortraitHairColor.RED) ? FRECKLES_RED_HAIR : 1)
+              * ((head.skin() == PortraitSkin.LIGHT) ? 1 : FRECKLES_DARKER_SKIN)
+              * (((family != null) && family.hasFreckles()) ? FRECKLES_IN_FAMILY : 1);
+        PortraitFreckles freckles = rollMark(PortraitFreckles.values(), PortraitFreckles::part, frecklesChance,
+              true);
+        return new PortraitMarks(scar, tattoo, ink, freckles);
+    }
+
+    private boolean showsLeftCheek(PortraitRecipe person) {
+        Uniform uniform = catalog.findUniform(person.uniform());
+        return (uniform == null) || (uniform.headTurn() < HIDES_LEFT_CHEEK);
+    }
+
+    /** Rolls whether someone has a kind of mark, and then which one. The first choice is to have none. */
+    private <T> T rollMark(T[] choices, Function<T, String> partOf, double chance, boolean showsLeftCheek) {
+        double[] odds = new double[choices.length];
+        double total = 0;
+        for (int i = 1; i < choices.length; i++) {
+            String part = partOf.apply(choices[i]);
+            boolean isHidden = !showsLeftCheek && part.endsWith(LEFT_SIDE);
+            odds[i] = isHidden ? 0 : catalog.markOdds(part);
+            total += odds[i];
+        }
+        if ((total == 0) || (random.nextDouble() >= chance)) {
+            return choices[0];
+        }
+        return choices[pickIndex(odds)];
     }
 
     private String rollUniform(@Nullable PortraitRole role) {

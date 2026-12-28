@@ -58,10 +58,12 @@ import megamek.codeUtilities.MathUtility;
  * @param glasses           the glasses
  * @param age               the person's age in years, which decides how old their face looks and how grey their hair is,
  *                          or {@code null} to show the head as it was made and the hair color as it was chosen
+ * @param marks             the scars, the tattoo, the freckles and the implants
+ * @param hat               the hat
  */
 public record PortraitRecipe(String head, String hairstyle, PortraitHairColor hairColor, PortraitEyeColor eyeColor,
       PortraitBeard beard, PortraitMoustache moustache, boolean lighterFacialHair, String uniform,
-      String background, PortraitGlasses glasses, @Nullable Integer age) {
+      String background, PortraitGlasses glasses, @Nullable Integer age, PortraitMarks marks, PortraitHat hat) {
 
     private static final String VERSION = "1";
     private static final String SEPARATOR = "_";
@@ -72,6 +74,17 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
     private static final int GLASSES_FIELD = 10;
     /** Left out of the code when no age is set, so that codes from before faces could age stay the same. */
     private static final int AGE_FIELD = 11;
+    /** This field and the ones after it are left out of the code for clear skin, for the same reason. */
+    private static final int SCAR_FIELD = 12;
+    private static final int TATTOO_FIELD = 13;
+    private static final int INK_FIELD = 14;
+    private static final int FRECKLES_FIELD = 15;
+    /** Left out of the code when there are no implants, so that codes from before there were any stay the same. */
+    private static final int IMPLANTS_FIELD = 16;
+    /** Left out of the code when no hat is worn, so that codes from before there were hats stay the same. */
+    private static final int HAT_FIELD = 17;
+    private static final String NO_AGE = "none";
+    private static final String NO_IMPLANTS = "none";
 
     /**
      * @return the code for this recipe, for example
@@ -89,6 +102,23 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
               lighterFacialHair ? LIGHTER : DARKER,
               uniform,
               background);
+        boolean hasHat = hat != PortraitHat.NONE;
+        if (hasHat || !marks.equals(PortraitMarks.NONE)) {
+            String marked = String.join(SEPARATOR,
+                  code,
+                  toCode(glasses),
+                  (age == null) ? NO_AGE : age.toString(),
+                  toCode(marks.scar()),
+                  toCode(marks.tattoo()),
+                  toCode(marks.ink()),
+                  toCode(marks.freckles()));
+            boolean hasImplants = !marks.implants().isEmpty();
+            if (hasHat) {
+                return String.join(SEPARATOR, marked, hasImplants ? marks.implants().toCode() : NO_IMPLANTS,
+                      toCode(hat));
+            }
+            return hasImplants ? (marked + SEPARATOR + marks.implants().toCode()) : marked;
+        }
         if (age != null) {
             return String.join(SEPARATOR, code, toCode(glasses), age.toString());
         }
@@ -119,14 +149,27 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
               LIGHTER.equals(fields[7]),
               fields[8],
               fields[9],
-              (fields.length > GLASSES_FIELD)
-                    ? fromCode(PortraitGlasses.class, fields[GLASSES_FIELD], PortraitGlasses.NONE)
-                    : PortraitGlasses.NONE,
-              (fields.length > AGE_FIELD) ? readAge(fields[AGE_FIELD]) : null);
+              readAdded(fields, GLASSES_FIELD, PortraitGlasses.class, PortraitGlasses.NONE),
+              (fields.length > AGE_FIELD) ? readAge(fields[AGE_FIELD]) : null,
+              new PortraitMarks(readAdded(fields, SCAR_FIELD, PortraitScar.class, PortraitScar.NONE),
+                    readAdded(fields, TATTOO_FIELD, PortraitTattoo.class, PortraitTattoo.NONE),
+                    readAdded(fields, INK_FIELD, PortraitInk.class, PortraitInk.BLACK),
+                    readAdded(fields, FRECKLES_FIELD, PortraitFreckles.class, PortraitFreckles.NONE),
+                    (fields.length > IMPLANTS_FIELD) ? PortraitImplants.parse(fields[IMPLANTS_FIELD])
+                          : PortraitImplants.NONE),
+              readAdded(fields, HAT_FIELD, PortraitHat.class, PortraitHat.NONE));
+    }
+
+    /** Reads a field that was added later, so that older codes end before it. */
+    private static <E extends Enum<E>> E readAdded(String[] fields, int field, Class<E> choices, E fallback) {
+        return (fields.length > field) ? fromCode(choices, fields[field], fallback) : fallback;
     }
 
     /** @return the age, or {@code null} if the text is not a number, which leaves the head as it was made */
     private static @Nullable Integer readAge(String text) {
+        if (NO_AGE.equals(text)) {
+            return null;
+        }
         int years = MathUtility.parseInt(text, -1);
         return (years < 0) ? null : years;
     }
@@ -139,7 +182,7 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
      */
     public PortraitRecipe withOutfit(String newUniform, String newBackground) {
         return new PortraitRecipe(head, hairstyle, hairColor, eyeColor, beard, moustache, lighterFacialHair,
-              newUniform, newBackground, glasses, age);
+              newUniform, newBackground, glasses, age, marks, hat);
     }
 
     /**
@@ -149,7 +192,7 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
      */
     public PortraitRecipe withHead(String newHead) {
         return new PortraitRecipe(newHead, hairstyle, hairColor, eyeColor, beard, moustache, lighterFacialHair, uniform,
-              background, glasses, age);
+              background, glasses, age, marks, hat);
     }
 
     /**
@@ -159,7 +202,7 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
      */
     public PortraitRecipe withHairstyle(String newHairstyle) {
         return new PortraitRecipe(head, newHairstyle, hairColor, eyeColor, beard, moustache, lighterFacialHair, uniform,
-              background, glasses, age);
+              background, glasses, age, marks, hat);
     }
 
     /**
@@ -170,7 +213,7 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
      */
     public PortraitRecipe withColors(PortraitHairColor newHairColor, PortraitEyeColor newEyeColor) {
         return new PortraitRecipe(head, hairstyle, newHairColor, newEyeColor, beard, moustache, lighterFacialHair,
-              uniform, background, glasses, age);
+              uniform, background, glasses, age, marks, hat);
     }
 
     /**
@@ -182,7 +225,7 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
      */
     public PortraitRecipe withFacialHair(PortraitBeard newBeard, PortraitMoustache newMoustache, boolean isLighter) {
         return new PortraitRecipe(head, hairstyle, hairColor, eyeColor, newBeard, newMoustache, isLighter, uniform,
-              background, glasses, age);
+              background, glasses, age, marks, hat);
     }
 
     /**
@@ -192,7 +235,7 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
      */
     public PortraitRecipe withGlasses(PortraitGlasses newGlasses) {
         return new PortraitRecipe(head, hairstyle, hairColor, eyeColor, beard, moustache, lighterFacialHair, uniform,
-              background, newGlasses, age);
+              background, newGlasses, age, marks, hat);
     }
 
     /**
@@ -202,7 +245,27 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
      */
     public PortraitRecipe withAge(@Nullable Integer newAge) {
         return new PortraitRecipe(head, hairstyle, hairColor, eyeColor, beard, moustache, lighterFacialHair, uniform,
-              background, glasses, newAge);
+              background, glasses, newAge, marks, hat);
+    }
+
+    /**
+     * @param newMarks the scars, the tattoo, the freckles and the implants to use
+     *
+     * @return the same person with other marks on their face
+     */
+    public PortraitRecipe withMarks(PortraitMarks newMarks) {
+        return new PortraitRecipe(head, hairstyle, hairColor, eyeColor, beard, moustache, lighterFacialHair, uniform,
+              background, glasses, age, newMarks, hat);
+    }
+
+    /**
+     * @param newHat the hat to put on, or {@link PortraitHat#NONE} to take it off
+     *
+     * @return the same person with another hat
+     */
+    public PortraitRecipe withHat(PortraitHat newHat) {
+        return new PortraitRecipe(head, hairstyle, hairColor, eyeColor, beard, moustache, lighterFacialHair, uniform,
+              background, glasses, age, marks, newHat);
     }
 
     private static String toCode(Enum<?> choice) {

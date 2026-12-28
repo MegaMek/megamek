@@ -69,7 +69,7 @@ import org.w3c.dom.Document;
 class BuiltPortraitsTest {
     private static final PortraitRecipe RECIPE = new PortraitRecipe("m-one", "crew", PortraitHairColor.BLACK,
           PortraitEyeColor.BLUE, PortraitBeard.SHORT, PortraitMoustache.NATURAL, true, "tanker", "road",
-          PortraitGlasses.NONE, null);
+          PortraitGlasses.NONE, null, PortraitMarks.NONE, PortraitHat.NONE);
 
     @TempDir
     Path directory;
@@ -140,6 +140,7 @@ class BuiltPortraitsTest {
         assertPictureDiffers("facial hair shade",
               withFacialHair(PortraitBeard.SHORT, PortraitMoustache.NATURAL, false));
         assertPictureDiffers("glasses", RECIPE.withGlasses(PortraitGlasses.ROUND));
+        assertPictureDiffers("hat", RECIPE.withHat(PortraitHat.BLACK_BERET));
         assertPictureDiffers("uniform", RECIPE.withOutfit("pilot", "road"));
         assertPictureDiffers("background", RECIPE.withOutfit("tanker", "hangar"));
     }
@@ -168,6 +169,36 @@ class BuiltPortraitsTest {
         assertNotEquals(without.getRGB(middle, 115), with.getRGB(middle, 115), "front over the hair");
         assertEquals(without.getRGB(besideTheFront, 115), with.getRGB(besideTheFront, 115), "arms under the hair");
         assertNotEquals(without.getRGB(besideTheFront, 142), with.getRGB(besideTheFront, 142), "arms over the face");
+    }
+
+    /** The sample beret reaches from row 50 to row 80, and its mask lets hair show below row 110 only. */
+    @Test
+    void noHairShowsAboveTheEdgeOfAHat() {
+        PortraitRecipe darkHaired = RECIPE.withOutfit("pilot", "hangar");
+        BufferedImage bare = BuiltPortraits.buildImage(darkHaired);
+        BufferedImage withHat = BuiltPortraits.buildImage(darkHaired.withHat(PortraitHat.BLACK_BERET));
+        BufferedImage inOtherColor = BuiltPortraits.buildImage(
+              darkHaired.withColors(PortraitHairColor.BLONDE, PortraitEyeColor.BLUE)
+                    .withHat(PortraitHat.BLACK_BERET));
+        assertNotNull(bare);
+        assertNotNull(withHat);
+        assertNotNull(inOtherColor);
+        assertNotEquals(bare.getRGB(128, 65), withHat.getRGB(128, 65), "the hat is drawn");
+        assertEquals(withHat.getRGB(128, 65), inOtherColor.getRGB(128, 65), "no hair above the hat");
+        assertNotEquals(bare.getRGB(128, 95), withHat.getRGB(128, 95), "the forehead is bare");
+        assertEquals(withHat.getRGB(128, 95), inOtherColor.getRGB(128, 95), "no hair on the forehead");
+        assertNotEquals(withHat.getRGB(128, 120), inOtherColor.getRGB(128, 120), "hair below the hat still shows");
+    }
+
+    /** The second man has no hat pictures, as when a face is newer than the installed hats. */
+    @Test
+    void aHatThatDoesNotFitAFaceIsLeftOut() {
+        PortraitRecipe other = RECIPE.withHead("m-two");
+        BufferedImage bare = BuiltPortraits.buildImage(other);
+        BufferedImage withHat = BuiltPortraits.buildImage(other.withHat(PortraitHat.BLACK_BERET));
+        assertNotNull(bare);
+        assertNotNull(withHat);
+        assertArrayEquals(pixelsOf(bare), pixelsOf(withHat));
     }
 
     @Test
@@ -218,7 +249,7 @@ class BuiltPortraitsTest {
     void missingPartsAreReplacedInsteadOfLosingThePicture() {
         PortraitRecipe unknownParts = new PortraitRecipe("f-later", "later", PortraitHairColor.RED,
               PortraitEyeColor.GREEN, PortraitBeard.NONE, PortraitMoustache.NONE, false, "later", "later",
-              PortraitGlasses.VISOR, 47);
+              PortraitGlasses.VISOR, 47, PortraitMarks.NONE, PortraitHat.KEPI);
         PortraitRecipe replaced = BuiltPortraits.getCatalog().withInstalledParts(unknownParts);
         assertEquals("f-one", replaced.head());
         assertEquals("bob", replaced.hairstyle());
@@ -226,8 +257,47 @@ class BuiltPortraitsTest {
         assertEquals("hangar", replaced.background());
         assertEquals(PortraitHairColor.RED, replaced.hairColor());
         assertEquals(PortraitGlasses.NONE, replaced.glasses());
+        assertEquals(PortraitHat.NONE, replaced.hat());
         assertEquals(47, replaced.age());
         assertNotNull(BuiltPortraits.getImage(unknownParts));
+    }
+
+    @Test
+    void marksShowOnTheFaceAndScarsThinTheHair() throws IOException {
+        SamplePortraitParts.addMarksTo(directory);
+        BuiltPortraits.useParts(directory.toFile());
+        PortraitRecipe person = RECIPE.withOutfit("pilot", "hangar").withFacialHair(PortraitBeard.NONE,
+              PortraitMoustache.NONE, false);
+        int[] skin = { 100, 190 };
+        int[] brow = { 128, 145 };
+        PortraitMarks marks = PortraitMarks.NONE;
+        int clearSkin = brightnessAt(person, skin);
+        int scarredSkin = brightnessAt(person.withMarks(marks.withScar(PortraitScar.NOSE)), skin);
+        assertTrue(scarredSkin < (clearSkin * 0.7), scarredSkin + " / " + clearSkin);
+        assertTrue(brightnessAt(person.withMarks(marks.withFreckles(PortraitFreckles.FEW)), skin) < clearSkin);
+        assertTrue(brightnessAt(person.withMarks(marks.withTattoo(PortraitTattoo.BARS_LEFT, PortraitInk.BLACK)),
+              skin) < clearSkin);
+        // both scars darken the skin the same, but only one of them leaves the eyebrow
+        assertNotEquals(brightnessAt(person.withMarks(marks.withScar(PortraitScar.NOSE)), brow),
+              brightnessAt(person.withMarks(marks.withScar(PortraitScar.CHEEK_LEFT)), brow));
+    }
+
+    private static int brightnessAt(PortraitRecipe recipe, int[] spot) {
+        BufferedImage image = BuiltPortraits.buildImage(recipe);
+        assertNotNull(image);
+        return (image.getRGB(spot[0], spot[1]) >> 8) & 0xFF;
+    }
+
+    @Test
+    void marksThatCannotBeShownDoNotLoseThePicture() throws IOException {
+        SamplePortraitParts.addMarksTo(directory);
+        BuiltPortraits.useParts(directory.toFile());
+        // this scar is not installed, and there is no face map for this head
+        assertEquals(PortraitMarks.NONE, BuiltPortraits.getCatalog().withInstalledParts(
+              RECIPE.withMarks(PortraitMarks.NONE.withScar(PortraitScar.BURN_SIDE_LEFT))).marks());
+        PortraitRecipe withoutMap = RECIPE.withHead("m-two");
+        assertArrayEquals(pixelsOf(BuiltPortraits.buildImage(withoutMap)), pixelsOf(BuiltPortraits.buildImage(
+              withoutMap.withMarks(PortraitMarks.NONE.withScar(PortraitScar.NOSE)))));
     }
 
     @Test
@@ -314,5 +384,50 @@ class BuiltPortraitsTest {
               .parse(new ByteArrayInputStream(text.toString().getBytes(StandardCharsets.UTF_8)));
         Portrait loaded = Portrait.parseFromXML(document.getDocumentElement());
         assertEquals(RECIPE, BuiltPortraits.getRecipe(loaded.getCategory(), loaded.getFilename()));
+    }
+
+    @Test
+    void implantsCoverTheSkinAndStopHair() throws IOException {
+        SamplePortraitParts.addMarksTo(directory);
+        BuiltPortraits.useParts(directory.toFile());
+        PortraitRecipe person = RECIPE.withOutfit("pilot", "hangar").withFacialHair(PortraitBeard.NONE,
+              PortraitMoustache.NONE, false);
+        int[] skin = { 100, 190 };
+        int clearSkin = brightnessAt(person, skin);
+        PortraitImplants armor = PortraitImplants.NONE.with(PortraitImplant.ARMOR_LEFT);
+        PortraitRecipe armored = person.withMarks(PortraitMarks.NONE.withImplants(armor));
+        assertTrue(brightnessAt(armored, skin) < (clearSkin * 0.5));
+        // the metal hides the eyebrow, so the color of the hair no longer matters there
+        int[] brow = { 128, 145 };
+        PortraitRecipe armoredBlonde = armored.withColors(PortraitHairColor.BLONDE, armored.eyeColor());
+        PortraitRecipe armoredBlack = armored.withColors(PortraitHairColor.BLACK, armored.eyeColor());
+        assertEquals(brightnessAt(armoredBlack, brow), brightnessAt(armoredBlonde, brow));
+    }
+
+    @Test
+    void onlyImplantsThatChangedAreAddedOrTakenAway() throws IOException {
+        SamplePortraitParts.addMarksTo(directory);
+        BuiltPortraits.useParts(directory.toFile());
+        PortraitImplants pale = PortraitImplants.NONE.with(PortraitImplant.PALE_EYES);
+        PortraitRecipe person = RECIPE.withGlasses(PortraitGlasses.ROUND).withMarks(PortraitMarks.NONE.withImplants(pale));
+        Portrait before = BuiltPortraits.toPortrait(person);
+        Set<PortraitImplantKind> none = Set.of();
+        Set<PortraitImplantKind> eye = Set.of(PortraitImplantKind.EYE);
+
+        Portrait withLens = BuiltPortraits.changeImplants(before, none, eye);
+        PortraitRecipe changed = PortraitRecipe.parse(withLens.getFilename());
+        assertNotNull(changed);
+        assertEquals(PortraitGlasses.NONE, changed.glasses());
+        assertTrue(changed.marks().implants().hasKind(PortraitImplantKind.EYE));
+        assertTrue(changed.marks().implants().hasKind(PortraitImplantKind.PALE_EYES));
+        assertEquals(changed.withGlasses(PortraitGlasses.ROUND).withMarks(person.marks()), person);
+
+        PortraitRecipe removed = PortraitRecipe.parse(
+              BuiltPortraits.changeImplants(withLens, eye, none).getFilename());
+        assertNotNull(removed);
+        assertEquals(pale, removed.marks().implants());
+        assertSame(before, BuiltPortraits.changeImplants(before, eye, eye));
+        Portrait picture = new Portrait("Male/MekWarrior/", "MW_M_1.png");
+        assertSame(picture, BuiltPortraits.changeImplants(picture, none, eye));
     }
 }

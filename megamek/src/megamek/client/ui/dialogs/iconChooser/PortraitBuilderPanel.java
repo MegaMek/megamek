@@ -34,7 +34,6 @@ package megamek.client.ui.dialogs.iconChooser;
 
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
-import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
@@ -51,30 +50,26 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
-import java.util.ResourceBundle;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import javax.imageio.ImageIO;
-import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
-import javax.swing.JDialog;
 import javax.swing.JFileChooser;
-import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSlider;
+import javax.swing.SwingUtilities;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
 import jakarta.annotation.Nullable;
-import megamek.MegaMek;
-import megamek.client.ui.dialogs.buttonDialogs.AbstractButtonDialog;
+import megamek.client.ui.Messages;
 import megamek.client.ui.hud.Hud;
 import megamek.client.ui.hud.HudButton;
 import megamek.client.ui.hud.HudCheckBox;
@@ -86,8 +81,15 @@ import megamek.common.icons.portrait.BuiltPortraits;
 import megamek.common.icons.portrait.PortraitAge;
 import megamek.common.icons.portrait.PortraitBeard;
 import megamek.common.icons.portrait.PortraitEyeColor;
+import megamek.common.icons.portrait.PortraitFreckles;
 import megamek.common.icons.portrait.PortraitGlasses;
 import megamek.common.icons.portrait.PortraitHairColor;
+import megamek.common.icons.portrait.PortraitHat;
+import megamek.common.icons.portrait.PortraitImplant;
+import megamek.common.icons.portrait.PortraitImplantKind;
+import megamek.common.icons.portrait.PortraitImplants;
+import megamek.common.icons.portrait.PortraitInk;
+import megamek.common.icons.portrait.PortraitMarks;
 import megamek.common.icons.portrait.PortraitMoustache;
 import megamek.common.icons.portrait.PortraitPartCatalog;
 import megamek.common.icons.portrait.PortraitPartCatalog.Background;
@@ -97,38 +99,37 @@ import megamek.common.icons.portrait.PortraitPartCatalog.Uniform;
 import megamek.common.icons.portrait.PortraitRandomizer;
 import megamek.common.icons.portrait.PortraitRecipe;
 import megamek.common.icons.portrait.PortraitRole;
+import megamek.common.icons.portrait.PortraitScar;
 import megamek.common.icons.portrait.PortraitSection;
 import megamek.common.icons.portrait.PortraitSubject;
+import megamek.common.icons.portrait.PortraitTattoo;
 import megamek.logging.MMLogger;
 
 /**
- * Lets the player put a portrait together from parts: face, hair, facial hair, glasses, uniform and background. A
+ * Lets the player put a portrait together from parts: face, hair, facial hair, glasses, hat, uniform and background. A
  * large preview sits beside one page per part, and each page shows the person with every choice for that part.
  */
-public class PortraitBuilderDialog extends AbstractButtonDialog {
-    private static final MMLogger LOGGER = MMLogger.create(PortraitBuilderDialog.class);
+class PortraitBuilderPanel extends JPanel {
+    private static final MMLogger LOGGER = MMLogger.create(PortraitBuilderPanel.class);
 
     private static final int PREVIEW_WIDTH = 256;
     private static final int PREVIEW_HEIGHT = 320;
-    private static final int MARGIN = 16;
     private static final int GAP = 12;
     private static final int BUTTON_GAP = 8;
-    private static final int DEFAULT_WIDTH = 980;
-    private static final int DEFAULT_HEIGHT = 680;
-    private static final int MINIMUM_WIDTH = 860;
-    private static final int MINIMUM_HEIGHT = 540;
     private static final int YOUNGEST = 18;
     private static final int OLDEST = 80;
 
     private final transient PortraitPartCatalog catalog = BuiltPortraits.getCatalog();
     private final transient PortraitRandomizer randomizer = new PortraitRandomizer(catalog, new Random());
     private transient PortraitRecipe recipe;
-    /** The real age of the person the portrait is for, or {@code null} if they have none and the player picks one. */
-    private final @Nullable Integer personAge;
+    /** What is known about the person the portrait is for. */
+    private final transient PortraitSubject subject;
+    private final boolean isAgeFixed;
+    private final boolean hasOnlyOwnImplants;
     private boolean isUpdatingControls = false;
 
     private final PreviewPicture preview = new PreviewPicture();
-    private final JLabel summary = new JLabel();
+    private transient Runnable summaryListener = () -> {};
     private final CardLayout pageLayout = new CardLayout();
     private final JPanel pages = Hud.transparentPanel(pageLayout);
     private PortraitSection currentPage = PortraitSection.FACE;
@@ -140,55 +141,70 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
     private JSlider sldAge;
     private final JLabel ageLabel = Hud.caption("");
     private JComboBox<PortraitEyeColor> choEyeColor;
+    private JComboBox<PortraitFreckles> choFreckles;
     private JComboBox<PortraitHairColor> choHairColor;
     private JComboBox<PortraitBeard> choBeard;
     private JComboBox<PortraitMoustache> choMoustache;
     private HudSegmentedControl<Boolean> choFacialHairShade;
+    private JComboBox<PortraitInk> choInk;
     private JComboBox<PortraitRole> choUniformRole;
     private JComboBox<PortraitRole> choBackgroundRole;
 
     /**
-     * @param parent    the dialog this one belongs to
-     * @param frame     the frame this dialog belongs to
-     * @param original  the portrait to change; if it is not a built one, or {@code null}, a random face is shown
-     * @param personAge the real age of the person in years, which the portrait then always shows, or {@code null} if
-     *                  the player can choose an age because the person has none
+     * @param original   the portrait to change; if it is not a built one, or {@code null}, a face is rolled
+     * @param subject    what is known about the person, which a rolled face suits, or {@code null} for anyone
+     * @param isAgeFixed {@code true} if the portrait always shows the subject's age, {@code false} if the player can
+     *                   choose another one
+     * @param hasOnlyOwnImplants {@code true} if a built portrait can only show the kinds of implants the subject has,
+     *                           {@code false} if the player can choose any
      */
-    public PortraitBuilderDialog(JDialog parent, @Nullable JFrame frame, @Nullable Portrait original,
-          @Nullable Integer personAge) {
-        super(parent, frame, true,
-              ResourceBundle.getBundle("megamek.client.messages", MegaMek.getMMOptions().getLocale()),
-              "PortraitBuilderDialog", "PortraitBuilderDialog.title");
-        this.personAge = personAge;
+    PortraitBuilderPanel(@Nullable Portrait original, @Nullable PortraitSubject subject, boolean isAgeFixed,
+          boolean hasOnlyOwnImplants) {
+        super(new BorderLayout());
+        this.subject = (subject == null) ? new PortraitSubject(new Random().nextBoolean(), null, null, null) : subject;
+        this.isAgeFixed = isAgeFixed && (this.subject.age() != null);
+        this.hasOnlyOwnImplants = hasOnlyOwnImplants;
         PortraitRecipe originalRecipe = (original == null) ? null
               : BuiltPortraits.getRecipe(original.getCategory(), original.getFilename());
-        recipe = (originalRecipe == null)
-              ? randomizer.roll(new PortraitSubject(new Random().nextBoolean(), personAge, null, null))
-              : catalog.withInstalledParts(originalRecipe);
-        if (personAge != null) {
-            recipe = recipe.withAge(personAge);
+        recipe = (originalRecipe == null) ? randomizer.roll(this.subject) : catalog.withInstalledParts(originalRecipe);
+        if (this.isAgeFixed) {
+            recipe = recipe.withAge(this.subject.age());
         }
-        initialize();
+        takeOffForeignImplants();
+        LOGGER.debug("[PortraitBuilder] Opens with {} face; the age {}",
+              (originalRecipe == null) ? "a new" : "the person's own", this.isAgeFixed ? "is fixed" : "can be changed");
+        layOut();
         showRecipe();
+    }
+
+    /**
+     * @param listener told when the line from {@link #getSummary()} may have changed
+     */
+    void setSummaryListener(Runnable listener) {
+        summaryListener = listener;
     }
 
     /**
      * @return the portrait as it is shown now
      */
-    public Portrait getPortrait() {
+    Portrait getPortrait() {
         return BuiltPortraits.toPortrait(recipe);
     }
 
     // region Layout
-    @Override
-    protected Container createCenterPane() {
+    private void layOut() {
         createControls();
 
-        addPage(PortraitSection.FACE, field("sex", choSex), field("eyeColor", choEyeColor), createAgeField());
+        addPage(PortraitSection.FACE, field("sex", choSex), field("eyeColor", choEyeColor),
+              field("freckles", choFreckles), createAgeField());
         addPage(PortraitSection.HAIR, field("hairColor", choHairColor));
         addPage(PortraitSection.FACIAL_HAIR, field("beard", choBeard), field("moustache", choMoustache),
               field("facialHairShade", choFacialHairShade));
         addPage(PortraitSection.GLASSES);
+        addPage(PortraitSection.HAT);
+        addPage(PortraitSection.SCAR);
+        addPage(PortraitSection.TATTOO, field("ink", choInk));
+        addPage(PortraitSection.IMPLANT, Hud.caption(implantHint()));
         addPage(PortraitSection.UNIFORM, field("role", choUniformRole));
         addPage(PortraitSection.BACKGROUND, field("role", choBackgroundRole));
 
@@ -196,23 +212,29 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
               this::showPage);
         pageSelector.setName("pageSelector");
         pageSelector.setSegmentEnabled(PortraitSection.GLASSES, catalog.hasGlasses());
+        pageSelector.setSegmentEnabled(PortraitSection.HAT, catalog.hasHats());
+        pageSelector.setSegmentEnabled(PortraitSection.SCAR, catalog.hasMarks());
+        pageSelector.setSegmentEnabled(PortraitSection.TATTOO, catalog.hasMarks());
+        pageSelector.setSegmentEnabled(PortraitSection.IMPLANT, catalog.hasImplants());
+        choFreckles.setEnabled(catalog.hasMarks());
         pageSelector.setSelected(currentPage);
 
         int gap = UIUtil.scaleForGUI(GAP);
-        JPanel body = new JPanel(new BorderLayout(gap, 0));
-        body.setBackground(HudStyle.GROUND);
-        int margin = UIUtil.scaleForGUI(MARGIN);
-        body.setBorder(BorderFactory.createEmptyBorder(gap, margin, margin, margin));
+        JPanel body = Hud.transparentPanel(new BorderLayout(gap, 0));
         body.add(createPreviewPanel(), BorderLayout.LINE_START);
         body.add(pages, BorderLayout.CENTER);
 
-        JPanel panel = new JPanel(new BorderLayout());
-        panel.add(Hud.commandBar(text("eyebrow"), text("title"), text("subtitle"), pageSelector),
-              BorderLayout.NORTH);
-        panel.add(body, BorderLayout.CENTER);
-        panel.setPreferredSize(Hud.sizeWithinScreen(this, DEFAULT_WIDTH, DEFAULT_HEIGHT));
-        setMinimumSize(Hud.sizeWithinScreen(this, MINIMUM_WIDTH, MINIMUM_HEIGHT));
-        return panel;
+        setBackground(HudStyle.GROUND);
+        ((BorderLayout) getLayout()).setVgap(gap);
+        add(pageSelector, BorderLayout.NORTH);
+        add(body, BorderLayout.CENTER);
+    }
+
+    private String implantHint() {
+        if (!hasOnlyOwnImplants) {
+            return text("implantHint.any");
+        }
+        return text(subject.implants().isEmpty() ? "implantHint.none" : "implantHint.own");
     }
 
     private JComponent createPreviewPanel() {
@@ -270,9 +292,14 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
     }
 
     private void createControls() {
-        choSex = createSegments("sex", isFemale -> text(isFemale ? "women" : "men"), this::changeSex);
+        choSex = createSegments("sex", isFemale -> text(isFemale ? "female" : "male"), this::changeSex);
         choEyeColor = createChoice("eyeColor", List.of(PortraitEyeColor.values()),
               color -> text("eyeColor." + color.name()), color -> changeColors(recipe.hairColor(), color));
+        choFreckles = createChoice("freckles", List.of(PortraitFreckles.values()),
+              freckles -> text("freckles." + freckles.name()),
+              freckles -> changeMarks(recipe.marks().withFreckles(freckles)));
+        choInk = createChoice("ink", List.of(PortraitInk.values()), ink -> text("ink." + ink.name()),
+              ink -> changeMarks(recipe.marks().withTattoo(recipe.marks().tattoo(), ink)));
         choHairColor = createChoice("hairColor", List.of(PortraitHairColor.values()),
               color -> text("hairColor." + color.name()), color -> changeColors(color, recipe.eyeColor()));
         choBeard = createChoice("beard", List.of(PortraitBeard.values()),
@@ -291,8 +318,8 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
         sldAge = new JSlider(YOUNGEST, OLDEST);
         sldAge.setName("age");
         sldAge.setOpaque(false);
-        sldAge.setEnabled(personAge == null);
-        sldAge.setToolTipText(text((personAge == null) ? "age.toolTipText" : "age.fixed.toolTipText"));
+        sldAge.setEnabled(!isAgeFixed);
+        sldAge.setToolTipText(text(isAgeFixed ? "age.fixed.toolTipText" : "age.toolTipText"));
         sldAge.addChangeListener(event -> changeAge(sldAge.getValue(), sldAge.getValueIsAdjusting()));
 
         ageLabel.setLabelFor(sldAge);
@@ -356,13 +383,16 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
             controlRow.add(Box.createHorizontalStrut(gap));
         }
         HudCheckBox lockBox = new HudCheckBox(text("lock.text"), text("lock.toolTipText"));
-        lockBox.addActionListener(event -> updateSummary());
+        lockBox.addActionListener(event -> summaryListener.run());
         lockBoxes.put(section, lockBox);
         JPanel controlPanel = Hud.transparentPanel(new BorderLayout());
         controlPanel.add(controlRow, BorderLayout.CENTER);
         controlPanel.add(lockBox, BorderLayout.LINE_END);
 
-        PortraitOptionList optionList = new PortraitOptionList(section.name(), this::changeRecipe);
+        // each click on an implant changes what the next click does, so that page is drawn again
+        Consumer<PortraitRecipe> onChosen = (section == PortraitSection.IMPLANT)
+              ? newRecipe -> SwingUtilities.invokeLater(() -> changeImplants(newRecipe)) : this::changeRecipe;
+        PortraitOptionList optionList = new PortraitOptionList(section.name(), onChosen);
         optionLists.put(section, optionList);
         JScrollPane scrollPane = new JScrollPane(optionList);
         Hud.styleScrollPane(scrollPane);
@@ -380,23 +410,15 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
         refreshOptions();
     }
 
-    @Override
-    protected JPanel createButtonPanel() {
-        updateSummary();
-        return Hud.footer(summary,
-              new HudButton("cancelButton", resources.getString("Cancel.text"),
-                    resources.getString("Cancel.toolTipText"), false, this::cancelActionPerformed),
-              new HudButton("okButton", text("use.text"), text("use.toolTipText"), true,
-                    this::okButtonActionPerformed));
-    }
-
-    /** Says in the footer which pages Randomize leaves alone, since only one page's tick box is in view. */
-    private void updateSummary() {
+    /**
+     * @return a line that says which pages Randomize leaves alone, since only one page's tick box is in view
+     */
+    String getSummary() {
         List<String> kept = new ArrayList<>();
         for (PortraitSection section : keptSections()) {
             kept.add(pageLabel(section));
         }
-        summary.setText(kept.isEmpty() ? text("nothingKept") : (text("kept") + " " + String.join(", ", kept)));
+        return kept.isEmpty() ? text("nothingKept") : (text("kept") + " " + String.join(", ", kept));
     }
 
     private Set<PortraitSection> keptSections() {
@@ -410,7 +432,7 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
     }
 
     private String text(String key) {
-        return resources.getString("PortraitBuilderDialog." + key);
+        return Messages.getString("PortraitBuilder." + key);
     }
     // endregion Layout
 
@@ -437,6 +459,8 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
         boolean isFemale = isFemale();
         choSex.setSelected(isFemale);
         choEyeColor.setSelectedItem(recipe.eyeColor());
+        choFreckles.setSelectedItem(recipe.marks().freckles());
+        choInk.setSelectedItem(recipe.marks().ink());
         choHairColor.setSelectedItem(recipe.hairColor());
         int age = shownAge();
         sldAge.setValue(age);
@@ -489,8 +513,10 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
 
     private void changeSex(boolean isFemale) {
         if (isFemale != isFemale()) {
-            Set<PortraitSection> kept = EnumSet.of(PortraitSection.UNIFORM, PortraitSection.BACKGROUND);
-            recipe = randomizer.reroll(new PortraitSubject(isFemale, shownAge(), null, null), recipe, kept);
+            Set<PortraitSection> kept = EnumSet.of(PortraitSection.HAT, PortraitSection.IMPLANT,
+                  PortraitSection.UNIFORM, PortraitSection.BACKGROUND);
+            recipe = randomizer.reroll(new PortraitSubject(isFemale, shownAge(), null, null)
+                  .withParents(subject.parents()), recipe, kept);
             showRecipe();
         }
     }
@@ -505,8 +531,37 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
         showRecipe();
     }
 
+    private void changeMarks(PortraitMarks marks) {
+        recipe = recipe.withMarks(marks);
+        showRecipe();
+    }
+
+    private boolean canShow(PortraitImplantKind kind) {
+        return !hasOnlyOwnImplants || subject.implants().contains(kind);
+    }
+
+    /** Takes off implants the person does not have, for example when they were given someone else's portrait. */
+    private void takeOffForeignImplants() {
+        PortraitImplants implants = recipe.marks().implants();
+        for (PortraitImplantKind kind : PortraitImplantKind.values()) {
+            if (!canShow(kind)) {
+                implants = implants.withoutKind(kind);
+            }
+        }
+        recipe = recipe.withMarks(recipe.marks().withImplants(implants));
+    }
+
+    private void changeImplants(PortraitRecipe newRecipe) {
+        recipe = newRecipe;
+        showRecipe();
+    }
+
     private void randomize() {
-        recipe = randomizer.reroll(new PortraitSubject(isFemale(), personAge, uniformRole(), null), recipe, keptSections());
+        PortraitRole role = (uniformRole() == null) ? subject.role() : uniformRole();
+        Integer age = isAgeFixed ? subject.age() : null;
+        recipe = randomizer.reroll(new PortraitSubject(isFemale(), age, role, null, subject.implants(),
+              subject.parents()), recipe,
+              keptSections());
         showRecipe();
     }
 
@@ -528,6 +583,10 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
             case HAIR -> hairOptions();
             case FACIAL_HAIR -> facialHairOptions();
             case GLASSES -> glassesOptions();
+            case HAT -> hatOptions();
+            case SCAR -> scarOptions();
+            case TATTOO -> tattooOptions();
+            case IMPLANT -> implantOptions();
             case UNIFORM -> uniformOptions();
             case BACKGROUND -> backgroundOptions();
         };
@@ -581,6 +640,60 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
             if (catalog.hasGlasses(glasses)) {
                 options.add(new PortraitOptionList.Option(recipe.withGlasses(glasses),
                       text("glasses." + glasses.name())));
+            }
+        }
+        return options;
+    }
+
+    private List<PortraitOptionList.Option> hatOptions() {
+        List<PortraitOptionList.Option> options = new ArrayList<>();
+        for (PortraitHat hat : PortraitHat.values()) {
+            if (catalog.hasHat(hat)) {
+                options.add(new PortraitOptionList.Option(recipe.withHat(hat), text("hat." + hat.name())));
+            }
+        }
+        return options;
+    }
+
+    private List<PortraitOptionList.Option> scarOptions() {
+        List<PortraitOptionList.Option> options = new ArrayList<>();
+        for (PortraitScar scar : PortraitScar.values()) {
+            if (catalog.hasScar(scar)) {
+                options.add(new PortraitOptionList.Option(recipe.withMarks(recipe.marks().withScar(scar)),
+                      text("scar." + scar.name())));
+            }
+        }
+        return options;
+    }
+
+    private List<PortraitOptionList.Option> tattooOptions() {
+        PortraitMarks marks = recipe.marks();
+        List<PortraitOptionList.Option> options = new ArrayList<>();
+        for (PortraitTattoo tattoo : PortraitTattoo.values()) {
+            if (catalog.hasTattoo(tattoo)) {
+                options.add(new PortraitOptionList.Option(recipe.withMarks(marks.withTattoo(tattoo, marks.ink())),
+                      text("tattoo." + tattoo.name())));
+            }
+        }
+        return options;
+    }
+
+    /** Offers every implant on top of the ones that are there. A click on one that is there takes it away again. */
+    private List<PortraitOptionList.Option> implantOptions() {
+        PortraitMarks marks = recipe.marks();
+        PortraitImplants worn = marks.implants();
+        List<PortraitOptionList.Option> options = new ArrayList<>();
+        options.add(new PortraitOptionList.Option(recipe.withMarks(marks.withImplants(PortraitImplants.NONE)),
+              text("implant.NONE")));
+        for (PortraitImplant implant : PortraitImplant.values()) {
+            if (catalog.hasImplant(implant) && canShow(implant.kind())) {
+                boolean isWorn = worn.has(implant);
+                // someone who has an implant once can have it on the other side instead, but not twice
+                PortraitImplants others = (hasOnlyOwnImplants && !isWorn) ? worn.withoutKind(implant.kind()) : worn;
+                PortraitRecipe with = recipe.withMarks(marks.withImplants(others.with(implant)));
+                PortraitRecipe without = recipe.withMarks(marks.withImplants(worn.without(implant)));
+                options.add(new PortraitOptionList.Option(with, text("implant." + implant.name()),
+                      isWorn ? without : with, isWorn));
             }
         }
         return options;
@@ -640,10 +753,8 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
         }
     }
 
-    @Override
-    public void setVisible(boolean isVisible) {
-        super.setVisible(isVisible);
-        // showing a modal dialog only returns once it is closed
+    /** Stops building the small pictures, for when the window closes. */
+    void stopDrawing() {
         for (PortraitOptionList optionList : optionLists.values()) {
             optionList.stopDrawing();
         }

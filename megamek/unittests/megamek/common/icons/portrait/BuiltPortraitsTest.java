@@ -50,7 +50,9 @@ import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -67,7 +69,7 @@ import org.w3c.dom.Document;
 class BuiltPortraitsTest {
     private static final PortraitRecipe RECIPE = new PortraitRecipe("m-one", "crew", PortraitHairColor.BLACK,
           PortraitEyeColor.BLUE, PortraitBeard.SHORT, PortraitMoustache.NATURAL, true, "tanker", "road",
-          PortraitGlasses.NONE);
+          PortraitGlasses.NONE, null);
 
     @TempDir
     Path directory;
@@ -216,7 +218,7 @@ class BuiltPortraitsTest {
     void missingPartsAreReplacedInsteadOfLosingThePicture() {
         PortraitRecipe unknownParts = new PortraitRecipe("f-later", "later", PortraitHairColor.RED,
               PortraitEyeColor.GREEN, PortraitBeard.NONE, PortraitMoustache.NONE, false, "later", "later",
-              PortraitGlasses.VISOR);
+              PortraitGlasses.VISOR, 47);
         PortraitRecipe replaced = BuiltPortraits.getCatalog().withInstalledParts(unknownParts);
         assertEquals("f-one", replaced.head());
         assertEquals("bob", replaced.hairstyle());
@@ -224,7 +226,68 @@ class BuiltPortraitsTest {
         assertEquals("hangar", replaced.background());
         assertEquals(PortraitHairColor.RED, replaced.hairColor());
         assertEquals(PortraitGlasses.NONE, replaced.glasses());
+        assertEquals(47, replaced.age());
         assertNotNull(BuiltPortraits.getImage(unknownParts));
+    }
+
+    @Test
+    void agingChangesOnlyTheAge() {
+        Portrait before = BuiltPortraits.toPortrait(RECIPE);
+        Portrait after = BuiltPortraits.ageTo(before, 47);
+        assertEquals(RECIPE.withAge(47), BuiltPortraits.getRecipe(after.getCategory(), after.getFilename()));
+        assertSame(after, BuiltPortraits.ageTo(after, 47));
+
+        Portrait picture = new Portrait("Male/MekWarrior/", "MW_M_1.png");
+        assertSame(picture, BuiltPortraits.ageTo(picture, 47));
+    }
+
+    /** The older face here is much darker, so its share shows in the brightness of a cheek. */
+    @Test
+    void faceMovesTowardsItsOlderVersionYearByYear() throws IOException {
+        SamplePortraitParts.addOlderManTo(directory, 0xFF402010);
+        BuiltPortraits.useParts(directory.toFile());
+        PortraitRecipe shaven = RECIPE.withFacialHair(PortraitBeard.NONE, PortraitMoustache.NONE, false);
+
+        int asMade = cheekBrightness(shaven);
+        assertEquals(asMade, cheekBrightness(shaven.withAge(20)));
+        assertEquals(asMade, cheekBrightness(shaven.withAge(35)));
+        int previous = asMade;
+        for (int age = 40; age <= 70; age += 5) {
+            int brightness = cheekBrightness(shaven.withAge(age));
+            assertTrue(brightness < previous, "at " + age + ": " + brightness + ", before: " + previous);
+            previous = brightness;
+        }
+        assertEquals(previous, cheekBrightness(shaven.withAge(95)));
+    }
+
+    private static int cheekBrightness(PortraitRecipe recipe) {
+        BufferedImage image = BuiltPortraits.getImage(recipe);
+        assertNotNull(image);
+        int pixel = image.getRGB(100, 190);
+        return ((pixel >> 16) & 0xFF) + ((pixel >> 8) & 0xFF) + (pixel & 0xFF);
+    }
+
+    @Test
+    void hairTurnsGreyGraduallyAndNotForEveryoneAtOnce() {
+        Set<Integer> firstGreyAges = new HashSet<>();
+        for (PortraitHairColor hairColor : PortraitHairColor.values()) {
+            for (PortraitEyeColor eyeColor : PortraitEyeColor.values()) {
+                PortraitRecipe person = RECIPE.withColors(hairColor, eyeColor);
+                assertEquals(0, PortraitAging.greyShare(person));
+                assertEquals(0, PortraitAging.greyShare(person.withAge(35)));
+                assertEquals(1, PortraitAging.greyShare(person.withAge(84)));
+                int age = 35;
+                while (PortraitAging.greyShare(person.withAge(age)) == 0) {
+                    age++;
+                }
+                firstGreyAges.add(age);
+                // a haircut, a shave and a new job do not change when someone goes grey
+                PortraitRecipe changed = person.withAge(60).withHairstyle("other").withOutfit("pilot", "hangar")
+                      .withFacialHair(PortraitBeard.NONE, PortraitMoustache.NONE, false);
+                assertEquals(PortraitAging.greyShare(person.withAge(60)), PortraitAging.greyShare(changed));
+            }
+        }
+        assertTrue(firstGreyAges.size() > 5, "ages: " + firstGreyAges);
     }
 
     @Test

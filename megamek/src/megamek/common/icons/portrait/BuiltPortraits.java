@@ -41,6 +41,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 
@@ -187,6 +188,23 @@ public final class BuiltPortraits {
               backgroundSuits ? recipe.background() : outfit.background());
         LOGGER.debug("[PortraitBuilder] Dressed {} for {}: {}", recipe.toCode(), role, dressed.toCode());
         return toPortrait(dressed);
+    }
+
+    /**
+     * Shows the person in a portrait at another age. Their face, hair and clothes stay their own.
+     *
+     * @param portrait the portrait as it is now
+     * @param years    the person's age in years
+     *
+     * @return the changed portrait, or the same object if it is not a built one or already shows that age
+     */
+    public static Portrait ageTo(Portrait portrait, int years) {
+        PortraitRecipe recipe = getRecipe(portrait.getCategory(), portrait.getFilename());
+        if ((recipe == null) || Objects.equals(recipe.age(), years)) {
+            return portrait;
+        }
+        LOGGER.debug("[PortraitBuilder] {} is now {} years old, was {}", recipe.toCode(), years, recipe.age());
+        return toPortrait(recipe.withAge(years));
     }
 
     /**

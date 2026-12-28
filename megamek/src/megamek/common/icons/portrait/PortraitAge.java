@@ -34,7 +34,7 @@ package megamek.common.icons.portrait;
 
 import java.util.Locale;
 
-/** The rough age a portrait head was made to look. */
+/** An age group: the rough age a portrait head was made to look, or the group a person's age falls in. */
 public enum PortraitAge {
     YOUNG,
     MIDDLE,
@@ -46,7 +46,7 @@ public enum PortraitAge {
     /**
      * @param years a person's age in years
      *
-     * @return the age group that person's portrait should be picked from
+     * @return the age group that person is in
      */
     public static PortraitAge fromYears(int years) {
         if (years >= OLD_AGE_STARTS) {

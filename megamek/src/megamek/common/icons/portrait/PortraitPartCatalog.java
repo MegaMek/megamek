@@ -58,6 +58,8 @@ public final class PortraitPartCatalog {
     static final String ASIAN_ROW = "asian";
     private static final String FACIAL_HAIR_TABLE = "facial_hair.csv";
     private static final String GLASSES_TABLE = "glasses.csv";
+    /** The older version of a head has the name of that head with this at the end. */
+    private static final String OLDER_VERSION = "-old";
 
     /**
      * A head. Its color and hair odds follow from its skin and ancestry.
@@ -170,6 +172,31 @@ public final class PortraitPartCatalog {
         return List.copyOf(heads);
     }
 
+    /**
+     * @return the heads to choose a person from: all of them, except those that are the older version of another head,
+     *       which are reached by giving the person an age
+     */
+    public List<Head> people() {
+        List<Head> people = new ArrayList<>();
+        for (Head head : heads) {
+            boolean isOlderVersion = head.name().endsWith(OLDER_VERSION)
+                  && (findHead(head.name().substring(0, head.name().length() - OLDER_VERSION.length())) != null);
+            if (!isOlderVersion) {
+                people.add(head);
+            }
+        }
+        return people;
+    }
+
+    /**
+     * @param head a head
+     *
+     * @return the same person when they are old, or {@code null} if this head cannot age
+     */
+    @Nullable Head olderVersionOf(Head head) {
+        return findHead(head.name() + OLDER_VERSION);
+    }
+
     public List<Hairstyle> hairstyles() {
         return List.copyOf(hairstyles);
     }
@@ -268,7 +295,8 @@ public final class PortraitPartCatalog {
         }
         PortraitRecipe result = new PortraitRecipe(head.name(), hairstyle.name(), recipe.hairColor(),
               recipe.eyeColor(), recipe.beard(), recipe.moustache(), recipe.lighterFacialHair(), uniform.name(),
-              background.name(), hasGlasses(recipe.glasses()) ? recipe.glasses() : PortraitGlasses.NONE);
+              background.name(), hasGlasses(recipe.glasses()) ? recipe.glasses() : PortraitGlasses.NONE,
+              recipe.age());
         if (!result.equals(recipe)) {
             LOGGER.debug("[PortraitBuilder] {} uses parts that are not installed, built as {}", recipe.toCode(),
                   result.toCode());

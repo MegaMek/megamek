@@ -48,6 +48,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.ResourceBundle;
@@ -68,6 +69,7 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JSlider;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
 import jakarta.annotation.Nullable;
@@ -81,6 +83,7 @@ import megamek.client.ui.hud.HudStyle;
 import megamek.client.ui.util.UIUtil;
 import megamek.common.icons.Portrait;
 import megamek.common.icons.portrait.BuiltPortraits;
+import megamek.common.icons.portrait.PortraitAge;
 import megamek.common.icons.portrait.PortraitBeard;
 import megamek.common.icons.portrait.PortraitEyeColor;
 import megamek.common.icons.portrait.PortraitGlasses;
@@ -114,10 +117,14 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
     private static final int DEFAULT_HEIGHT = 680;
     private static final int MINIMUM_WIDTH = 860;
     private static final int MINIMUM_HEIGHT = 540;
+    private static final int YOUNGEST = 18;
+    private static final int OLDEST = 80;
 
     private final transient PortraitPartCatalog catalog = BuiltPortraits.getCatalog();
     private final transient PortraitRandomizer randomizer = new PortraitRandomizer(catalog, new Random());
     private transient PortraitRecipe recipe;
+    /** The real age of the person the portrait is for, or {@code null} if they have none and the player picks one. */
+    private final @Nullable Integer personAge;
     private boolean isUpdatingControls = false;
 
     private final PreviewPicture preview = new PreviewPicture();
@@ -130,6 +137,8 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
     private final Map<PortraitSection, PortraitOptionList> optionLists = new EnumMap<>(PortraitSection.class);
 
     private HudSegmentedControl<Boolean> choSex;
+    private JSlider sldAge;
+    private final JLabel ageLabel = Hud.caption("");
     private JComboBox<PortraitEyeColor> choEyeColor;
     private JComboBox<PortraitHairColor> choHairColor;
     private JComboBox<PortraitBeard> choBeard;
@@ -139,19 +148,26 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
     private JComboBox<PortraitRole> choBackgroundRole;
 
     /**
-     * @param parent   the dialog this one belongs to
-     * @param frame    the frame this dialog belongs to
-     * @param original the portrait to change; if it is not a built one, or {@code null}, a random face is shown
+     * @param parent    the dialog this one belongs to
+     * @param frame     the frame this dialog belongs to
+     * @param original  the portrait to change; if it is not a built one, or {@code null}, a random face is shown
+     * @param personAge the real age of the person in years, which the portrait then always shows, or {@code null} if
+     *                  the player can choose an age because the person has none
      */
-    public PortraitBuilderDialog(JDialog parent, @Nullable JFrame frame, @Nullable Portrait original) {
+    public PortraitBuilderDialog(JDialog parent, @Nullable JFrame frame, @Nullable Portrait original,
+          @Nullable Integer personAge) {
         super(parent, frame, true,
               ResourceBundle.getBundle("megamek.client.messages", MegaMek.getMMOptions().getLocale()),
               "PortraitBuilderDialog", "PortraitBuilderDialog.title");
+        this.personAge = personAge;
         PortraitRecipe originalRecipe = (original == null) ? null
               : BuiltPortraits.getRecipe(original.getCategory(), original.getFilename());
         recipe = (originalRecipe == null)
-              ? randomizer.roll(new PortraitSubject(new Random().nextBoolean(), null, null, null))
+              ? randomizer.roll(new PortraitSubject(new Random().nextBoolean(), personAge, null, null))
               : catalog.withInstalledParts(originalRecipe);
+        if (personAge != null) {
+            recipe = recipe.withAge(personAge);
+        }
         initialize();
         showRecipe();
     }
@@ -168,7 +184,7 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
     protected Container createCenterPane() {
         createControls();
 
-        addPage(PortraitSection.FACE, field("sex", choSex), field("eyeColor", choEyeColor));
+        addPage(PortraitSection.FACE, field("sex", choSex), field("eyeColor", choEyeColor), createAgeField());
         addPage(PortraitSection.HAIR, field("hairColor", choHairColor));
         addPage(PortraitSection.FACIAL_HAIR, field("beard", choBeard), field("moustache", choMoustache),
               field("facialHairShade", choFacialHairShade));
@@ -269,6 +285,22 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
               isLighter -> changeFacialHair(recipe.beard(), recipe.moustache(), isLighter));
         choUniformRole = createRoleFilter();
         choBackgroundRole = createRoleFilter();
+    }
+
+    private JComponent createAgeField() {
+        sldAge = new JSlider(YOUNGEST, OLDEST);
+        sldAge.setName("age");
+        sldAge.setOpaque(false);
+        sldAge.setEnabled(personAge == null);
+        sldAge.setToolTipText(text((personAge == null) ? "age.toolTipText" : "age.fixed.toolTipText"));
+        sldAge.addChangeListener(event -> changeAge(sldAge.getValue(), sldAge.getValueIsAdjusting()));
+
+        ageLabel.setLabelFor(sldAge);
+        ageLabel.setToolTipText(sldAge.getToolTipText());
+        JPanel panel = Hud.transparentPanel(new BorderLayout());
+        panel.add(ageLabel, BorderLayout.NORTH);
+        panel.add(sldAge, BorderLayout.CENTER);
+        return panel;
     }
 
     /** Creates a role list that starts with an entry for every role, held as {@code null}. */
@@ -406,6 +438,9 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
         choSex.setSelected(isFemale);
         choEyeColor.setSelectedItem(recipe.eyeColor());
         choHairColor.setSelectedItem(recipe.hairColor());
+        int age = shownAge();
+        sldAge.setValue(age);
+        showAge(age);
         choBeard.setSelectedItem(recipe.beard());
         choMoustache.setSelectedItem(recipe.moustache());
         choFacialHairShade.setSelected(recipe.lighterFacialHair());
@@ -421,10 +456,41 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
         return (head != null) && head.isFemale();
     }
 
+    /** @return the person's age; portraits from before faces could age do not say, so then it is about what they look */
+    private int shownAge() {
+        if (recipe.age() != null) {
+            return recipe.age();
+        }
+        Head head = catalog.findHead(recipe.head());
+        PortraitAge ageGroup = (head == null) ? PortraitAge.YOUNG : head.age();
+        return switch (ageGroup) {
+            case YOUNG -> 30;
+            case MIDDLE -> 50;
+            case OLD -> 70;
+        };
+    }
+
+    private void showAge(int age) {
+        ageLabel.setText((text("age.text") + " " + age).toUpperCase(Locale.ROOT));
+    }
+
+    /** Shows the person at another age. The faces to choose from follow once the slider is let go. */
+    private void changeAge(int age, boolean isStillMoving) {
+        if (isUpdatingControls) {
+            return;
+        }
+        recipe = recipe.withAge(age);
+        showAge(age);
+        showPreview();
+        if (!isStillMoving) {
+            refreshOptions();
+        }
+    }
+
     private void changeSex(boolean isFemale) {
         if (isFemale != isFemale()) {
             Set<PortraitSection> kept = EnumSet.of(PortraitSection.UNIFORM, PortraitSection.BACKGROUND);
-            recipe = randomizer.reroll(new PortraitSubject(isFemale, null, null, null), recipe, kept);
+            recipe = randomizer.reroll(new PortraitSubject(isFemale, shownAge(), null, null), recipe, kept);
             showRecipe();
         }
     }
@@ -440,7 +506,7 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
     }
 
     private void randomize() {
-        recipe = randomizer.reroll(new PortraitSubject(isFemale(), null, uniformRole(), null), recipe, keptSections());
+        recipe = randomizer.reroll(new PortraitSubject(isFemale(), personAge, uniformRole(), null), recipe, keptSections());
         showRecipe();
     }
 
@@ -471,7 +537,7 @@ public class PortraitBuilderDialog extends AbstractButtonDialog {
     private List<PortraitOptionList.Option> faceOptions() {
         boolean isFemale = isFemale();
         List<PortraitOptionList.Option> options = new ArrayList<>();
-        for (Head head : catalog.heads()) {
+        for (Head head : catalog.people()) {
             if (head.isFemale() == isFemale) {
                 options.add(new PortraitOptionList.Option(recipe.withHead(head.name()), ""));
             }

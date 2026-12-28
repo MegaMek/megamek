@@ -52,6 +52,9 @@ import megamek.common.icons.portrait.PortraitPartCatalog.Uniform;
  *
  * <p>Hair, eye and eyebrow pictures are grey and are tinted here. Heads are drawn at five angles; the one nearest to the
  * way the uniform holds its head is used, then moved and scaled about the chin to fit the collar.</p>
+ *
+ * <p>Most heads come in a younger and an older version with the same outline. In the years between, the two are
+ * mixed, so a face changes a little at a time.</p>
  */
 final class PortraitComposer {
     static final int WIDTH = 256;
@@ -122,22 +125,24 @@ final class PortraitComposer {
         int drop = dropForTallHair(hairPart, upright);
         Placement placement = upright.lowerBy(drop);
 
+        float greyShare = PortraitAging.greyShare(recipe);
         PortraitLayer portrait = copyOf(load("background", recipe.background()));
 
         File hairBehind = partFile("hair", hairName + "-back" + angle);
         if (hairBehind.isFile()) {
             PortraitLayer hairBack = place(load(hairBehind), placement);
-            tint(hairBack, recipe.hairColor().hairTint());
+            tint(hairBack, recipe.hairColor().hairTint(greyShare));
             drawOver(portrait, hairBack);
         }
 
-        PortraitLayer face = place(load("head", head.name() + angle), placement);
-        paintOnFace(face, place(load("iris", head.name() + angle), placement), recipe.eyeColor().tint());
-        paintOnFace(face, place(load("brow", head.name() + angle), placement), recipe.hairColor().browTint());
+        PortraitLayer face = place(loadForAge("head", head, angle, recipe), placement);
+        paintOnFace(face, place(loadForAge("iris", head, angle, recipe), placement), recipe.eyeColor().tint());
+        paintOnFace(face, place(loadForAge("brow", head, angle, recipe), placement),
+              recipe.hairColor().browTint(greyShare));
         addFacialHair(face, recipe, head, angle, placement);
 
         PortraitLayer hair = place(hairPart, placement);
-        tint(hair, recipe.hairColor().hairTint());
+        tint(hair, recipe.hairColor().hairTint(greyShare));
         closeGapBesideHead(hair, face);
         shadeFaceUnderHair(face, hair);
 
@@ -146,9 +151,10 @@ final class PortraitComposer {
             drawOver(portrait, moveDown(load(lining), drop));
         }
         drawOver(portrait, face);
-        File glasses = partFile("glasses", head.name() + "-" + recipe.glasses().part() + angle);
-        boolean wearsGlasses = (recipe.glasses() != PortraitGlasses.NONE) && glasses.isFile();
-        PortraitLayer glassesPart = wearsGlasses ? load(glasses) : null;
+        String glasses = "-" + recipe.glasses().part() + angle;
+        boolean wearsGlasses = (recipe.glasses() != PortraitGlasses.NONE)
+              && partFile("glasses", head.name() + glasses).isFile();
+        PortraitLayer glassesPart = wearsGlasses ? loadForAge("glasses", head, glasses, recipe) : null;
         if (wearsGlasses) {
             drawOver(portrait, place(rowsOf(glassesPart, HEIGHT), placement));
         }
@@ -188,6 +194,41 @@ final class PortraitComposer {
             throw new IOException("Not a picture: " + file);
         }
         return PortraitLayer.of(image);
+    }
+
+    /**
+     * Loads a part that is made for one head, as it looks at the person's age.
+     *
+     * @param nameEnd what follows the name of the head in the name of the part
+     */
+    private PortraitLayer loadForAge(String folder, Head head, String nameEnd, PortraitRecipe recipe)
+          throws IOException {
+        File younger = partFile(folder, head.name() + nameEnd);
+        Head olderHead = catalog.olderVersionOf(head);
+        float olderShare = PortraitAging.olderShare(head, recipe.age());
+        if ((olderHead == null) || (olderShare == 0)) {
+            return load(younger);
+        }
+        File older = partFile(folder, olderHead.name() + nameEnd);
+        if (!older.isFile()) {
+            return load(younger);
+        }
+        return (olderShare == 1) ? load(older) : mix(load(younger), load(older), olderShare);
+    }
+
+    /** Mixes two pictures of the same size. The colors already count the coverage, so soft edges stay clean. */
+    private static PortraitLayer mix(PortraitLayer younger, PortraitLayer older, float olderShare) {
+        if ((younger.width != older.width) || (younger.height != older.height)) {
+            return (olderShare < .5f) ? younger : older;
+        }
+        for (int channel = 0; channel < younger.channels.length; channel++) {
+            float[] mixed = younger.channels[channel];
+            float[] added = older.channels[channel];
+            for (int index = 0; index < mixed.length; index++) {
+                mixed[index] = (mixed[index] * (1 - olderShare)) + (added[index] * olderShare);
+            }
+        }
+        return younger;
     }
 
     /** Glasses come as one picture with the front above the arms, because hair goes between the two. */
@@ -282,12 +323,14 @@ final class PortraitComposer {
             }
             parts.add(recipe.moustache().part());
         }
-        float[] tint = recipe.hairColor().facialHairTint(recipe.lighterFacialHair());
+        float[] tint = recipe.hairColor().facialHairTint(recipe.lighterFacialHair(),
+              PortraitAging.greyShare(recipe));
         for (String part : parts) {
-            File file = partFile("beard", head.name() + "-" + part + angle);
-            if (file.isFile()) {
+            String partOfHead = "-" + part + angle;
+            if (partFile("beard", head.name() + partOfHead).isFile()) {
                 boolean isFaint = part.equals(STUBBLE) && (parts.size() > 1);
-                addFacialHairPart(face, place(load(file), placement), tint, part.equals(STUBBLE), isFaint);
+                addFacialHairPart(face, place(loadForAge("beard", head, partOfHead, recipe), placement), tint,
+                      part.equals(STUBBLE), isFaint);
             }
         }
     }

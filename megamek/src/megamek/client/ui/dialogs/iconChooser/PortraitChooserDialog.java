@@ -54,6 +54,7 @@ import megamek.common.icons.portrait.BuiltPortraits;
 public class PortraitChooserDialog extends AbstractIconChooserDialog {
     /** The portrait made in the builder, or {@code null} if one is picked from the list. */
     private @Nullable Portrait builtPortrait;
+    private @Nullable Integer personAge;
 
     //region Constructors
     public PortraitChooserDialog(final JFrame frame, final @Nullable AbstractIcon icon) {
@@ -62,6 +63,15 @@ public class PortraitChooserDialog extends AbstractIconChooserDialog {
         setMinimumSize(Hud.sizeWithinScreen(this, 860, 480));
     }
     //endregion Constructors
+
+    /**
+     * Makes portraits from the builder show the person's real age.
+     *
+     * @param personAge the age in years, or {@code null} to let the player choose one, which is how it starts
+     */
+    public void setPersonAge(final @Nullable Integer personAge) {
+        this.personAge = personAge;
+    }
 
     //region Getters
     @Override
@@ -116,7 +126,7 @@ public class PortraitChooserDialog extends AbstractIconChooserDialog {
     //region Button Actions
     private void buildPortrait(final ActionEvent event) {
         final PortraitBuilderDialog builder = new PortraitBuilderDialog(this, getFrame(),
-              getChooser().getSelectedItem());
+              getChooser().getSelectedItem(), personAge);
         if (builder.showDialog().isConfirmed()) {
             builtPortrait = builder.getPortrait();
             setResult(DialogResult.CONFIRMED);

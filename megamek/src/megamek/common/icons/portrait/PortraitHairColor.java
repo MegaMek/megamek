@@ -60,15 +60,40 @@ public enum PortraitHairColor {
         return new float[] { red, green, blue };
     }
 
-    float[] hairTint() {
-        return hairTint;
+    /**
+     * @param greyShare how grey the hair has become with age, from 0 to 1
+     *
+     * @return the color of the hair on the head
+     */
+    float[] hairTint(float greyShare) {
+        return mix(hairTint, GREY.hairTint, greyShare);
     }
 
-    float[] browTint() {
-        return browTint;
+    float[] browTint(float greyShare) {
+        return mix(browTint, GREY.browTint, greyShare);
     }
 
-    float[] facialHairTint(boolean isLighter) {
-        return isLighter ? lightFacialTint : darkFacialTint;
+    float[] facialHairTint(boolean isLighter, float greyShare) {
+        return isLighter ? mix(lightFacialTint, GREY.lightFacialTint, greyShare)
+              : mix(darkFacialTint, GREY.darkFacialTint, greyShare);
+    }
+
+    /** Hair loses its color sooner than it gets light; at the same pace, red hair would turn pink on the way. */
+    private static float[] mix(float[] own, float[] grey, float greyShare) {
+        float ownShare = 1 - greyShare;
+        float ownBrightness = brightnessOf(own);
+        float greyBrightness = brightnessOf(grey);
+        float[] mixed = new float[own.length];
+        for (int color = 0; color < own.length; color++) {
+            float brightness = (ownBrightness * ownShare) + (greyBrightness * greyShare);
+            float ownColor = (own[color] - ownBrightness) * ownShare * ownShare;
+            float greyColor = (grey[color] - greyBrightness) * greyShare;
+            mixed[color] = brightness + ownColor + greyColor;
+        }
+        return mixed;
+    }
+
+    private static float brightnessOf(float[] tint) {
+        return (tint[0] + tint[1] + tint[2]) / 3;
     }
 }

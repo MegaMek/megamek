@@ -51,6 +51,17 @@ final class SamplePortraitParts {
 
     private SamplePortraitParts() {}
 
+    /** Adds an older version of the first man, in the given color. */
+    static void addOlderManTo(Path directory, int skin) throws IOException {
+        Path table = directory.resolve("heads.csv");
+        Files.writeString(table, Files.readString(table) + "m-one-old,male,old,light,0,1,0\n");
+        for (int angle : ANGLES) {
+            writePicture(directory, "head/m-one-old_" + angle, skin, 80, 90);
+            writePicture(directory, "iris/m-one-old_" + angle, GREY, 110, 150);
+            writePicture(directory, "brow/m-one-old_" + angle, GREY, 120, 140);
+        }
+    }
+
     static void writeTo(Path directory) throws IOException {
         write(directory, "heads.csv", """
               name,sex,age,skin,asian,european,african

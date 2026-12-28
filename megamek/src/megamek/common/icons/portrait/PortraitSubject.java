@@ -38,9 +38,10 @@ import jakarta.annotation.Nullable;
  * What is known about the person a random portrait is for.
  *
  * @param isFemale {@code true} for a woman
- * @param age      the age group, or {@code null} if it is not known, which gives mostly younger people
+ * @param age      the age in years, or {@code null} if it is not known. MekHQ knows it; MegaMek does not, because its
+ *                 pilots have no age, and then one from 20 to 50 is rolled for the portrait
  * @param role     the person's job, or {@code null} for any uniform
  * @param ancestry the mix of features that goes with the person's name, or {@code null} for anyone
  */
-public record PortraitSubject(boolean isFemale, @Nullable PortraitAge age, @Nullable PortraitRole role,
+public record PortraitSubject(boolean isFemale, @Nullable Integer age, @Nullable PortraitRole role,
       @Nullable PortraitAncestry ancestry) {}

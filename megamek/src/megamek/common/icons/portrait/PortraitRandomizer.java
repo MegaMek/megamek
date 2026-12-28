@@ -33,8 +33,10 @@
 package megamek.common.icons.portrait;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
@@ -55,8 +57,9 @@ public final class PortraitRandomizer {
     /** How far a head's features may be from the name's before it becomes unlikely. */
     private static final double ANCESTRY_SPREAD = 0.4;
 
-    private static final double GREY_CHANCE_OLD = 0.8;
-    private static final double GREY_CHANCE_MIDDLE = 0.15;
+    /** Someone whose age is not known gets one from these years, every year as likely as the next. */
+    private static final int YOUNGEST_ROLLED = 20;
+    private static final int OLDEST_ROLLED = 50;
 
     private static final double BEARD_CHANCE = 0.25;
     private static final double MOUSTACHE_CHANCE = 0.20;
@@ -86,7 +89,10 @@ public final class PortraitRandomizer {
      * @return the parts of their portrait
      */
     public PortraitRecipe roll(PortraitSubject subject) {
-        Head head = rollHead(subject);
+        int years = (subject.age() == null) ? random.nextInt(YOUNGEST_ROLLED, OLDEST_ROLLED + 1)
+              : subject.age();
+        PortraitAge age = PortraitAge.fromYears(years);
+        Head head = rollHead(subject, age);
         PortraitRecipe person = new PortraitRecipe(head.name(),
               rollHairstyle(head),
               rollHairColor(head),
@@ -96,12 +102,14 @@ public final class PortraitRandomizer {
               random.nextBoolean(),
               rollUniform(subject.role()),
               rollBackground(subject.role()),
-              rollGlasses(head));
+              rollGlasses(head, age),
+              years);
         return withRandomFacialHair(person, head);
     }
 
     /**
-     * Rolls again, but keeps the locked sections. New hair, beards and glasses are rolled to suit a locked face.
+     * Rolls again, but keeps the locked sections. New hair, beards and glasses are rolled to suit a locked face. The
+     * age belongs to the face.
      *
      * @param subject what is known about the person
      * @param current the portrait as it is now
@@ -114,6 +122,9 @@ public final class PortraitRandomizer {
         Head currentHead = catalog.findHead(current.head());
         boolean keepsFace = locked.contains(PortraitSection.FACE) && (currentHead != null);
         Head head = keepsFace ? currentHead : Objects.requireNonNull(catalog.findHead(fresh.head()));
+
+        Integer age = (keepsFace && (subject.age() == null)) ? current.age() : fresh.age();
+        PortraitAge ageGroup = (age == null) ? head.age() : PortraitAge.fromYears(age);
 
         boolean keepsHair = locked.contains(PortraitSection.HAIR)
               && (catalog.findHairstyle(current.hairstyle(), head.isFemale()) != null);
@@ -128,7 +139,8 @@ public final class PortraitRandomizer {
               facialHair.lighterFacialHair(),
               locked.contains(PortraitSection.UNIFORM) ? current.uniform() : fresh.uniform(),
               locked.contains(PortraitSection.BACKGROUND) ? current.background() : fresh.background(),
-              locked.contains(PortraitSection.GLASSES) ? current.glasses() : rollGlasses(head));
+              locked.contains(PortraitSection.GLASSES) ? current.glasses() : rollGlasses(head, ageGroup),
+              age);
     }
 
     /**
@@ -143,29 +155,45 @@ public final class PortraitRandomizer {
         return recipe.withOutfit(rollUniform(role), rollBackground(role));
     }
 
-    private Head rollHead(PortraitSubject subject) {
+    private Head rollHead(PortraitSubject subject, PortraitAge age) {
+        List<Head> people = catalog.people();
         List<Head> choices = new ArrayList<>();
-        for (Head head : catalog.heads()) {
+        Map<PortraitAge, Integer> headsPerAge = new EnumMap<>(PortraitAge.class);
+        boolean canAge = false;
+        for (Head head : people) {
             if (head.isFemale() == subject.isFemale()) {
                 choices.add(head);
+                canAge |= catalog.olderVersionOf(head) != null;
+                headsPerAge.merge(head.age(), 1, Integer::sum);
             }
         }
-        return pick(choices.isEmpty() ? catalog.heads() : choices,
-              head -> ageFit(head.age(), subject.age()) * ancestryFit(head.ancestry(), subject.ancestry()));
+        if (choices.isEmpty()) {
+            return pick(people, head -> ancestryFit(head.ancestry(), subject.ancestry()));
+        }
+        // the heads of one age group share the chance of that group, so adding heads does not change the mix of ages
+        double[] shares = canAge ? sharesOfAgingHeads(age) : sharesOfFixedHeads(age);
+        return pick(choices, head -> (shares[head.age().ordinal()] / headsPerAge.get(head.age()))
+              * ancestryFit(head.ancestry(), subject.ancestry()));
     }
 
-    private static double ageFit(PortraitAge headAge, @Nullable PortraitAge wantedAge) {
-        if (wantedAge == null) {
-            return switch (headAge) {
-                case YOUNG -> 1;
-                case MIDDLE -> 0.7;
-                case OLD -> 0.25;
-            };
-        }
-        return switch (Math.abs(headAge.ordinal() - wantedAge.ordinal())) {
-            case 0 -> 1;
-            case 1 -> 0.3;
-            default -> 0;
+    /**
+     * The shares of people who get a head that was made young, middle-aged or old, when heads can be shown at any age.
+     * Heads that were made old cannot get younger, so only old people get those.
+     */
+    private static double[] sharesOfAgingHeads(PortraitAge age) {
+        return switch (age) {
+            case YOUNG -> new double[] { 0.85, 0.15, 0 };
+            case MIDDLE -> new double[] { 0.60, 0.40, 0 };
+            case OLD -> new double[] { 0.55, 0.25, 0.20 };
+        };
+    }
+
+    /** The same shares when every head always looks the age it was made, as in parts from before faces could age. */
+    private static double[] sharesOfFixedHeads(PortraitAge age) {
+        return switch (age) {
+            case YOUNG -> new double[] { 0.85, 0.15, 0 };
+            case MIDDLE -> new double[] { 0.30, 0.60, 0.10 };
+            case OLD -> new double[] { 0, 0.10, 0.90 };
         };
     }
 
@@ -189,15 +217,8 @@ public final class PortraitRandomizer {
                     .blend(hairstyle.asianOdds(), hairstyle.europeanOdds(), hairstyle.africanOdds())).name();
     }
 
+    /** Rolls the color a person was born with; {@link PortraitAging} turns it grey as they get older. */
     private PortraitHairColor rollHairColor(Head head) {
-        double greyChance = switch (head.age()) {
-            case YOUNG -> 0;
-            case MIDDLE -> GREY_CHANCE_MIDDLE;
-            case OLD -> GREY_CHANCE_OLD;
-        };
-        if (random.nextDouble() < greyChance) {
-            return PortraitHairColor.GREY;
-        }
         return rollColor(head, catalog::hairColorOdds, PortraitHairColor.values());
     }
 
@@ -242,8 +263,8 @@ public final class PortraitRandomizer {
     }
 
     /** Rolls whether someone wears glasses, more often the older they are, and then a frame that suits their face. */
-    private PortraitGlasses rollGlasses(Head head) {
-        double chanceToday = switch (head.age()) {
+    private PortraitGlasses rollGlasses(Head head, PortraitAge age) {
+        double chanceToday = switch (age) {
             case YOUNG -> GLASSES_TODAY_YOUNG;
             case MIDDLE -> GLASSES_TODAY_MIDDLE;
             case OLD -> GLASSES_TODAY_OLD;

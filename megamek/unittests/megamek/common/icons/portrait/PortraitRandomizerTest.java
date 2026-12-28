@@ -35,6 +35,7 @@ package megamek.common.icons.portrait;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -45,6 +46,7 @@ import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
 
+import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -110,8 +112,83 @@ class PortraitRandomizerTest {
     @Test
     void youngPeopleNeverGetAnOldFace() {
         for (int i = 0; i < ROLLS; i++) {
-            assertEquals("f-one", randomizer.roll(new PortraitSubject(true, PortraitAge.YOUNG, null, null)).head());
+            assertEquals("f-one", randomizer.roll(new PortraitSubject(true, 25, null, null)).head());
         }
+    }
+
+    @Test
+    void manyOldHeadsDoNotMakeOldFacesCommon() throws IOException {
+        StringBuilder heads = new StringBuilder("name,sex,age,skin,asian,european,african,shape\n")
+              .append("f-one,female,young,light,0,1,0,oval\n")
+              .append("f-two,female,middle,light,0,1,0,oval\n");
+        for (int i = 0; i < 20; i++) {
+            heads.append("f-old-").append(i).append(",female,old,light,0,1,0,oval\n");
+        }
+        Files.writeString(directory.resolve("heads.csv"), heads.toString());
+        PortraitRandomizer ageRandomizer = new PortraitRandomizer(new PortraitPartCatalog(directory.toFile()),
+              new Random(42));
+
+        // about 4 in 100 without an age, 10 in 100 in middle age, 90 in 100 for the old
+        int anyAge = countOldFaces(ageRandomizer, null);
+        int middleAge = countOldFaces(ageRandomizer, 50);
+        int oldAge = countOldFaces(ageRandomizer, 70);
+        assertTrue((anyAge > 0) && (anyAge < (ROLLS * 0.12)), "any age: " + anyAge);
+        assertTrue((middleAge > 0) && (middleAge < (ROLLS * 0.2)), "middle age: " + middleAge);
+        assertTrue(oldAge > (ROLLS * 0.8), "old: " + oldAge);
+    }
+
+    private static int countOldFaces(PortraitRandomizer ageRandomizer, @Nullable Integer age) {
+        int oldFaces = 0;
+        for (int i = 0; i < ROLLS; i++) {
+            if (ageRandomizer.roll(new PortraitSubject(true, age, null, null)).head().startsWith("f-old-")) {
+                oldFaces++;
+            }
+        }
+        return oldFaces;
+    }
+
+    @Test
+    void knownAgeIsShownAndAnUnknownOneIsRolled() {
+        PortraitRecipe known = randomizer.roll(new PortraitSubject(true, 47, null, null));
+        assertEquals(47, known.age());
+        Set<Integer> rolledAges = new HashSet<>();
+        for (int i = 0; i < ROLLS; i++) {
+            Integer age = randomizer.roll(new PortraitSubject(true, null, null, null)).age();
+            assertNotNull(age);
+            assertTrue((age >= 20) && (age <= 50), "age: " + age);
+            rolledAges.add(age);
+        }
+        assertTrue(rolledAges.contains(20) && rolledAges.contains(50), "ages: " + rolledAges);
+    }
+
+    @Test
+    void lockedFaceKeepsItsAgeUnlessTheRealOneIsKnown() {
+        PortraitRecipe current = randomizer.roll(new PortraitSubject(true, 47, null, null));
+        Set<PortraitSection> face = EnumSet.of(PortraitSection.FACE);
+        assertEquals(47, randomizer.reroll(new PortraitSubject(true, null, null, null), current, face).age());
+        assertEquals(52, randomizer.reroll(new PortraitSubject(true, 52, null, null), current, face).age());
+        PortraitRecipe withoutAge = randomizer.reroll(new PortraitSubject(true, null, null, null),
+              current.withAge(null), face);
+        assertNull(withoutAge.age());
+    }
+
+    /** The older version of a head is the same person later on, so it is never rolled as somebody else. */
+    @Test
+    void olderVersionsAreNotSeparatePeople() throws IOException {
+        Files.writeString(directory.resolve("heads.csv"), """
+              name,sex,age,skin,asian,european,african
+              f-one,female,young,light,0,1,0
+              f-one-old,female,old,light,0,1,0
+              f-old-1,female,old,light,0,1,0
+              """);
+        PortraitPartCatalog catalog = new PortraitPartCatalog(directory.toFile());
+        PortraitRandomizer agingRandomizer = new PortraitRandomizer(catalog, new Random(42));
+        Set<String> oldPeople = new HashSet<>();
+        for (int i = 0; i < ROLLS; i++) {
+            assertEquals("f-one", agingRandomizer.roll(new PortraitSubject(true, 50, null, null)).head());
+            oldPeople.add(agingRandomizer.roll(new PortraitSubject(true, 70, null, null)).head());
+        }
+        assertEquals(Set.of("f-one", "f-old-1"), oldPeople);
     }
 
     @Test
@@ -119,7 +196,7 @@ class PortraitRandomizerTest {
         PortraitAncestry african = new PortraitAncestry(0, 0, 1);
         int matches = 0;
         for (int i = 0; i < ROLLS; i++) {
-            if (randomizer.roll(new PortraitSubject(true, null, null, african)).head().equals("f-two")) {
+            if (randomizer.roll(new PortraitSubject(true, 50, null, african)).head().equals("f-two")) {
                 matches++;
             }
         }
@@ -142,8 +219,8 @@ class PortraitRandomizerTest {
         PortraitRandomizer shapeRandomizer = new PortraitRandomizer(catalog, new Random(42));
 
         // 4 to 1 for the long face, 1 to 4 for the round one
-        int bobsOnLongFace = countBobs(shapeRandomizer, PortraitAge.YOUNG);
-        int bobsOnRoundFace = countBobs(shapeRandomizer, PortraitAge.OLD);
+        int bobsOnLongFace = countBobs(shapeRandomizer, 25);
+        int bobsOnRoundFace = countBobs(shapeRandomizer, 70);
         assertTrue((bobsOnLongFace > (ROLLS * 0.7)) && (bobsOnLongFace < ROLLS), "long face: " + bobsOnLongFace);
         assertTrue((bobsOnRoundFace > 0) && (bobsOnRoundFace < (ROLLS * 0.3)), "round face: " + bobsOnRoundFace);
     }
@@ -191,8 +268,8 @@ class PortraitRandomizerTest {
 
     @Test
     void someWearGlassesAndOlderPeopleMoreOften() {
-        int young = countGlasses(randomizer, PortraitAge.YOUNG);
-        int old = countGlasses(randomizer, PortraitAge.OLD);
+        int young = countGlasses(randomizer, 25);
+        int old = countGlasses(randomizer, 70);
         assertTrue(young > 0, "young: " + young);
         assertTrue((old > young) && (old < (ROLLS / 2)), "old: " + old);
     }
@@ -219,10 +296,10 @@ class PortraitRandomizerTest {
         Files.delete(directory.resolve("glasses.csv"));
         PortraitPartCatalog catalog = new PortraitPartCatalog(directory.toFile());
         assertTrue(catalog.isComplete());
-        assertEquals(0, countGlasses(new PortraitRandomizer(catalog, new Random(42)), PortraitAge.OLD));
+        assertEquals(0, countGlasses(new PortraitRandomizer(catalog, new Random(42)), 70));
     }
 
-    private static int countGlasses(PortraitRandomizer glassesRandomizer, PortraitAge age) {
+    private static int countGlasses(PortraitRandomizer glassesRandomizer, Integer age) {
         int wearers = 0;
         for (int i = 0; i < ROLLS; i++) {
             PortraitRecipe recipe = glassesRandomizer.roll(new PortraitSubject(true, age, null, null));
@@ -233,7 +310,7 @@ class PortraitRandomizerTest {
         return wearers;
     }
 
-    private static int countBobs(PortraitRandomizer shapeRandomizer, PortraitAge age) {
+    private static int countBobs(PortraitRandomizer shapeRandomizer, Integer age) {
         int bobs = 0;
         for (int i = 0; i < ROLLS; i++) {
             if (shapeRandomizer.roll(new PortraitSubject(true, age, null, null)).hairstyle().equals("bob")) {
@@ -266,7 +343,7 @@ class PortraitRandomizerTest {
     @Test
     void lockedSectionsAreKept() {
         PortraitRecipe current = new PortraitRecipe("m-two", "crew", PortraitHairColor.RED, PortraitEyeColor.GREEN,
-              PortraitBeard.FULL, PortraitMoustache.PENCIL, true, "tanker", "road", PortraitGlasses.ROUND);
+              PortraitBeard.FULL, PortraitMoustache.PENCIL, true, "tanker", "road", PortraitGlasses.ROUND, null);
         PortraitSubject subject = new PortraitSubject(false, null, null, null);
         assertEquals(current, randomizer.reroll(subject, current, EnumSet.allOf(PortraitSection.class)));
 

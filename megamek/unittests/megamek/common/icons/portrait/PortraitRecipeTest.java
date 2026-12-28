@@ -48,7 +48,7 @@ class PortraitRecipeTest {
                 for (PortraitBeard beard : PortraitBeard.values()) {
                     for (PortraitMoustache moustache : PortraitMoustache.values()) {
                         PortraitRecipe recipe = new PortraitRecipe("m-2-05", "buzz", hairColor, eyeColor, beard,
-                              moustache, true, "grey", "yard-01", PortraitGlasses.NONE);
+                              moustache, true, "grey", "yard-01", PortraitGlasses.NONE, null);
                         assertEquals(recipe, PortraitRecipe.parse(recipe.toCode()));
                     }
                 }
@@ -61,7 +61,7 @@ class PortraitRecipeTest {
     void codeFromTheFirstReleaseStaysReadable() {
         PortraitRecipe expected = new PortraitRecipe("m-2-05", "buzz", PortraitHairColor.LIGHT_BROWN,
               PortraitEyeColor.HAZEL, PortraitBeard.GOATEE, PortraitMoustache.CHEVRON, true, "grey", "yard-01",
-              PortraitGlasses.NONE);
+              PortraitGlasses.NONE, null);
         assertEquals(expected, PortraitRecipe.parse(SAVED_CODE));
         assertEquals(SAVED_CODE, expected.toCode());
     }
@@ -78,9 +78,35 @@ class PortraitRecipeTest {
     }
 
     @Test
+    void ageSurvivesTheTripThroughACodeWithAndWithoutGlasses() {
+        PortraitRecipe person = PortraitRecipe.parse(SAVED_CODE);
+        assertNotNull(person);
+        assertNull(person.age());
+        PortraitRecipe aged = person.withAge(47);
+        assertEquals(SAVED_CODE + "_none_47", aged.toCode());
+        assertEquals(aged, PortraitRecipe.parse(aged.toCode()));
+        PortraitRecipe agedWithGlasses = aged.withGlasses(PortraitGlasses.VISOR);
+        assertEquals(agedWithGlasses, PortraitRecipe.parse(agedWithGlasses.toCode()));
+        assertEquals(person, aged.withAge(null));
+    }
+
+    @Test
+    void newClothesHairAndFaceKeepTheAge() {
+        PortraitRecipe person = PortraitRecipe.parse(SAVED_CODE + "_round_47");
+        assertNotNull(person);
+        assertEquals(47, person.withOutfit("pilot", "hangar").age());
+        assertEquals(47, person.withHead("m-one").age());
+        assertEquals(47, person.withHairstyle("crew").age());
+        assertEquals(47, person.withColors(PortraitHairColor.RED, PortraitEyeColor.BLUE).age());
+        assertEquals(47, person.withFacialHair(PortraitBeard.NONE, PortraitMoustache.NONE, false).age());
+    }
+
+    @Test
     void fieldsAddedLaterAreIgnored() {
         assertEquals(PortraitRecipe.parse(SAVED_CODE), PortraitRecipe.parse(SAVED_CODE + "_none_scar-2"));
         assertEquals(PortraitRecipe.parse(SAVED_CODE + "_round"), PortraitRecipe.parse(SAVED_CODE + "_round_scar-2"));
+        assertEquals(PortraitRecipe.parse(SAVED_CODE + "_round_47"),
+              PortraitRecipe.parse(SAVED_CODE + "_round_47_scar-2"));
     }
 
     @Test

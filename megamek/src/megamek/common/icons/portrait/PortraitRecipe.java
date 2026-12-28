@@ -35,6 +35,7 @@ package megamek.common.icons.portrait;
 import java.util.Locale;
 
 import jakarta.annotation.Nullable;
+import megamek.codeUtilities.MathUtility;
 
 /**
  * The parts a built portrait is made of. A recipe is saved as a short code in the file name of a
@@ -55,10 +56,12 @@ import jakarta.annotation.Nullable;
  * @param uniform           the name of the uniform
  * @param background        the name of the background
  * @param glasses           the glasses
+ * @param age               the person's age in years, which decides how old their face looks and how grey their hair is,
+ *                          or {@code null} to show the head as it was made and the hair color as it was chosen
  */
 public record PortraitRecipe(String head, String hairstyle, PortraitHairColor hairColor, PortraitEyeColor eyeColor,
       PortraitBeard beard, PortraitMoustache moustache, boolean lighterFacialHair, String uniform,
-      String background, PortraitGlasses glasses) {
+      String background, PortraitGlasses glasses, @Nullable Integer age) {
 
     private static final String VERSION = "1";
     private static final String SEPARATOR = "_";
@@ -67,6 +70,8 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
     private static final int FIELD_COUNT = 10;
     /** Left out of the code when no glasses are worn, so that codes from before there were glasses stay the same. */
     private static final int GLASSES_FIELD = 10;
+    /** Left out of the code when no age is set, so that codes from before faces could age stay the same. */
+    private static final int AGE_FIELD = 11;
 
     /**
      * @return the code for this recipe, for example
@@ -84,6 +89,9 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
               lighterFacialHair ? LIGHTER : DARKER,
               uniform,
               background);
+        if (age != null) {
+            return String.join(SEPARATOR, code, toCode(glasses), age.toString());
+        }
         return (glasses == PortraitGlasses.NONE) ? code : (code + SEPARATOR + toCode(glasses));
     }
 
@@ -113,7 +121,14 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
               fields[9],
               (fields.length > GLASSES_FIELD)
                     ? fromCode(PortraitGlasses.class, fields[GLASSES_FIELD], PortraitGlasses.NONE)
-                    : PortraitGlasses.NONE);
+                    : PortraitGlasses.NONE,
+              (fields.length > AGE_FIELD) ? readAge(fields[AGE_FIELD]) : null);
+    }
+
+    /** @return the age, or {@code null} if the text is not a number, which leaves the head as it was made */
+    private static @Nullable Integer readAge(String text) {
+        int years = MathUtility.parseInt(text, -1);
+        return (years < 0) ? null : years;
     }
 
     /**
@@ -124,7 +139,7 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
      */
     public PortraitRecipe withOutfit(String newUniform, String newBackground) {
         return new PortraitRecipe(head, hairstyle, hairColor, eyeColor, beard, moustache, lighterFacialHair,
-              newUniform, newBackground, glasses);
+              newUniform, newBackground, glasses, age);
     }
 
     /**
@@ -134,7 +149,7 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
      */
     public PortraitRecipe withHead(String newHead) {
         return new PortraitRecipe(newHead, hairstyle, hairColor, eyeColor, beard, moustache, lighterFacialHair, uniform,
-              background, glasses);
+              background, glasses, age);
     }
 
     /**
@@ -144,7 +159,7 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
      */
     public PortraitRecipe withHairstyle(String newHairstyle) {
         return new PortraitRecipe(head, newHairstyle, hairColor, eyeColor, beard, moustache, lighterFacialHair, uniform,
-              background, glasses);
+              background, glasses, age);
     }
 
     /**
@@ -155,7 +170,7 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
      */
     public PortraitRecipe withColors(PortraitHairColor newHairColor, PortraitEyeColor newEyeColor) {
         return new PortraitRecipe(head, hairstyle, newHairColor, newEyeColor, beard, moustache, lighterFacialHair,
-              uniform, background, glasses);
+              uniform, background, glasses, age);
     }
 
     /**
@@ -167,7 +182,7 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
      */
     public PortraitRecipe withFacialHair(PortraitBeard newBeard, PortraitMoustache newMoustache, boolean isLighter) {
         return new PortraitRecipe(head, hairstyle, hairColor, eyeColor, newBeard, newMoustache, isLighter, uniform,
-              background, glasses);
+              background, glasses, age);
     }
 
     /**
@@ -177,7 +192,17 @@ public record PortraitRecipe(String head, String hairstyle, PortraitHairColor ha
      */
     public PortraitRecipe withGlasses(PortraitGlasses newGlasses) {
         return new PortraitRecipe(head, hairstyle, hairColor, eyeColor, beard, moustache, lighterFacialHair, uniform,
-              background, newGlasses);
+              background, newGlasses, age);
+    }
+
+    /**
+     * @param newAge the person's age in years, or {@code null} to show the head as it was made
+     *
+     * @return the same person at another age
+     */
+    public PortraitRecipe withAge(@Nullable Integer newAge) {
+        return new PortraitRecipe(head, hairstyle, hairColor, eyeColor, beard, moustache, lighterFacialHair, uniform,
+              background, glasses, newAge);
     }
 
     private static String toCode(Enum<?> choice) {

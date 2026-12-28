@@ -267,6 +267,10 @@ public record LobbyMekPopupActions(ChatLounge lobby) implements ActionListener {
                     lobby.lobbyActions.setRandomCallSigns(entities);
                     break;
 
+                case LMP_PORTRAIT:
+                    lobby.lobbyActions.setRandomPortraits(entities);
+                    break;
+
                 case LMP_RAPID_FIRE_MG_ON:
                 case LMP_RAPID_FIRE_MG_OFF:
                     lobby.lobbyActions.toggleBurstMg(entities, command.equals(LMP_RAPID_FIRE_MG_ON));

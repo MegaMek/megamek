@@ -332,6 +332,7 @@ public class ChatLounge extends AbstractPhaseDisplay
     private transient MekTableSorter activeSorter;
     /** Formations in the Sortable View: grouping, the Formation column and their two toggles. */
     private final transient LobbyFormationDisplay formationDisplay = new LobbyFormationDisplay(this::refreshMekTable);
+    private final transient LobbyPortraitLoader portraitLoader = new LobbyPortraitLoader(this::showLoadedPortraits);
     private final transient ArrayList<MekTableSorter> unitSorters = new ArrayList<>();
     private final transient ArrayList<MekTableSorter> bvSorters = new ArrayList<>();
     private final transient ArrayList<MekTableSorter> formationSorters = new ArrayList<>();
@@ -1556,6 +1557,7 @@ public class ChatLounge extends AbstractPhaseDisplay
         // Trains, C3 networks and, when grouping is on, formations each stay together whatever the sort
         formationDisplay.sortForTable(allEntities, game().getForces(), activeSorter);
         updateC3ManagerButton(allEntities);
+        portraitLoader.load(allEntities);
 
         boolean localUnits = false;
         var opts = clientgui.getClient().getGame().getOptions();
@@ -1611,6 +1613,13 @@ public class ChatLounge extends AbstractPhaseDisplay
                     mekTable.addRowSelectionInterval(i, i);
                 }
             }
+        }
+    }
+
+    private void showLoadedPortraits() {
+        // refreshing the table changes units, which must not happen once the game has started
+        if (!isIgnoringEvents() && game().getPhase().isLounge()) {
+            refreshMekTable();
         }
     }
 

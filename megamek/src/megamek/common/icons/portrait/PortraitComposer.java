@@ -1,0 +1,582 @@
+/*
+ * Copyright (C) 2026 The MegaMek Team. All Rights Reserved.
+ *
+ * This file is part of MegaMek.
+ *
+ * MegaMek is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License (GPL),
+ * version 3 or (at your option) any later version,
+ * as published by the Free Software Foundation.
+ *
+ * MegaMek is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ * See the GNU General Public License for more details.
+ *
+ * A copy of the GPL should have been included with this project;
+ * if not, see <https://www.gnu.org/licenses/>.
+ *
+ * NOTICE: The MegaMek organization is a non-profit group of volunteers
+ * creating free software for the BattleTech community.
+ *
+ * MechWarrior, BattleMech, `Mech and AeroTech are registered trademarks
+ * of The Topps Company, Inc. All Rights Reserved.
+ *
+ * Catalyst Game Labs and the Catalyst Game Labs logo are trademarks of
+ * InMediaRes Productions, LLC.
+ *
+ * MechWarrior Copyright Microsoft Corporation. MegaMek was created under
+ * Microsoft's "Game Content Usage Rules"
+ * <https://www.xbox.com/en-US/developers/rules> and it is not endorsed by or
+ * affiliated with Microsoft.
+ */
+package megamek.common.icons.portrait;
+
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
+import javax.imageio.ImageIO;
+
+import megamek.common.icons.portrait.PortraitPartCatalog.Head;
+import megamek.common.icons.portrait.PortraitPartCatalog.Uniform;
+
+/**
+ * Stacks the parts of a {@link PortraitRecipe} into a finished picture. Drawing order: background, hair behind the
+ * head, head, eyes, eyebrows, beard, moustache, shadow of the hair, arms of the
+ * glasses, hair, front of the glasses, uniform, and the strip along the bottom edge.
+ *
+ * <p>Hair, eye and eyebrow pictures are grey and are tinted here. Heads are drawn at five angles; the one nearest to the
+ * way the uniform holds its head is used, then moved and scaled about the chin to fit the collar.</p>
+ */
+final class PortraitComposer {
+    static final int WIDTH = 256;
+    static final int HEIGHT = 320;
+    private static final int PIXELS = WIDTH * HEIGHT;
+
+    private static final int[] HEAD_ANGLES = { -8, 0, 6, 15, 26 };
+
+    private static final int CHIN_X = 128;
+    private static final int CHIN_Y = 231;
+    private static final double CHIN_SHIFT_PER_DEGREE = 1.6;
+
+    /** Tall hair lowers the whole person, by this much at most, so that this gap is left above it. */
+    private static final int MAXIMUM_DROP = 40;
+    /** A wider gap beside the head is not a gap, for example under an afro. */
+    private static final int WIDEST_HAIR_GAP = 11;
+    /** Hair this far inside the edge of the head does not slide. */
+    private static final float SLIDE_FADES_WITHIN = 22;
+    /** Gaps lower down are real ones, for example between a ponytail and the jaw. */
+    private static final int LOWEST_FOREHEAD_ROW = 142;
+    /** Every portrait gets the same grain, so that drawing one again gives the same picture. */
+    private static final long GRAIN_SEED = 11;
+    private static final int GAP_ABOVE_HAIR = 7;
+
+    private static final float TINT_GAIN = 2.1f;
+    private static final float TINT_SHINE = .10f;
+
+    private static final int STRIP_TOP = 295;
+    private static final int STRIP_BOTTOM = 315;
+    private static final int STRIP_STEPS = 40;
+
+    private static final String STUBBLE = "stubble";
+
+    /** Where the parts of one person go. */
+    private record Placement(double shiftX, double shiftY, double scaleX, double scaleY, double chinX, double chinY) {
+        Placement lowerBy(int pixels) {
+            return new Placement(shiftX, shiftY + pixels, scaleX, scaleY, chinX, chinY + pixels);
+        }
+    }
+
+    private final PortraitPartCatalog catalog;
+    private float[][] stripCurves;
+
+    PortraitComposer(PortraitPartCatalog catalog) {
+        this.catalog = catalog;
+    }
+
+    /**
+     * Builds a portrait.
+     *
+     * @param wanted the parts to use; parts that are not installed are swapped for others
+     *
+     * @return the finished picture, 256 by 320 pixels
+     *
+     * @throws IOException if a picture cannot be read
+     */
+    BufferedImage compose(PortraitRecipe wanted) throws IOException {
+        PortraitRecipe recipe = catalog.withInstalledParts(wanted);
+        Uniform uniform = catalog.findUniform(recipe.uniform());
+        Head head = catalog.findHead(recipe.head());
+        String angle = "_" + nearestAngle(uniform.headTurn());
+        String hairName = (head.isFemale() ? "f-" : "m-") + recipe.hairstyle();
+
+        PortraitLayer hairPart = load("hair", hairName + "-front" + angle);
+        Placement upright = new Placement(uniform.shiftX(), uniform.shiftY(), uniform.widthScale(),
+              uniform.heightScale(), CHIN_X + uniform.shiftX() + (CHIN_SHIFT_PER_DEGREE * uniform.headTurn()),
+              CHIN_Y + uniform.shiftY());
+        int drop = dropForTallHair(hairPart, upright);
+        Placement placement = upright.lowerBy(drop);
+
+        PortraitLayer portrait = copyOf(load("background", recipe.background()));
+
+        File hairBehind = partFile("hair", hairName + "-back" + angle);
+        if (hairBehind.isFile()) {
+            PortraitLayer hairBack = place(load(hairBehind), placement);
+            tint(hairBack, recipe.hairColor().hairTint());
+            drawOver(portrait, hairBack);
+        }
+
+        PortraitLayer face = place(load("head", head.name() + angle), placement);
+        paintOnFace(face, place(load("iris", head.name() + angle), placement), recipe.eyeColor().tint());
+        paintOnFace(face, place(load("brow", head.name() + angle), placement), recipe.hairColor().browTint());
+        addFacialHair(face, recipe, head, angle, placement);
+
+        PortraitLayer hair = place(hairPart, placement);
+        tint(hair, recipe.hairColor().hairTint());
+        closeGapBesideHead(hair, face);
+        shadeFaceUnderHair(face, hair);
+
+        File lining = partFile("uniform", uniform.name() + "-lining");
+        if (lining.isFile()) {
+            drawOver(portrait, moveDown(load(lining), drop));
+        }
+        drawOver(portrait, face);
+        File glasses = partFile("glasses", head.name() + "-" + recipe.glasses().part() + angle);
+        boolean wearsGlasses = (recipe.glasses() != PortraitGlasses.NONE) && glasses.isFile();
+        PortraitLayer glassesPart = wearsGlasses ? load(glasses) : null;
+        if (wearsGlasses) {
+            drawOver(portrait, place(rowsOf(glassesPart, HEIGHT), placement));
+        }
+        drawOver(portrait, hair);
+        if (wearsGlasses) {
+            drawOver(portrait, place(rowsOf(glassesPart, 0), placement));
+        }
+        PortraitLayer wornUniform = moveDown(load("uniform", uniform.name()), drop);
+        shadeNeck(portrait, face, wornUniform);
+        drawOver(portrait, wornUniform);
+        addFilmFinish(portrait);
+        stampStrip(portrait);
+        return portrait.toOpaqueImage();
+    }
+
+    static int nearestAngle(int headTurn) {
+        int nearest = 0;
+        for (int angle : HEAD_ANGLES) {
+            if (Math.abs(angle - headTurn) < Math.abs(nearest - headTurn)) {
+                nearest = angle;
+            }
+        }
+        return nearest;
+    }
+
+    private File partFile(String folder, String name) {
+        return new File(new File(catalog.directory(), folder), name + ".png");
+    }
+
+    private PortraitLayer load(String folder, String name) throws IOException {
+        return load(partFile(folder, name));
+    }
+
+    private static PortraitLayer load(File file) throws IOException {
+        BufferedImage image = ImageIO.read(file);
+        if (image == null) {
+            throw new IOException("Not a picture: " + file);
+        }
+        return PortraitLayer.of(image);
+    }
+
+    /** Glasses come as one picture with the front above the arms, because hair goes between the two. */
+    private static PortraitLayer rowsOf(PortraitLayer source, int firstRow) {
+        PortraitLayer rows = new PortraitLayer(WIDTH, HEIGHT);
+        for (int channel = 0; channel < source.channels.length; channel++) {
+            System.arraycopy(source.channels[channel], firstRow * WIDTH, rows.channels[channel], 0, PIXELS);
+        }
+        return rows;
+    }
+
+    private static PortraitLayer copyOf(PortraitLayer source) {
+        PortraitLayer copy = new PortraitLayer(source.width, source.height);
+        for (int channel = 0; channel < source.channels.length; channel++) {
+            System.arraycopy(source.channels[channel], 0, copy.channels[channel], 0, source.channels[channel].length);
+        }
+        return copy;
+    }
+
+    /** Moves and scales a part about the chin. Parts can be larger than the portrait, with the extra on top. */
+    private static PortraitLayer place(PortraitLayer part, Placement placement) {
+        PortraitLayer placed = new PortraitLayer(WIDTH, HEIGHT);
+        int sideMargin = (part.width - WIDTH) / 2;
+        int extraTop = part.height - HEIGHT - (2 * sideMargin);
+        for (int y = 0; y < HEIGHT; y++) {
+            double sourceY = ((y - placement.chinY()) / placement.scaleY()) + placement.chinY() - placement.shiftY()
+                  + sideMargin + extraTop;
+            int top = (int) Math.floor(sourceY);
+            double bottomShare = sourceY - top;
+            for (int x = 0; x < WIDTH; x++) {
+                double sourceX = ((x - placement.chinX()) / placement.scaleX()) + placement.chinX()
+                      - placement.shiftX() + sideMargin;
+                int left = (int) Math.floor(sourceX);
+                double rightShare = sourceX - left;
+                int target = (y * WIDTH) + x;
+                addSample(part, left, top, (1 - rightShare) * (1 - bottomShare), placed, target);
+                addSample(part, left + 1, top, rightShare * (1 - bottomShare), placed, target);
+                addSample(part, left, top + 1, (1 - rightShare) * bottomShare, placed, target);
+                addSample(part, left + 1, top + 1, rightShare * bottomShare, placed, target);
+            }
+        }
+        return placed;
+    }
+
+    private static void addSample(PortraitLayer part, int x, int y, double share, PortraitLayer placed, int target) {
+        if ((share == 0) || (x < 0) || (y < 0) || (x >= part.width) || (y >= part.height)) {
+            return;
+        }
+        int source = (y * part.width) + x;
+        for (int channel = 0; channel < part.channels.length; channel++) {
+            placed.channels[channel][target] += (float) (part.channels[channel][source] * share);
+        }
+    }
+
+    /** Colors a grey part. Bright spots stay a little white, so hair keeps its shine. */
+    private static void tint(PortraitLayer layer, float[] tint) {
+        float[] alpha = layer.alpha();
+        for (int index = 0; index < alpha.length; index++) {
+            if (alpha[index] < .004f) {
+                continue;
+            }
+            float brightness = (layer.channels[0][index] + layer.channels[1][index] + layer.channels[2][index])
+                  / (3 * alpha[index]);
+            for (int color = 0; color < PortraitLayer.COLORS; color++) {
+                float value = (TINT_GAIN * brightness * tint[color]) + (TINT_SHINE * brightness * brightness);
+                layer.channels[color][index] = Math.min(1, value) * alpha[index];
+            }
+        }
+    }
+
+    private static void drawOver(PortraitLayer below, PortraitLayer above) {
+        for (int color = 0; color < PortraitLayer.COLORS; color++) {
+            float[] target = below.channels[color];
+            float[] source = above.channels[color];
+            for (int index = 0; index < PIXELS; index++) {
+                target[index] = source[index] + (target[index] * (1 - above.alpha()[index]));
+            }
+        }
+    }
+
+    private static void paintOnFace(PortraitLayer face, PortraitLayer part, float[] tint) {
+        tint(part, tint);
+        drawOver(face, part);
+    }
+
+    private void addFacialHair(PortraitLayer face, PortraitRecipe recipe, Head head, String angle,
+          Placement placement) throws IOException {
+        List<String> parts = new ArrayList<>(recipe.beard().parts());
+        if (recipe.moustache() != PortraitMoustache.NONE) {
+            if (parts.isEmpty()) {
+                parts.add(STUBBLE);
+            }
+            parts.add(recipe.moustache().part());
+        }
+        float[] tint = recipe.hairColor().facialHairTint(recipe.lighterFacialHair());
+        for (String part : parts) {
+            File file = partFile("beard", head.name() + "-" + part + angle);
+            if (file.isFile()) {
+                boolean isFaint = part.equals(STUBBLE) && (parts.size() > 1);
+                addFacialHairPart(face, place(load(file), placement), tint, part.equals(STUBBLE), isFaint);
+            }
+        }
+    }
+
+    private static void addFacialHairPart(PortraitLayer face, PortraitLayer beard, float[] tint, boolean isStubble,
+          boolean isFaint) {
+        // Light beards lose some of their light and dark strands, which otherwise read as dirt.
+        float tintBrightness = (tint[0] + tint[1] + tint[2]) / 3;
+        float evenShare = Math.clamp((tintBrightness - .3f) * 1.6f, 0f, .5f);
+        float[] beardAlpha = beard.alpha();
+        for (int color = 0; color < PortraitLayer.COLORS; color++) {
+            for (int index = 0; index < PIXELS; index++) {
+                beard.channels[color][index] = (beard.channels[color][index] * (1 - evenShare))
+                      + (.27f * beardAlpha[index] * evenShare);
+            }
+        }
+        tint(beard, tint);
+        if (isFaint) {
+            for (float[] channel : beard.channels) {
+                for (int index = 0; index < PIXELS; index++) {
+                    channel[index] *= .55f;
+                }
+            }
+        }
+
+        // The skin under a beard is darker than the skin beside it.
+        float[] softAlpha = blur(beardAlpha, 1.4);
+        float[] faceAlpha = face.alpha();
+        for (int index = 0; index < PIXELS; index++) {
+            float underShare = Math.clamp((softAlpha[index] * 1.1f) - .05f, 0f, 1f) * (isStubble ? .30f : .42f);
+            float uncovered = 1 - beardAlpha[index];
+            for (int color = 0; color < PortraitLayer.COLORS; color++) {
+                float skin = (face.channels[color][index] * (1 - underShare))
+                      + (tint[color] * .28f * underShare * faceAlpha[index]);
+                face.channels[color][index] = beard.channels[color][index] + (skin * uncovered);
+            }
+            // Beard hairs reach past the jaw, where they have to cover the background as well.
+            faceAlpha[index] = beardAlpha[index] + (faceAlpha[index] * uncovered);
+        }
+    }
+
+    /**
+     * Hair is made for one skull shape. Beside a narrower head that leaves a sliver of background, so the hair on that
+     * side slides in until it touches the head. The top and the fringe stay where they are.
+     */
+    private static void closeGapBesideHead(PortraitLayer hair, PortraitLayer face) {
+        slideHairToHead(hair, face, -1);
+        slideHairToHead(hair, face, 1);
+    }
+
+    private static void slideHairToHead(PortraitLayer hair, PortraitLayer face, int side) {
+        int[] edges = new int[HEIGHT];
+        float[] gaps = new float[HEIGHT];
+        boolean hasGap = false;
+        for (int row = 0; row < HEIGHT; row++) {
+            edges[row] = edgeOfHead(face, row, side);
+            gaps[row] = ((row < LOWEST_FOREHEAD_ROW) && (edges[row] >= 0)) ? gapBesideHead(hair, row, edges[row], side) : 0;
+            hasGap |= gaps[row] > 0;
+        }
+        if (!hasGap) {
+            return;
+        }
+        float[] slides = smoothGaps(gaps);
+        for (int row = 0; row < HEIGHT; row++) {
+            if ((slides[row] > .05f) && (edges[row] >= 0)) {
+                slideRow(hair, row, edges[row], slides[row], side);
+            }
+        }
+    }
+
+    /** @return the outermost column of the head in this row on the given side, or -1 if the head is not in this row */
+    private static int edgeOfHead(PortraitLayer face, int row, int side) {
+        for (int step = 0; step < WIDTH; step++) {
+            int x = (side < 0) ? step : (WIDTH - 1 - step);
+            if (face.alpha()[(row * WIDTH) + x] >= .5f) {
+                return x;
+            }
+        }
+        return -1;
+    }
+
+    /** @return how far the nearest hair is outside the head in this row, or 0 if it touches or is too far to belong there */
+    private static float gapBesideHead(PortraitLayer hair, int row, int edge, int side) {
+        for (int step = 0; step <= WIDEST_HAIR_GAP; step++) {
+            int x = edge + (step * side);
+            if ((x < 0) || (x >= WIDTH)) {
+                return 0;
+            }
+            if (hair.alpha()[(row * WIDTH) + x] > .6f) {
+                return (step == 0) ? 0 : step + 1;
+            }
+        }
+        return 0;
+    }
+
+    /** Spreads the gaps over the rows around them, so that the hair bends instead of stepping. */
+    private static float[] smoothGaps(float[] gaps) {
+        float[] smooth = new float[HEIGHT];
+        for (int row = 0; row < HEIGHT; row++) {
+            for (int other = 0; other < HEIGHT; other++) {
+                // hair further down follows the hair above it for longer than the hair further up does
+                float reach = (other <= row) ? 34 : 16;
+                float distance = Math.abs(other - row) / reach;
+                if (distance < 1) {
+                    smooth[row] = Math.max(smooth[row], gaps[other] * (1 - (distance * distance * (3 - (2 * distance)))));
+                }
+            }
+        }
+        return smooth;
+    }
+
+    private static void slideRow(PortraitLayer hair, int row, int edge, float slide, int side) {
+        int start = row * WIDTH;
+        float[] alpha = hair.alpha();
+        float[] oldAlpha = Arrays.copyOfRange(alpha, start, start + WIDTH);
+        float[][] oldColors = new float[PortraitLayer.COLORS][];
+        for (int color = 0; color < PortraitLayer.COLORS; color++) {
+            oldColors[color] = Arrays.copyOfRange(hair.channels[color], start, start + WIDTH);
+        }
+        for (int x = 0; x < WIDTH; x++) {
+            float inside = (edge - x) * side;
+            float share = 1 - Math.clamp((inside - slide) / SLIDE_FADES_WITHIN, 0f, 1f);
+            float source = Math.clamp(x + (slide * share * side), 0f, WIDTH - 1.001f);
+            int whole = (int) source;
+            float rest = source - whole;
+            alpha[start + x] = (oldAlpha[whole] * (1 - rest)) + (oldAlpha[whole + 1] * rest);
+            for (int color = 0; color < PortraitLayer.COLORS; color++) {
+                hair.channels[color][start + x] = (oldColors[color][whole] * (1 - rest)) + (oldColors[color][whole + 1] * rest);
+            }
+        }
+    }
+
+    /** Darkens the roots and drops a soft shadow of the hair on the face, so that the hair does not look stuck on. */
+    private static void shadeFaceUnderHair(PortraitLayer face, PortraitLayer hair) {
+        float[] hairAlpha = hair.alpha();
+        float[] roots = blur(hairAlpha, 1.6);
+        float[] shadow = new float[PIXELS];
+        System.arraycopy(hairAlpha, 0, shadow, 3 * WIDTH, WIDTH * (HEIGHT - 3));
+        shadow = blur(shadow, 3.5);
+
+        float coverage = 0;
+        float[] averageHair = new float[PortraitLayer.COLORS];
+        for (int index = 0; index < PIXELS; index++) {
+            coverage += hairAlpha[index];
+            for (int color = 0; color < PortraitLayer.COLORS; color++) {
+                averageHair[color] += hair.channels[color][index];
+            }
+        }
+
+        float[] shadowStrength = { .85f, 1f, 1.1f };
+        for (int index = 0; index < PIXELS; index++) {
+            float rootShare = Math.clamp((roots[index] * 1.7f) - .54f, 0f, 1f) * .9f;
+            float shadowShare = Math.min(1, shadow[index] * 1.1f) * .5f;
+            for (int color = 0; color < PortraitLayer.COLORS; color++) {
+                float shaded = face.channels[color][index] * Math.max(0, 1 - (shadowShare * shadowStrength[color]));
+                float rootColor = (averageHair[color] / Math.max(coverage, 1)) * .55f;
+                face.channels[color][index] = (shaded * (1 - rootShare))
+                      + (rootColor * rootShare * face.alpha()[index]);
+            }
+        }
+    }
+
+    /** Darkens the neck close to the collar and gives it a little of the collar's color. */
+    private static void shadeNeck(PortraitLayer portrait, PortraitLayer face, PortraitLayer uniform) {
+        float[] closeShadow = blur(uniform.alpha(), 2.2);
+        float[] wideShadow = blur(uniform.alpha(), 7);
+        float[] shadowStrength = { .88f, 1f, 1.05f };
+        for (int color = 0; color < PortraitLayer.COLORS; color++) {
+            float[] collarLight = blur(uniform.channels[color], 7);
+            float[] painted = portrait.channels[color];
+            for (int index = 0; index < PIXELS; index++) {
+                float skinShare = face.alpha()[index];
+                float shadow = ((Math.min(1, closeShadow[index] * 1.7f) * .34f)
+                      + (Math.min(1, wideShadow[index] * 1.6f) * .20f)) * skinShare;
+                painted[index] = (painted[index] * (1 - (shadow * shadowStrength[color])))
+                      + (collarLight[index] * .07f * skinShare);
+            }
+        }
+    }
+
+    /** Softer highlights, slightly lifted blacks and a fine grain over everything, so that the parts look like one picture. */
+    private static void addFilmFinish(PortraitLayer portrait) {
+        Random random = new Random(GRAIN_SEED);
+        float[] lifts = { .008f, .010f, .016f };
+        for (int index = 0; index < PIXELS; index++) {
+            float grain = (float) random.nextGaussian() * .0055f;
+            for (int color = 0; color < PortraitLayer.COLORS; color++) {
+                float value = portrait.channels[color][index];
+                if (value > .72f) {
+                    value = .72f + ((value - .72f) * .70f);
+                }
+                portrait.channels[color][index] = Math.clamp(lifts[color] + (value * (1 - lifts[color])) + grain, 0f, 1f);
+            }
+        }
+    }
+
+    private static int dropForTallHair(PortraitLayer hair, Placement placement) {
+        int sideMargin = (hair.width - WIDTH) / 2;
+        int extraTop = hair.height - HEIGHT - (2 * sideMargin);
+        for (int row = 0; row < hair.height; row++) {
+            int solidPixels = 0;
+            for (int x = 0; x < hair.width; x++) {
+                if (hair.alpha()[(row * hair.width) + x] > .3f) {
+                    solidPixels++;
+                }
+            }
+            if (solidPixels > 6) {
+                double top = ((row - sideMargin - extraTop + placement.shiftY() - placement.chinY())
+                      * placement.scaleY()) + placement.chinY();
+                return Math.clamp((int) Math.ceil(GAP_ABOVE_HAIR - top), 0, MAXIMUM_DROP);
+            }
+        }
+        return 0;
+    }
+
+    private static PortraitLayer moveDown(PortraitLayer layer, int rows) {
+        if (rows == 0) {
+            return layer;
+        }
+        PortraitLayer moved = new PortraitLayer(WIDTH, HEIGHT);
+        for (int channel = 0; channel < layer.channels.length; channel++) {
+            System.arraycopy(layer.channels[channel], 0, moved.channels[channel], rows * WIDTH,
+                  (HEIGHT - rows) * WIDTH);
+        }
+        return moved;
+    }
+
+    /** Draws the name strip last, so that it stays put when the person is lowered. */
+    private void stampStrip(PortraitLayer portrait) throws IOException {
+        float[] letters = load(new File(catalog.directory(), "strip.png")).channels[0];
+        float[][] curves = stripCurves();
+        for (int index = STRIP_TOP * WIDTH; index < (STRIP_BOTTOM * WIDTH); index++) {
+            for (int color = 0; color < PortraitLayer.COLORS; color++) {
+                float position = Math.clamp(portrait.channels[color][index], 0f, 1f) * STRIP_STEPS;
+                int step = Math.min(STRIP_STEPS - 1, (int) position);
+                float share = position - step;
+                float band = (curves[0][step] * (1 - share)) + (curves[0][step + 1] * share);
+                float letter = (curves[1][step] * (1 - share)) + (curves[1][step + 1] * share);
+                portrait.channels[color][index] = ((1 - letters[index]) * band) + (letters[index] * letter);
+            }
+        }
+    }
+
+    /**
+     * @return how the strip changes brightness, in even steps from black to white: first the band, then the letters
+     */
+    private synchronized float[][] stripCurves() throws IOException {
+        if (stripCurves == null) {
+            List<String> lines = Files.readAllLines(new File(catalog.directory(), "strip.csv").toPath());
+            float[][] curves = new float[2][STRIP_STEPS + 1];
+            for (int line = 0; line < curves.length; line++) {
+                String[] values = lines.get(line).split(",");
+                for (int step = 0; step <= STRIP_STEPS; step++) {
+                    curves[line][step] = Float.parseFloat(values[step + 1].trim());
+                }
+            }
+            stripCurves = curves;
+        }
+        return stripCurves;
+    }
+
+    private static float[] blur(float[] source, double sigma) {
+        int radius = (int) ((3 * sigma) + 1);
+        float[] kernel = new float[(2 * radius) + 1];
+        float total = 0;
+        for (int offset = -radius; offset <= radius; offset++) {
+            kernel[offset + radius] = (float) Math.exp((-offset * offset) / (2 * sigma * sigma));
+            total += kernel[offset + radius];
+        }
+        float[] sideways = new float[PIXELS];
+        for (int y = 0; y < HEIGHT; y++) {
+            for (int x = 0; x < WIDTH; x++) {
+                float sum = 0;
+                for (int offset = -radius; offset <= radius; offset++) {
+                    sum += kernel[offset + radius] * source[(y * WIDTH) + Math.clamp(x + offset, 0, WIDTH - 1)];
+                }
+                sideways[(y * WIDTH) + x] = sum / total;
+            }
+        }
+        float[] blurred = new float[PIXELS];
+        for (int y = 0; y < HEIGHT; y++) {
+            for (int offset = -radius; offset <= radius; offset++) {
+                int sourceRow = Math.clamp(y + offset, 0, HEIGHT - 1) * WIDTH;
+                float weight = kernel[offset + radius] / total;
+                for (int x = 0; x < WIDTH; x++) {
+                    blurred[(y * WIDTH) + x] += weight * sideways[sourceRow + x];
+                }
+            }
+        }
+        return blurred;
+    }
+}

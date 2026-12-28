@@ -40,10 +40,12 @@ import java.io.Serial;
 import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
 import java.util.Set;
 
+import jakarta.annotation.Nullable;
 import megamek.MMConstants;
 import megamek.common.enums.Gender;
 import megamek.common.util.weightedMaps.WeightedIntMap;
@@ -291,6 +293,25 @@ public class RandomNameGenerator implements Serializable {
             name[1] = clanPilot ? "" : surnames.get(ethnicCode).randomItem();
         }
         return name;
+    }
+
+    /**
+     * Rolls which origin a name comes from. Many names are used by several peoples, so the same name can give
+     * different answers; the more common the name is with a people, and the more common they are in the faction, the
+     * more often they come up.
+     *
+     * @param fullName the name, given name first; Clan names have no surname
+     * @param faction  the faction the name was made for; an unknown faction counts as the default one
+     *
+     * @return a code from {@link #getHistoricalEthnicity()}, or {@code null} if the name is not in the lists
+     */
+    public @Nullable Integer rollEthnicCodeOf(final String fullName, final String faction) {
+        if (!initialized) {
+            return null;
+        }
+        final Map<Integer, Double> factionShares = NameOriginFinder.sharesOf(
+              factionEthnicCodes.getOrDefault(faction, factionEthnicCodes.get(KEY_DEFAULT_FACTION)));
+        return new NameOriginFinder(surnames, List.of(femaleGivenNames, maleGivenNames), factionShares).roll(fullName);
     }
     // endregion Name Generators
 

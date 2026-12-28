@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2020-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -32,11 +32,18 @@
  */
 package megamek.client.ui.dialogs.iconChooser;
 
+import java.awt.event.ActionEvent;
 import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
 
 import jakarta.annotation.Nullable;
+import megamek.client.ui.enums.DialogResult;
+import megamek.client.ui.hud.Hud;
+import megamek.client.ui.hud.HudButton;
 import megamek.common.icons.AbstractIcon;
 import megamek.common.icons.Portrait;
+import megamek.common.icons.portrait.BuiltPortraits;
 
 /**
  * PortraitChooserDialog is an implementation of AbstractIconChooserDialog that is used to select a Portrait from the
@@ -45,10 +52,14 @@ import megamek.common.icons.Portrait;
  * @see AbstractIconChooserDialog
  */
 public class PortraitChooserDialog extends AbstractIconChooserDialog {
+    /** The portrait made in the builder, or {@code null} if one is picked from the list. */
+    private @Nullable Portrait builtPortrait;
+
     //region Constructors
     public PortraitChooserDialog(final JFrame frame, final @Nullable AbstractIcon icon) {
         super(frame, "PortraitChooserDialog", "PortraitChoiceDialog.select_portrait",
               new PortraitChooserPanel(frame, icon), true);
+        setMinimumSize(Hud.sizeWithinScreen(this, 860, 480));
     }
     //endregion Constructors
 
@@ -60,7 +71,57 @@ public class PortraitChooserDialog extends AbstractIconChooserDialog {
 
     @Override
     public @Nullable Portrait getSelectedItem() {
-        return getChooser().getSelectedItem();
+        return (builtPortrait == null) ? getChooser().getSelectedItem() : builtPortrait;
     }
     //endregion Getters
+
+    //region Initialization
+    @Override
+    protected JPanel createButtonPanel() {
+        final HudButton buildButton = new HudButton("btnBuildPortrait",
+              resources.getString("PortraitChoiceDialog.build.text"),
+              resources.getString("PortraitChoiceDialog.build.toolTipText"), false, this::buildPortrait);
+        if (!BuiltPortraits.isAvailable()) {
+            buildButton.setEnabled(false);
+            buildButton.setToolTipText(resources.getString("PortraitChoiceDialog.build.unavailable"));
+        }
+        final JLabel selection = new JLabel();
+        getChooser().getImageList().addListSelectionListener(event -> showSelection(selection));
+        showSelection(selection);
+        return Hud.footer(selection,
+              new HudButton("btnRefresh", resources.getString("RefreshDirectory.text"),
+                    resources.getString("RefreshDirectory.toolTipText"), false,
+                    event -> getChooser().refreshDirectory()),
+              buildButton,
+              new HudButton("btnCancel", resources.getString("Cancel.text"),
+                    resources.getString("Cancel.toolTipText"), false, this::cancelActionPerformed),
+              new HudButton("btnOk", resources.getString("PortraitChoiceDialog.use.text"),
+                    resources.getString("PortraitChoiceDialog.use.toolTipText"), true,
+                    this::okButtonActionPerformed));
+    }
+
+    /** Says in the footer which portrait the person gets. */
+    private void showSelection(final JLabel label) {
+        final Portrait portrait = getChooser().getSelectedItem();
+        if (portrait == null) {
+            label.setText(resources.getString("PortraitChoiceDialog.selection.none"));
+        } else if (BuiltPortraits.getRecipe(portrait.getCategory(), portrait.getFilename()) != null) {
+            label.setText(resources.getString("PortraitChoiceDialog.selection.built"));
+        } else {
+            label.setText(PortraitChooserPanel.nameOf(portrait));
+        }
+    }
+    //endregion Initialization
+
+    //region Button Actions
+    private void buildPortrait(final ActionEvent event) {
+        final PortraitBuilderDialog builder = new PortraitBuilderDialog(this, getFrame(),
+              getChooser().getSelectedItem());
+        if (builder.showDialog().isConfirmed()) {
+            builtPortrait = builder.getPortrait();
+            setResult(DialogResult.CONFIRMED);
+            setVisible(false);
+        }
+    }
+    //endregion Button Actions
 }

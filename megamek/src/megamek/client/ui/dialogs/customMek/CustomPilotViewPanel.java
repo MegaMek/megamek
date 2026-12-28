@@ -46,6 +46,7 @@ import javax.swing.*;
 import javax.swing.border.Border;
 
 import jakarta.annotation.Nullable;
+import megamek.client.generator.CrewPortraitGenerator;
 import megamek.client.generator.RandomCallsignGenerator;
 import megamek.client.generator.RandomGenderGenerator;
 import megamek.client.generator.RandomNameGenerator;
@@ -60,6 +61,7 @@ import megamek.common.equipment.MiscType;
 import megamek.common.equipment.enums.MiscTypeFlag;
 import megamek.common.game.Game;
 import megamek.common.icons.Portrait;
+import megamek.common.icons.portrait.BuiltPortraits;
 import megamek.common.options.OptionsConstants;
 import megamek.common.planetaryConditions.EjectionHazard;
 import megamek.common.preference.PreferenceManager;
@@ -471,7 +473,7 @@ public class CustomPilotViewPanel extends JPanel implements Scrollable {
      * <pre>
      * [portrait] [Random Name]     [Name:]     [name field]
      *            [Random Callsign] [Nickname:] [callsign field]
-     *            [Random Skill]
+     *            [Random Skill]    [Random Portrait]
      * </pre>
      */
     private JPanel buildIdentitySection(CustomMekDialog parent, int slot) {
@@ -479,14 +481,14 @@ public class CustomPilotViewPanel extends JPanel implements Scrollable {
         identitySection.setBorder(sectionBorder("CustomMekDialog.sectionIdentity"));
         boolean showButtons = parent.getClientGUI() != null;
         int columnGap = UIUtil.scaleForGUI(10);
+        JButton portraitButton = new JButton();
 
         if (showButtons) {
-            JButton portraitButton = new JButton();
             portraitButton.setPreferredSize(UIUtil.scaleForGUI(72, 72));
             portraitButton.setName("portrait");
             portraitButton.addActionListener(event -> {
                 final PortraitChooserDialog portraitDialog = new PortraitChooserDialog(
-                      parent.getFrame(), entity.getCrew().getPortrait(slot));
+                      parent.getFrame(), portrait);
                 if (portraitDialog.showDialog().isConfirmed()) {
                     portrait = portraitDialog.getSelectedItem();
                     portraitButton.setIcon(portraitDialog.getSelectedItem().getImageIcon());
@@ -542,10 +544,29 @@ public class CustomPilotViewPanel extends JPanel implements Scrollable {
                 }
             });
             identitySection.add(randomSkillButton,
-                  GBC.eol().fill(GridBagConstraints.HORIZONTAL).weightX(0).insets(0, 0, columnGap, 2));
+                  GBC.std().fill(GridBagConstraints.HORIZONTAL).weightX(0).insets(0, 0, columnGap, 2));
+            identitySection.add(createRandomPortraitButton(portraitButton, slot),
+                  GBC.eol().gridWidth(2).anchor(GridBagConstraints.WEST).insets(0, 0, 0, 2));
         }
 
         return identitySection;
+    }
+
+    /** Creates the button that builds a random portrait to suit the name, gender and unit shown in this panel. */
+    private JButton createRandomPortraitButton(JButton portraitButton, int slot) {
+        JButton randomPortraitButton = new JButton(Messages.getString("CustomMekDialog.RandomPortrait"));
+        randomPortraitButton.setToolTipText(Messages.getString("CustomMekDialog.RandomPortrait.tooltip"));
+        randomPortraitButton.setEnabled(BuiltPortraits.isAvailable());
+        randomPortraitButton.addActionListener(event -> {
+            // this panel only has a gender of its own after a random name has been rolled
+            Gender shownGender = (gender == Gender.RANDOMIZE) ? entity.getCrew().getGender(slot) : gender;
+            Portrait randomPortrait = CrewPortraitGenerator.generate(entity, fldName.getText(), shownGender);
+            if (randomPortrait != null) {
+                portrait = randomPortrait;
+                portraitButton.setIcon(randomPortrait.getImageIcon());
+            }
+        });
+        return randomPortraitButton;
     }
 
     /**

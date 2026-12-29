@@ -49,7 +49,7 @@ class NameOriginFinderTest {
 
     private static WeightedIntMap<String> names(Object... weightsAndNames) {
         WeightedIntMap<String> names = new WeightedIntMap<>();
-        for (int i = 0; i < weightsAndNames.length; i += 2) {
+        for (int i = 0; i + 1 < weightsAndNames.length; i += 2) {
             names.add((int) weightsAndNames[i], (String) weightsAndNames[i + 1]);
         }
         return names;

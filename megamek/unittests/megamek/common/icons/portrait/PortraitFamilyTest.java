@@ -83,7 +83,7 @@ class PortraitFamilyTest {
 
     private void writeLikeness(Object... headsAndValues) throws IOException {
         StringBuilder table = new StringBuilder("name,thirteen features\n");
-        for (int i = 0; i < headsAndValues.length; i += 2) {
+        for (int i = 0; i + 1 < headsAndValues.length; i += 2) {
             table.append(headsAndValues[i]);
             table.append(("," + headsAndValues[i + 1]).repeat(PortraitFamily.FEATURES)).append('\n');
         }

@@ -645,10 +645,12 @@ class PortraitBuilderPanel extends JPanel {
         return options;
     }
 
+    /** Offers the hats people with this person's job wear, and the one they have on. */
     private List<PortraitOptionList.Option> hatOptions() {
         List<PortraitOptionList.Option> options = new ArrayList<>();
         for (PortraitHat hat : PortraitHat.values()) {
-            if (catalog.hasHat(hat)) {
+            boolean isOffered = hat.suits(subject.role()) || (hat == recipe.hat());
+            if (isOffered && catalog.hasHat(hat)) {
                 options.add(new PortraitOptionList.Option(recipe.withHat(hat), text("hat." + hat.name())));
             }
         }

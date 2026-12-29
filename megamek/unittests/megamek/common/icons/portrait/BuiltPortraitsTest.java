@@ -115,6 +115,33 @@ class BuiltPortraitsTest {
     }
 
     @Test
+    void aNeurohelmetComesOffWhenTheNewJobHasNone() {
+        Portrait wearsHelmet = BuiltPortraits.toPortrait(RECIPE.withHat(PortraitHat.NEUROHELMET_REGULAR));
+        Portrait asCrew = BuiltPortraits.dressForRole(wearsHelmet, PortraitRole.VEHICLE_CREW);
+        assertEquals(RECIPE, BuiltPortraits.getRecipe(asCrew.getCategory(), asCrew.getFilename()));
+
+        Portrait asPilot = BuiltPortraits.dressForRole(wearsHelmet, PortraitRole.MEKWARRIOR);
+        assertEquals(RECIPE.withOutfit("pilot", "hangar").withHat(PortraitHat.NEUROHELMET_REGULAR),
+              BuiltPortraits.getRecipe(asPilot.getCategory(), asPilot.getFilename()));
+
+        Portrait wearsBeret = BuiltPortraits.toPortrait(RECIPE.withHat(PortraitHat.BLACK_BERET));
+        assertSame(wearsBeret, BuiltPortraits.dressForRole(wearsBeret, PortraitRole.VEHICLE_CREW));
+    }
+
+    @Test
+    void neurohelmetsAreForThePeopleWhoPilotWithThem() {
+        assertTrue(PortraitHat.NEUROHELMET_CLAN.suits(PortraitRole.MEKWARRIOR));
+        assertFalse(PortraitHat.NEUROHELMET_CLAN.suits(PortraitRole.AEROSPACE_PILOT));
+        assertTrue(PortraitHat.NEUROHELMET_AEROSPACE.suits(PortraitRole.AEROSPACE_PILOT));
+        assertFalse(PortraitHat.NEUROHELMET_AEROSPACE.suits(PortraitRole.MEKWARRIOR));
+        assertTrue(PortraitHat.NEUROHELMET_AEROSPACE.suits(null), "the job is not known");
+        for (PortraitHat hat : PortraitHat.values()) {
+            assertTrue(hat.suits(PortraitRole.LAM_PILOT), hat::name);
+            assertEquals(!hat.name().startsWith("NEUROHELMET"), hat.suits(PortraitRole.DOCTOR), hat::name);
+        }
+    }
+
+    @Test
     void pictureFromAFileIsNeverDressed() {
         Portrait picture = new Portrait("Male/MekWarrior/", "MW_M_1.png");
         assertFalse(BuiltPortraits.isBuilt(picture));
@@ -188,6 +215,35 @@ class BuiltPortraitsTest {
         assertNotEquals(bare.getRGB(128, 95), withHat.getRGB(128, 95), "the forehead is bare");
         assertEquals(withHat.getRGB(128, 95), inOtherColor.getRGB(128, 95), "no hair on the forehead");
         assertNotEquals(withHat.getRGB(128, 120), inOtherColor.getRGB(128, 120), "hair below the hat still shows");
+    }
+
+    /** The hair mask of the sample helmets lets hair show below row 110, as it does for a hat. */
+    @Test
+    void noHairShowsInsideANeurohelmet() {
+        PortraitRecipe darkHaired = RECIPE.withOutfit("pilot", "hangar").withHat(PortraitHat.NEUROHELMET_CLAN);
+        BufferedImage withHelmet = BuiltPortraits.buildImage(darkHaired);
+        BufferedImage inOtherColor = BuiltPortraits.buildImage(
+              darkHaired.withColors(PortraitHairColor.BLONDE, PortraitEyeColor.BLUE));
+        assertNotNull(withHelmet);
+        assertNotNull(inOtherColor);
+        assertEquals(withHelmet.getRGB(128, 120), inOtherColor.getRGB(128, 120), "no hair on the forehead");
+    }
+
+    /** All sample helmets are the same picture, with a collar from row 270 down. The uniform starts at row 240. */
+    @Test
+    void onlyAHelmetThatRestsOnTheShouldersIsWornOverTheUniform() {
+        PortraitRecipe pilot = RECIPE.withOutfit("pilot", "hangar");
+        BufferedImage bare = BuiltPortraits.buildImage(pilot);
+        BufferedImage onShoulders = BuiltPortraits.buildImage(pilot.withHat(PortraitHat.NEUROHELMET_REGULAR));
+        BufferedImage aboveCollar = BuiltPortraits.buildImage(pilot.withHat(PortraitHat.NEUROHELMET_CLAN));
+        assertNotNull(bare);
+        assertNotNull(onShoulders);
+        assertNotNull(aboveCollar);
+        assertEquals(onShoulders.getRGB(128, 65), aboveCollar.getRGB(128, 65), "the same helmet");
+        assertEquals(bare.getRGB(128, 290), aboveCollar.getRGB(128, 290), "under the uniform");
+        assertNotEquals(bare.getRGB(128, 290), onShoulders.getRGB(128, 290), "over the uniform");
+        assertEquals(bare.getRGB(128, 255), aboveCollar.getRGB(128, 255), "the uniform above the collar");
+        assertNotEquals(bare.getRGB(128, 255), onShoulders.getRGB(128, 255), "no uniform inside the collar");
     }
 
     /** The second man has no hat pictures, as when a face is newer than the installed hats. */

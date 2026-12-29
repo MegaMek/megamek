@@ -32,12 +32,17 @@
  */
 package megamek.common.icons.portrait;
 
+import java.util.EnumSet;
 import java.util.Locale;
+import java.util.Set;
+
+import jakarta.annotation.Nullable;
 
 /**
  * The hats a portrait can have. They sit the way uniform rules of today's armed forces ask for: level, just above the
- * eyebrows, with no hair on the forehead below them. The constant names are part of saved portrait codes and must not
- * be renamed.
+ * eyebrows, with no hair on the forehead below them. A neurohelmet reads the wearer's brainwaves through contact, so it
+ * is made to fit the head, and only the people who pilot with one are offered it. The constant names are part of saved
+ * portrait codes and must not be renamed.
  */
 public enum PortraitHat {
     NONE,
@@ -49,7 +54,50 @@ public enum PortraitHat {
     BLUE_CAP,
     GREEN_CAP,
     KEPI,
-    SIDE_CAP;
+    SIDE_CAP,
+    NEUROHELMET_PRIMITIVE(PortraitRole.MEKWARRIOR, PortraitRole.LAM_PILOT),
+    NEUROHELMET_REGULAR(PortraitRole.MEKWARRIOR, PortraitRole.LAM_PILOT),
+    NEUROHELMET_STAR_LEAGUE(PortraitRole.MEKWARRIOR, PortraitRole.LAM_PILOT),
+    NEUROHELMET_CLAN(PortraitRole.MEKWARRIOR, PortraitRole.LAM_PILOT),
+    NEUROHELMET_AEROSPACE(PortraitRole.AEROSPACE_PILOT, PortraitRole.LAM_PILOT);
+
+    private final Set<PortraitRole> roles;
+    private final boolean isNeurohelmet;
+
+    /** A hat for everyone. */
+    PortraitHat() {
+        roles = EnumSet.allOf(PortraitRole.class);
+        isNeurohelmet = false;
+    }
+
+    /** A neurohelmet, for these jobs only. */
+    PortraitHat(PortraitRole firstRole, PortraitRole... otherRoles) {
+        roles = EnumSet.of(firstRole, otherRoles);
+        isNeurohelmet = true;
+    }
+
+    /**
+     * @param role a person's job, or {@code null} if it is not known
+     *
+     * @return {@code true} if people with that job wear this hat; always so if the job is not known
+     */
+    public boolean suits(@Nullable PortraitRole role) {
+        return (role == null) || roles.contains(role);
+    }
+
+    /**
+     * @return {@code true} if all hair on the head is tucked away inside, so that the helmet can touch the skin
+     */
+    boolean hidesAllHair() {
+        return isNeurohelmet;
+    }
+
+    /**
+     * @return {@code true} if this is worn over the uniform, because it rests on the shoulders
+     */
+    boolean isWornOverUniform() {
+        return isNeurohelmet && (this != NEUROHELMET_CLAN);
+    }
 
     /**
      * @return the name of the pictures and of the table row for this hat

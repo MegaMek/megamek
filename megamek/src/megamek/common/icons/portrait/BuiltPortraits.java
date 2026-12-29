@@ -162,7 +162,7 @@ public final class BuiltPortraits {
 
     /**
      * Dresses the person in a portrait for a job. The face and hair stay as they are, and so do clothes and a
-     * background that already suit the job.
+     * background that already suit the job. A hat that people with that job do not wear is taken off.
      *
      * @param portrait the portrait as it is now
      * @param role     the job to dress for
@@ -180,12 +180,16 @@ public final class BuiltPortraits {
         boolean uniformSuits = (uniform != null) && uniform.roles().contains(role);
         PortraitPartCatalog.Background background = parts.findBackground(recipe.background());
         boolean backgroundSuits = (background != null) && background.roles().contains(role);
-        if (uniformSuits && backgroundSuits) {
+        boolean hatSuits = recipe.hat().suits(role);
+        if (uniformSuits && backgroundSuits && hatSuits) {
             return portrait;
         }
         PortraitRecipe outfit = new PortraitRandomizer(parts, new Random()).changeOutfit(recipe, role);
         PortraitRecipe dressed = recipe.withOutfit(uniformSuits ? recipe.uniform() : outfit.uniform(),
               backgroundSuits ? recipe.background() : outfit.background());
+        if (!hatSuits) {
+            dressed = dressed.withHat(PortraitHat.NONE);
+        }
         LOGGER.debug("[PortraitBuilder] Dressed {} for {}: {}", recipe.toCode(), role, dressed.toCode());
         return toPortrait(dressed);
     }

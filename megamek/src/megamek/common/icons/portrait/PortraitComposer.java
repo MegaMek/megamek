@@ -208,12 +208,20 @@ final class PortraitComposer {
         if (wearsGlasses) {
             drawOver(portrait, place(rowsOf(glassesPart, 0, HEIGHT), placement));
         }
-        if (hat != null) {
+        if ((hat != null) && !recipe.hat().isWornOverUniform()) {
             drawOver(portrait, place(hat.picture(), placement));
         }
         PortraitLayer wornUniform = moveDown(load("uniform", uniform.name()), drop);
+        PortraitLayer helmet = ((hat != null) && recipe.hat().isWornOverUniform())
+              ? place(hat.picture(), placement) : null;
+        if (helmet != null) {
+            keepUniformUnderHelmet(wornUniform, helmet);
+        }
         shadeNeck(portrait, face, wornUniform);
         drawOver(portrait, wornUniform);
+        if (helmet != null) {
+            drawOver(portrait, helmet);
+        }
         addFilmFinish(portrait);
         stampStrip(portrait);
         return portrait.toOpaqueImage();
@@ -233,7 +241,23 @@ final class PortraitComposer {
         // hats come as one picture with the hair mask below the hat
         PortraitLayer both = load(file);
         int height = both.height / 2;
-        return new WornHat(rowsOf(both, 0, height), rowsOf(both, height, height));
+        PortraitLayer hairMask = recipe.hat().hidesAllHair() ? new PortraitLayer(both.width, height)
+              : rowsOf(both, height, height);
+        return new WornHat(rowsOf(both, 0, height), hairMask);
+    }
+
+    /** Takes away what would show of the uniform inside the collar of a helmet that rests on the shoulders. */
+    private static void keepUniformUnderHelmet(PortraitLayer uniform, PortraitLayer helmet) {
+        for (int x = 0; x < uniform.width; x++) {
+            float solidBelow = 0;
+            for (int y = uniform.height - 1; y >= 0; y--) {
+                int index = (y * uniform.width) + x;
+                solidBelow = Math.max(solidBelow, helmet.alpha()[index]);
+                for (float[] channel : uniform.channels) {
+                    channel[index] *= 1 - solidBelow;
+                }
+            }
+        }
     }
 
     private static void keepHairUnderHat(PortraitLayer hair, @Nullable WornHat hat, Placement placement) {

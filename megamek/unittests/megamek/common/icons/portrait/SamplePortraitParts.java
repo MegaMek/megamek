@@ -139,7 +139,7 @@ final class SamplePortraitParts {
               name,odds,oval,round,square,diamond,oblong,heart
               round,1,1,1,1,1,1,1
               """);
-        write(directory, "hats.csv", "name\nblack-beret\n");
+        write(directory, "hats.csv", "name\nblack-beret\nneurohelmet-regular\nneurohelmet-clan\n");
         String[] skins = { "light", "medium", "tan", "dark", "asian" };
         StringBuilder hairColors = new StringBuilder("skin,black,brown,blonde,red,light_brown\n");
         StringBuilder eyeColors = new StringBuilder("skin,brown,hazel,green,blue,grey\n");
@@ -163,7 +163,9 @@ final class SamplePortraitParts {
                 writeGlasses(directory, "glasses/" + head + "-round_" + angle);
             }
             for (String head : new String[] { "f-one", "f-two", "m-one" }) {
-                writeHat(directory, "hat/" + head + "-black-beret_" + angle);
+                writeHat(directory, "hat/" + head + "-black-beret_" + angle, false);
+                writeHat(directory, "hat/" + head + "-neurohelmet-regular_" + angle, true);
+                writeHat(directory, "hat/" + head + "-neurohelmet-clan_" + angle, true);
             }
             for (String hairstyle : new String[] { "f-bob", "f-bun", "m-crew" }) {
                 writePicture(directory, "hair/" + hairstyle + "-front_" + angle, GREY, 90, 60, 130);
@@ -201,11 +203,14 @@ final class SamplePortraitParts {
     }
 
     /** Writes a hat the way the real ones are stored: the hat, and one picture below it, where hair can be seen. */
-    private static void writeHat(Path directory, String name) throws IOException {
+    private static void writeHat(Path directory, String name, boolean hasCollar) throws IOException {
         BufferedImage image = new BufferedImage(PortraitComposer.WIDTH, 2 * PortraitComposer.HEIGHT,
               BufferedImage.TYPE_INT_ARGB);
         for (int x = 0; x < image.getWidth(); x++) {
             for (int y = 50; y < 80; y++) {
+                image.setRGB(x, y, 0xFF902020);
+            }
+            for (int y = 270; hasCollar && (y < PortraitComposer.HEIGHT); y++) {
                 image.setRGB(x, y, 0xFF902020);
             }
             for (int y = 110; y < PortraitComposer.HEIGHT; y++) {

@@ -71,6 +71,7 @@ import megamek.client.event.BoardViewEvent;
 import megamek.client.event.BoardViewListener;
 import megamek.client.event.MekDisplayEvent;
 import megamek.client.event.MekDisplayListener;
+import megamek.client.generator.CrewPortraitGenerator;
 import megamek.client.ratgenerator.GenerationContext;
 import megamek.client.ui.Messages;
 import megamek.client.ui.clientGUI.audio.AudioService;
@@ -2950,6 +2951,7 @@ public class ClientGUI extends AbstractClientGUI
                 }
 
                 if (!loadedUnits.isEmpty()) {
+                    CrewPortraitGenerator.fillInMissing(loadedUnits);
                     client.sendAddEntity(loadedUnits);
                     String msg = client.getLocalPlayer()
                           + " loaded MUL file for player: "

@@ -47,6 +47,7 @@ import javax.swing.SwingConstants;
 
 import jakarta.annotation.Nullable;
 import megamek.client.Client;
+import megamek.client.generator.CrewPortraitGenerator;
 import megamek.client.generator.RandomGenderGenerator;
 import megamek.client.generator.RandomNameGenerator;
 import megamek.client.ui.Messages;
@@ -174,6 +175,7 @@ public class MegaMekUnitSelectorDialog extends AbstractUnitSelectorDialog {
             autoSetSkillsAndName(entity, owner);
             entity.setOwner(owner);
         }
+        CrewPortraitGenerator.fillInMissing(entities);
         // sent over this machine's own connection whoever the units are for, the way reinforcements during a game
         // have always been sent: a remote player has no client here to send through
         clientGUI.getClient().sendAddEntity(entities);

@@ -102,6 +102,7 @@ import megamek.client.bot.BotFactory;
 import megamek.client.bot.princess.BehaviorSettings;
 import megamek.client.bot.princess.BehaviorSettingsFactory;
 import megamek.client.bot.ui.swing.BotGUI;
+import megamek.client.generator.CrewPortraitGenerator;
 import megamek.client.generator.RandomCallsignGenerator;
 import megamek.client.generator.RandomNameGenerator;
 import megamek.client.ui.Messages;
@@ -3261,6 +3262,7 @@ public class ChatLounge extends AbstractPhaseDisplay
             }
 
             if (!newEntities.isEmpty()) {
+                CrewPortraitGenerator.fillInMissing(newEntities);
                 client().sendAddEntity(newEntities);
                 String msg = client().getLocalPlayer() +
                       " loaded units from Clipboard for player: " +

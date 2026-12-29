@@ -32,6 +32,7 @@
  */
 package megamek.client.generator;
 
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -42,14 +43,20 @@ import megamek.common.icons.Portrait;
 import megamek.common.icons.portrait.BuiltPortraits;
 import megamek.common.icons.portrait.PortraitAncestry;
 import megamek.common.icons.portrait.PortraitImplantKind;
+import megamek.common.icons.portrait.PortraitPartCatalog.Head;
+import megamek.common.icons.portrait.PortraitRecipe;
 import megamek.common.icons.portrait.PortraitRole;
 import megamek.common.icons.portrait.PortraitSubject;
 import megamek.common.options.OptionsConstants;
 import megamek.common.options.PilotOptions;
+import megamek.common.preference.PreferenceManager;
+import megamek.common.units.Crew;
 import megamek.common.units.Entity;
+import megamek.logging.MMLogger;
 
 /** Builds random portraits for the crews of units, to suit their gender, their name and the unit they crew. */
 public final class CrewPortraitGenerator {
+    private static final MMLogger LOGGER = MMLogger.create(CrewPortraitGenerator.class);
 
     private CrewPortraitGenerator() {}
 
@@ -64,6 +71,74 @@ public final class CrewPortraitGenerator {
      */
     public static @Nullable Portrait generate(Entity entity, String name, Gender gender) {
         return BuiltPortraits.createRandom(describe(entity, name, gender));
+    }
+
+    /**
+     * Builds a random portrait for every crew member who has none, if the player's client settings ask for that. A
+     * gender that was never set is rolled and kept, so that it goes with the portrait from then on.
+     *
+     * @param entities the units that are about to join the game; their owners must be set
+     */
+    public static void fillInMissing(Collection<Entity> entities) {
+        if (!PreferenceManager.getClientPreferences().generatePortraits()) {
+            LOGGER.debug("[PortraitBuilder] Missing portraits are not generated: switched off in the client settings");
+            return;
+        }
+        if (!BuiltPortraits.isAvailable()) {
+            LOGGER.debug("[PortraitBuilder] Missing portraits are not generated: the portrait parts are not installed");
+            return;
+        }
+        int builtPortraits = 0;
+        int keptPortraits = 0;
+        for (Entity entity : entities) {
+            Crew crew = entity.getCrew();
+            for (int slot = 0; (crew != null) && (slot < crew.getSlotCount()); slot++) {
+                if (!crew.getPortrait(slot).hasDefaultFilename()) {
+                    keptPortraits++;
+                    continue;
+                }
+                if (crew.getGender(slot) == Gender.RANDOMIZE) {
+                    crew.setGender(RandomGenderGenerator.generate(), slot);
+                }
+                if (giveNewPortrait(entity, crew, slot)) {
+                    builtPortraits++;
+                }
+            }
+        }
+        LOGGER.info("[PortraitBuilder] Generated {} missing portraits for {} new units, kept {} portraits",
+              builtPortraits, entities.size(), keptPortraits);
+    }
+
+    /**
+     * Replaces the built portraits that no longer match the gender of the crew member, if the player's client settings
+     * ask for generated portraits. Random names bring a random gender with them. Pictures from files are left alone,
+     * because nothing says who they show.
+     *
+     * @param entity the unit whose crew got new names
+     */
+    public static void replaceMismatched(Entity entity) {
+        if (!PreferenceManager.getClientPreferences().generatePortraits()) {
+            return;
+        }
+        Crew crew = entity.getCrew();
+        for (int slot = 0; slot < crew.getSlotCount(); slot++) {
+            Portrait portrait = crew.getPortrait(slot);
+            PortraitRecipe recipe = BuiltPortraits.getRecipe(portrait.getCategory(), portrait.getFilename());
+            Head head = (recipe == null) ? null : BuiltPortraits.getCatalog().findHead(recipe.head());
+            if ((head != null) && (head.isFemale() != crew.getGender(slot).isFemale())
+                  && giveNewPortrait(entity, crew, slot)) {
+                LOGGER.debug("[PortraitBuilder] New portrait for {}, whose gender changed", crew.getName(slot));
+            }
+        }
+    }
+
+    private static boolean giveNewPortrait(Entity entity, Crew crew, int slot) {
+        Portrait portrait = generate(entity, crew.getName(slot), crew.getGender(slot));
+        if (portrait == null) {
+            return false;
+        }
+        crew.setPortrait(portrait, slot);
+        return true;
     }
 
     /**

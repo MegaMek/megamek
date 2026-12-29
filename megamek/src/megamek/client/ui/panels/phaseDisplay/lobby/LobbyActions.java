@@ -622,6 +622,7 @@ public class LobbyActions {
                 e.getCrew().setName(RandomNameGenerator.getInstance().generate(gender, e.getCrew().isClanPilot(i),
                       e.getOwner().getName()), i);
             }
+            CrewPortraitGenerator.replaceMismatched(e);
         }
         sendUpdates(entities);
     }

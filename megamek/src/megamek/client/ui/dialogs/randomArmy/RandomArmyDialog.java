@@ -49,6 +49,7 @@ import javax.swing.SwingConstants;
 
 import jakarta.annotation.Nullable;
 import megamek.client.Client;
+import megamek.client.generator.CrewPortraitGenerator;
 import megamek.client.generator.RandomGenderGenerator;
 import megamek.client.generator.RandomNameGenerator;
 import megamek.client.ratgenerator.ExistingLift;
@@ -228,6 +229,7 @@ public class RandomArmyDialog extends AbstractRandomArmyDialog {
                 return false;
             }
         }
+        CrewPortraitGenerator.fillInMissing(entities);
         // sent over this machine's own connection whoever the units are for
         client.sendAddEntity(entities);
         String chatMessage = Messages.getString("RandomArmyDialog.loadedUnitsChat",

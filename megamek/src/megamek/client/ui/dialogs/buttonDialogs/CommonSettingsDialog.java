@@ -260,6 +260,8 @@ public class CommonSettingsDialog extends AbstractButtonDialog
     private final JCheckBox useAverageSkills =
           new JCheckBox(Messages.getString("CommonSettingsDialog.useAverageSkills"));
     private final JCheckBox generateNames = new JCheckBox(Messages.getString("CommonSettingsDialog.generateNames"));
+    private final JCheckBox generatePortraits =
+          new JCheckBox(Messages.getString("CommonSettingsDialog.generatePortraits"));
     private final JCheckBox showUnitId = new JCheckBox(Messages.getString("CommonSettingsDialog.showUnitId"));
     private final JCheckBox showAutoResolvePanel = new JCheckBox(Messages.getString(
           "CommonSettingsDialog.showAutoResolvePanel"));
@@ -2680,9 +2682,10 @@ public class CommonSettingsDialog extends AbstractButtonDialog
         configureCheckBox(defaultAutoEjectDisabled, null);
         configureCheckBox(useAverageSkills, null);
         configureCheckBox(generateNames, null);
+        configureCheckBox(generatePortraits, Messages.getString("CommonSettingsDialog.generatePortraits.tooltip"));
         row = new ArrayList<>();
         row.add(createUnitDefaultsGrid(unitStartCharLabel, unitStartChar,
-              defaultAutoEjectDisabled, useAverageSkills, generateNames));
+              defaultAutoEjectDisabled, useAverageSkills, generateNames, generatePortraits));
         comps.add(row);
 
         addLineSpacer(comps);
@@ -2844,6 +2847,7 @@ public class CommonSettingsDialog extends AbstractButtonDialog
             defaultAutoEjectDisabled.setSelected(CLIENT_PREFERENCES.defaultAutoEjectDisabled());
             useAverageSkills.setSelected(CLIENT_PREFERENCES.useAverageSkills());
             generateNames.setSelected(CLIENT_PREFERENCES.generateNames());
+            generatePortraits.setSelected(CLIENT_PREFERENCES.generatePortraits());
             showUnitId.setSelected(CLIENT_PREFERENCES.getShowUnitId());
             showAutoResolvePanel.setSelected(CLIENT_PREFERENCES.getShowAutoResolvePanel());
             pauseBotGamesAtStart.setSelected(GUIP.getBotCommandsPauseAtStart());
@@ -3349,6 +3353,7 @@ public class CommonSettingsDialog extends AbstractButtonDialog
         CLIENT_PREFERENCES.setDefaultAutoEjectDisabled(defaultAutoEjectDisabled.isSelected());
         CLIENT_PREFERENCES.setUseAverageSkills(useAverageSkills.isSelected());
         CLIENT_PREFERENCES.setGenerateNames(generateNames.isSelected());
+        CLIENT_PREFERENCES.setGeneratePortraits(generatePortraits.isSelected());
         CLIENT_PREFERENCES.setShowUnitId(showUnitId.isSelected());
         CLIENT_PREFERENCES.setShowAutoResolvePanel(showAutoResolvePanel.isSelected());
         GUIP.setBotCommandsPauseAtStart(pauseBotGamesAtStart.isSelected());

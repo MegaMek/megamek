@@ -42,7 +42,7 @@ import javax.imageio.ImageIO;
 
 /** Writes a tiny but complete set of portrait parts, so that the tests do not need the real pictures. */
 final class SamplePortraitParts {
-    private static final int[] ANGLES = { -8, 0, 6, 15, 26 };
+    private static final int[] ANGLES = { 0, 6, 15, 26 };
     private static final int SKIN = 0xFFC09070;
     static final int ROAD = 0xFF302010;
     private static final int GREY = 0xFF606060;

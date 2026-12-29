@@ -118,6 +118,7 @@ public record LobbyMekPopupActions(ChatLounge lobby) implements ActionListener {
             case LMP_SKILLS:
             case LMP_NAME:
             case LMP_CALLSIGN:
+            case LMP_PORTRAIT:
             case LMP_RAPID_FIRE_MG_ON:
             case LMP_RAPID_FIRE_MG_OFF:
             case LMP_HOT_LOAD_ON:
@@ -163,6 +164,10 @@ public record LobbyMekPopupActions(ChatLounge lobby) implements ActionListener {
             case LMP_SBF_FORMATION:
             case LMP_FC_DELETE_EMPTY:
                 forceAction(command, entities, info);
+                break;
+
+            default:
+                LOGGER.warn("Lobby menu command {} is not handled, so nothing happens", command);
                 break;
         }
     }

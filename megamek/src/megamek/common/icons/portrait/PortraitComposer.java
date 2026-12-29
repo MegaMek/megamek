@@ -65,7 +65,7 @@ final class PortraitComposer {
     static final int HEIGHT = 320;
     private static final int PIXELS = WIDTH * HEIGHT;
 
-    private static final int[] HEAD_ANGLES = { -8, 0, 6, 15, 26 };
+    private static final int[] HEAD_ANGLES = { 0, 6, 15, 26 };
 
     private static final int CHIN_X = 128;
     private static final int CHIN_Y = 231;

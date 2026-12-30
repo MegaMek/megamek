@@ -118,8 +118,18 @@ public class BASE64ImageView extends ImageView {
         return super.getImageURL();
     }
 
+    /**
+     * @param element the picture element
+     *
+     * @return {@code true} when the picture's data is part of the text itself, rather than a link to it
+     */
+    static boolean isEmbeddedImage(Element element) {
+        return (element.getAttributes().getAttribute(HTML.Attribute.SRC) instanceof String source)
+              && isBase64Encoded(source);
+    }
+
     // checks if the given src is encoded
-    private boolean isBase64Encoded(String src) {
+    private static boolean isBase64Encoded(String src) {
         return src != null && src.contains("base64,");
     }
 

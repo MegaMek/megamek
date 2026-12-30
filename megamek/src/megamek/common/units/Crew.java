@@ -45,6 +45,7 @@ import java.util.Vector;
 
 import jakarta.annotation.Nullable;
 import megamek.client.ui.clientGUI.tooltip.PilotToolTip;
+import megamek.common.PlainNames;
 import megamek.common.Report;
 import megamek.common.actions.WeaponAttackAction;
 import megamek.common.compute.Compute;
@@ -297,7 +298,7 @@ public class Crew implements Serializable {
 
         int slots = Math.max(1, crewType.getCrewSlots());
         names = new String[slots];
-        Arrays.fill(getNames(), name);
+        Arrays.fill(getNames(), PlainNames.clean(name));
         nicknames = new String[slots];
         Arrays.fill(getNicknames(), "");
         genders = new Gender[slots];
@@ -372,6 +373,22 @@ public class Crew implements Serializable {
     }
     // endregion Constructors
 
+    /**
+     * Received and loaded objects bypass the setters, so their names are cleaned here.
+     *
+     * @return this crew
+     */
+    @Serial
+    protected Object readResolve() {
+        for (int slot = 0; slot < names.length; slot++) {
+            names[slot] = PlainNames.clean(names[slot]);
+        }
+        for (int slot = 0; slot < nicknames.length; slot++) {
+            nicknames[slot] = PlainNames.clean(nicknames[slot]);
+        }
+        return this;
+    }
+
     public String[] getNames() {
         return names;
     }
@@ -385,7 +402,7 @@ public class Crew implements Serializable {
     }
 
     public void setName(final String name, final int pos) {
-        getNames()[pos] = name;
+        getNames()[pos] = PlainNames.clean(name);
     }
 
     public String[] getNicknames() {
@@ -402,7 +419,7 @@ public class Crew implements Serializable {
     }
 
     public void setNickname(final String nickname, final int pos) {
-        getNicknames()[pos] = nickname;
+        getNicknames()[pos] = PlainNames.clean(nickname);
     }
 
     public Gender[] getGenders() {

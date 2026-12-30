@@ -42,6 +42,7 @@ import java.util.Objects;
 import java.util.stream.Collectors;
 
 import jakarta.annotation.Nullable;
+import megamek.common.PlainNames;
 import megamek.common.Player;
 import megamek.common.game.Game;
 import megamek.common.icons.Camouflage;
@@ -114,12 +115,23 @@ public final class Force implements Serializable {
         return new Force(name, -1, new Camouflage(), owner);
     }
 
+    /**
+     * Received and loaded objects bypass the setters, so their names are cleaned here.
+     *
+     * @return this force
+     */
+    @Serial
+    private Object readResolve() {
+        name = PlainNames.clean(name);
+        return this;
+    }
+
     public String getName() {
         return name;
     }
 
     public void setName(String n) {
-        name = n;
+        name = PlainNames.clean(n);
     }
 
     public int getId() {

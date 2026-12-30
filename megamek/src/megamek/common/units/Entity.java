@@ -57,6 +57,7 @@ import megamek.client.ui.util.PlayerColour;
 import megamek.client.ui.util.ViewFormatting;
 import megamek.codeUtilities.StringUtility;
 import megamek.common.*;
+import megamek.common.PlainNames;
 import megamek.common.actions.*;
 import megamek.common.battleArmor.BattleArmor;
 import megamek.common.battleArmor.BattleArmorHandles;
@@ -1460,11 +1461,26 @@ public abstract class Entity extends TurnOrdered
      * @param model The unit code.
      */
     public void setModel(String model) {
-        this.model = model;
+        this.model = PlainNames.clean(model);
         // shortName and displayName are derived from the model; invalidate the cached copies so they are
         // regenerated on next access (see setChassis).
         shortName = null;
         displayName = null;
+    }
+
+    /**
+     * Received and loaded objects bypass the setters, so their names are cleaned here.
+     *
+     * @return this unit
+     */
+    @Serial
+    protected Object readResolve() {
+        chassis = PlainNames.clean(chassis);
+        model = PlainNames.clean(model);
+        clanChassisName = PlainNames.clean(clanChassisName);
+        displayName = PlainNames.clean(displayName);
+        shortName = PlainNames.clean(shortName);
+        return this;
     }
 
     /**
@@ -1487,7 +1503,7 @@ public abstract class Entity extends TurnOrdered
      * @param chassis The chassis name.
      */
     public void setChassis(String chassis) {
-        this.chassis = chassis;
+        this.chassis = PlainNames.clean(chassis);
         // shortName and displayName are derived from the chassis; invalidate the cached copies so they are
         // regenerated on next access. Otherwise a name generated before the chassis was set (e.g. during
         // construction) sticks around, which is how AbstractBuildingEntity units ended up displaying "null".
@@ -1497,7 +1513,7 @@ public abstract class Entity extends TurnOrdered
 
     /** Sets the {@link #clanChassisName} for this unit, e.g. "Timber Wolf". */
     public void setClanChassisName(String name) {
-        clanChassisName = Objects.requireNonNullElse(name, "");
+        clanChassisName = Objects.requireNonNullElse(PlainNames.clean(name), "");
         // shortName and displayName include the clan chassis name; invalidate the cached copies so they are
         // regenerated on next access (see setChassis).
         shortName = null;

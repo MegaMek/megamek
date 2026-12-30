@@ -40,8 +40,13 @@ import javax.swing.text.View;
 import javax.swing.text.ViewFactory;
 import javax.swing.text.html.HTML;
 import javax.swing.text.html.HTMLEditorKit;
+import javax.swing.text.html.InlineView;
 
 
+/**
+ * Shows the HTML of the game reports, including the pictures embedded in it. Pictures that are only linked to, and
+ * embedded objects, are left out.
+ */
 public class BASE64ToolKit extends HTMLEditorKit {
 
     private static HTMLFactory factory = null;
@@ -63,7 +68,12 @@ public class BASE64ToolKit extends HTMLEditorKit {
                     Object o = (elementName != null) ? null : attrs.getAttribute(StyleConstants.NameAttribute);
                     if (o instanceof HTML.Tag kind) {
                         if (kind == HTML.Tag.IMG) {
-                            return new BASE64ImageView(elem);
+                            return BASE64ImageView.isEmbeddedImage(elem)
+                                  ? new BASE64ImageView(elem)
+                                  : new InlineView(elem);
+                        }
+                        if ((kind == HTML.Tag.OBJECT) || (kind == HTML.Tag.FRAME)) {
+                            return new InlineView(elem);
                         }
                     }
                     return super.create(elem);

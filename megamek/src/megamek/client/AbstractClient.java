@@ -50,6 +50,7 @@ import megamek.client.generator.RandomUnitGenerator;
 import megamek.client.ui.Base64Image;
 import megamek.client.ui.Messages;
 import megamek.client.ui.util.RefusedConnectionNotifier;
+import megamek.common.PlainNames;
 import megamek.common.Player;
 import megamek.common.board.Board;
 import megamek.common.enums.GamePhase;
@@ -124,7 +125,7 @@ public abstract class AbstractClient implements IClient {
      * @param port the host port
      */
     public AbstractClient(String name, String host, int port) {
-        this.name = name;
+        this.name = PlainNames.clean(name);
         this.host = host;
         this.port = port;
     }
@@ -390,7 +391,7 @@ public abstract class AbstractClient implements IClient {
     }
 
     protected void setName(String newName) {
-        name = newName;
+        name = PlainNames.clean(newName);
     }
 
     /**

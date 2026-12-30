@@ -52,7 +52,6 @@ import megamek.common.equipment.MiscType;
 import megamek.common.equipment.Mounted;
 import megamek.common.game.Game;
 import megamek.common.options.OptionsConstants;
-import megamek.common.planetaryConditions.PlanetaryConditions;
 import megamek.common.rolls.PilotingRollData;
 import megamek.common.rolls.Roll;
 import megamek.common.rolls.TargetRoll;
@@ -828,36 +827,21 @@ class HeatResolver extends AbstractTWRuleHandler {
                   !entity.getCrew().isDoomed() &&
                   !entity.getCrew().isEjected()) {
                 int heatLimitDesc = 1;
+                int damageToCrew = 0;
 
                 RulesHeat.LifeSupportHeat lifeSupportHeat =
                       Game.rulesManager.getRulesHeat().checkLifeSupportHeat(damageHeat,
                       torsoMountedCockpit, mtHeat, entity.hasAbility(OptionsConstants.MD_PAIN_SHUNT));
-                int normalDamage = (lifeSupportHeat != null) ? lifeSupportHeat.damageAmount() : 0;
-                int extremeColdDamage = Game.rulesManager.getRulesEnvironment()
-                      .getExtremeColdLifeSupportDamage(getGame().getPlanetaryConditions(), damageHeat);
-                int extremeHeatDamage = Game.rulesManager.getRulesEnvironment()
-                      .getExtremeHeatLifeSupportExtraDamage(getGame().getPlanetaryConditions(), damageHeat,
-                            normalDamage);
-                int totalDamageToCrew = normalDamage + extremeColdDamage + extremeHeatDamage;
                 if (lifeSupportHeat != null) {
                     heatLimitDesc = lifeSupportHeat.heatLevel();
-                    if (totalDamageToCrew > 0) {
-                        report = new Report(5070);
-                        report.subject = entity.getId();
-                        report.addDesc(entity);
-                        report.add(heatLimitDesc);
-                        report.add(totalDamageToCrew);
-                        addReport(report);
-                        addReport(gameManager.damageCrew(entity, totalDamageToCrew));
-                    }
-                } else if (totalDamageToCrew > 0) {
+                    damageToCrew = lifeSupportHeat.damageAmount();
                     report = new Report(5070);
                     report.subject = entity.getId();
                     report.addDesc(entity);
-                    report.add(damageHeat);
-                    report.add(totalDamageToCrew);
+                    report.add(heatLimitDesc);
+                    report.add(damageToCrew);
                     addReport(report);
-                    addReport(gameManager.damageCrew(entity, totalDamageToCrew));
+                    addReport(gameManager.damageCrew(entity, damageToCrew));
                 }
             } else if (mtHeat &&
                   (entity.heat >= 32) &&
@@ -1335,29 +1319,28 @@ class HeatResolver extends AbstractTWRuleHandler {
 
     void adjustHeatExtremeTemp(Entity entity, Vector<Report> vPhaseReport) {
         Report report;
-        PlanetaryConditions conditions = getGame().getPlanetaryConditions();
-        int heatToApply = Game.rulesManager.getRulesEnvironment().getExtremeHeatBuildup(conditions);
-        int coldDissipation = Game.rulesManager.getRulesEnvironment().getExtremeColdDissipation(conditions);
-        if (entity.isSpaceborne() || ((heatToApply == 0) && (coldDissipation == 0))) {
+        int tempDiff = getGame().getPlanetaryConditions().getTemperatureDifference(50, -30);
+        if (entity.isSpaceborne() || (tempDiff == 0)) {
             return;
-        }
-        if (heatToApply > 0) {
-            int heatToAdd = Game.rulesManager.getRulesArmor().reduceExtremeHeat(entity, heatToApply);
-            entity.heatFromExternal += heatToAdd;
-            report = new Report(5020);
-            report.subject = entity.getId();
-            report.add(heatToAdd);
-            vPhaseReport.add(report);
-            if (heatToAdd < heatToApply) {
-                report = new Report(5550);
+        } else {
+            if (getGame().getPlanetaryConditions().getTemperature() > 50) {
+                int heatToAdd = Game.rulesManager.getRulesArmor().reduceExtremeHeat(entity, tempDiff);
+                entity.heatFromExternal += heatToAdd;
+                report = new Report(5020);
+                report.subject = entity.getId();
+                report.add(heatToAdd);
+                vPhaseReport.add(report);
+                if (heatToAdd < tempDiff) {
+                    report = new Report(5550);
+                    vPhaseReport.add(report);
+                }
+            } else {
+                entity.heatFromExternal -= tempDiff;
+                report = new Report(5025);
+                report.subject = entity.getId();
+                report.add(tempDiff);
                 vPhaseReport.add(report);
             }
-        } else if (coldDissipation > 0) {
-            entity.heatFromExternal -= coldDissipation;
-            report = new Report(5025);
-            report.subject = entity.getId();
-            report.add(coldDissipation);
-            vPhaseReport.add(report);
         }
     }
 
@@ -1376,14 +1359,6 @@ class HeatResolver extends AbstractTWRuleHandler {
         boolean usesAvoidingShutdown = Game.rulesManager.getRulesHeat().usesAvoidingShutdown(isAvoidingShutdownOptionOn);
         TargetRoll target = HeatShutdownTargets.shutdownAvoidance(entity.heat, entity.getCrew().getPiloting(),
               hotDogModifier, usesAvoidingShutdown);
-        int extremeTemperatureModifier = Game.rulesManager.getRulesEnvironment()
-              .getExtremeTemperatureAvoidModifier(getGame().getPlanetaryConditions());
-        if (extremeTemperatureModifier != 0) {
-            String modifierName = (extremeTemperatureModifier > 0)
-                  ? "Extreme Heat"
-                  : "Extreme Cold";
-            target.addModifier(extremeTemperatureModifier, modifierName);
-        }
         LOGGER.debug("[HeatShutdown] {} at heat {}: avoid on {} ({}); Avoiding Shutdown option {}, in play {}",
               entity.getDisplayName(), entity.heat, target.getValue(), target.getDesc(), isAvoidingShutdownOptionOn,
               usesAvoidingShutdown);

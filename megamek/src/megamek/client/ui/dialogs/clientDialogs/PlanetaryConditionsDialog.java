@@ -64,9 +64,16 @@ import megamek.client.ui.util.UIUtil.OptionPanel;
 import megamek.client.ui.util.UIUtil.TipLabel;
 import megamek.codeUtilities.MathUtility;
 import megamek.common.Configuration;
-import megamek.common.game.Game;
-import megamek.common.planetaryConditions.*;
-import megamek.common.rules.core.CoreRulesManager;
+import megamek.common.planetaryConditions.Atmosphere;
+import megamek.common.planetaryConditions.AtmosphericTaint;
+import megamek.common.planetaryConditions.BlowingSand;
+import megamek.common.planetaryConditions.EMI;
+import megamek.common.planetaryConditions.Fog;
+import megamek.common.planetaryConditions.Light;
+import megamek.common.planetaryConditions.PlanetaryConditions;
+import megamek.common.planetaryConditions.Weather;
+import megamek.common.planetaryConditions.Wind;
+import megamek.common.planetaryConditions.WindDirection;
 import megamek.common.util.ImageUtil;
 import megamek.common.util.StringUtil;
 import megamek.common.util.fileUtils.MegaMekFile;
@@ -305,16 +312,7 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
         chkBlowingSands.setSelected(conditions.isBlowingSand());
         chkShiftWindDir.setSelected(conditions.shiftingWindDirection());
         chkShiftWindStr.setSelected(conditions.shiftingWindStrength());
-        //CORE2
-        if (Game.rulesManager instanceof CoreRulesManager) {
-            int level = conditions.getExtremeHeatLevel();
-            if (level == 0) {
-                level = -conditions.getExtremeColdLevel();
-            }
-            fldTemp.setText(Integer.toString(level));
-        } else {
-            fldTemp.setText(Integer.toString(conditions.getTemperature()));
-        }
+        fldTemp.setText(Integer.toString(conditions.getTemperature()));
         fldGrav.setText(Float.toString(conditions.getGravity()));
         chkEMI.setSelected(conditions.getEMI().isEMI());
         chkTerrainAffected.setSelected(conditions.isTerrainAffected());
@@ -341,18 +339,7 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
         conditions.setBlowingSand(blowingSand);
         conditions.setShiftingWindDirection(chkShiftWindDir.isSelected());
         conditions.setShiftingWindStrength(chkShiftWindStr.isSelected());
-        int temperatureInput = StringUtil.toInt(fldTemp.getText(), 25);
-        if (Game.rulesManager instanceof CoreRulesManager) {
-            if (temperatureInput > 0) {
-                conditions.setExtremeHeatLevel(temperatureInput);
-            } else if (temperatureInput < 0) {
-                conditions.setExtremeColdLevel(-temperatureInput);
-            } else {
-                conditions.setTemperature(25);
-            }
-        } else {
-            conditions.setTemperature(temperatureInput);
-        }
+        conditions.setTemperature(StringUtil.toInt(fldTemp.getText(), 25));
         conditions.setGravity(StringUtil.toFloat(fldGrav.getText(), 1.0f));
         EMI emi = chkEMI.isSelected() ? EMI.EMI : EMI.EMI_NONE;
         conditions.setEMI(emi);
@@ -372,9 +359,7 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
         StringBuilder sandTip = new StringBuilder();
         Weather weather = comWeather.getItemAt(comWeather.getSelectedIndex());
         int temp = MathUtility.parseInt(fldTemp.getText(), 0);
-        if ((Game.rulesManager instanceof CoreRulesManager)
-              ? ((temp > 3) || (temp < -3))
-              : ((temp > 200) || (temp < -200))) {
+        if ((temp > 200) || (temp < -200)) {
             tempTip.append(Messages.getString("PlanetaryConditionsDialog.invalid.tempRange"));
         }
 
@@ -400,20 +385,17 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
         }
 
         // The following temperature checks are not exactly what the rules demand, but see the comment above.
-        if (!(Game.rulesManager instanceof CoreRulesManager)
-              && weather.isLightSnowOrSleetOrLightHailOrHeavyHail() && (temp > -40)) {
+        if (weather.isLightSnowOrSleetOrLightHailOrHeavyHail() && (temp > -40)) {
             tempTip.append(Messages.getString("PlanetaryConditionsDialog.invalid.lightSnowTemp"));
             weatherTip.append(Messages.getString("PlanetaryConditionsDialog.invalid.lightSnowTemp"));
         }
 
-        if (!(Game.rulesManager instanceof CoreRulesManager)
-              && weather.isModerateSnowOrHeavySnowOrSnowFlurries() && (temp > -50)) {
+        if (weather.isModerateSnowOrHeavySnowOrSnowFlurries() && (temp > -50)) {
             tempTip.append(Messages.getString("PlanetaryConditionsDialog.invalid.modSnowTemp"));
             weatherTip.append(Messages.getString("PlanetaryConditionsDialog.invalid.modSnowTemp"));
         }
 
-        if (!(Game.rulesManager instanceof CoreRulesManager)
-              && weather.isIceStorm() && (temp > -60)) {
+        if (weather.isIceStorm() && (temp > -60)) {
             tempTip.append(Messages.getString("PlanetaryConditionsDialog.invalid.iceStormTemp"));
             weatherTip.append(Messages.getString("PlanetaryConditionsDialog.invalid.iceStormTemp"));
         }
@@ -515,9 +497,6 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
 
     /** Sets the temperature to at most -40, -50 or -60 for snow conditions. */
     private void adaptTemperature() {
-        if (Game.rulesManager instanceof CoreRulesManager) {
-            return;
-        }
         Weather weather = comWeather.getItemAt(comWeather.getSelectedIndex());
         int maxTemp = switch (weather) {
             case LIGHT_SNOW, SLEET, LIGHT_HAIL, HEAVY_HAIL -> -40;

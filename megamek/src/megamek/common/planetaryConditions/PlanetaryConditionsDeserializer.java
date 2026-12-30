@@ -46,8 +46,6 @@ import megamek.logging.MMLogger;
 public class PlanetaryConditionsDeserializer extends StdDeserializer<PlanetaryConditions> {
 
     static final String TEMPERATURE = "temperature";
-    static final String EXTREME_HEAT_LEVEL = "extremeHeatLevel";
-    static final String EXTREME_COLD_LEVEL = "extremeColdLevel";
     static final String PRESSURE = "pressure";
     static final String TAINT = "taint";
     static final String GRAVITY = "gravity";
@@ -131,12 +129,6 @@ public class PlanetaryConditionsDeserializer extends StdDeserializer<PlanetaryCo
         PlanetaryConditions result = new PlanetaryConditions();
         if (node.has(TEMPERATURE)) {
             result.setTemperature(node.get(TEMPERATURE).intValue());
-        }
-        if (node.has(EXTREME_HEAT_LEVEL)) {
-            result.setExtremeHeatLevel(node.get(EXTREME_HEAT_LEVEL).intValue());
-        }
-        if (node.has(EXTREME_COLD_LEVEL)) {
-            result.setExtremeColdLevel(node.get(EXTREME_COLD_LEVEL).intValue());
         }
         if (node.has(GRAVITY)) {
             result.setGravity(node.get(GRAVITY).floatValue());

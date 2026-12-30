@@ -33,6 +33,8 @@ class PublishTests(unittest.TestCase):
             path = self.root / f"{product}-{version}.tar.gz"
             path.write_bytes(f"built {product} {version}".encode())
             archives[product] = str(path)
+        self.pack = self.root / f"Portraits-{version}.zip"
+        self.pack.write_bytes(b"pinned portraits")
         return inventory, archives
 
     def publish(self, inventory, archives, **kwargs):
@@ -42,9 +44,9 @@ class PublishTests(unittest.TestCase):
             self.validated.append(record)
 
         return publish.publish(
-            inventory, archives, getter=self.fake.get, fetch=self.fake.fetch,
+            inventory, archives, self.pack, getter=self.fake.get, fetch=self.fake.fetch,
             writes=kwargs.pop("writes", self.fake),
-            attest=lambda record, paths: self.attested.append(record["version"]),
+            attest=lambda record, paths, portraits: self.attested.append((record["version"], portraits)),
             validate=validate, **kwargs)
 
     def test_experimental_publishes_prereleases_with_notes_and_record_last(self):
@@ -52,11 +54,13 @@ class PublishTests(unittest.TestCase):
         record = self.publish(*self.prepare())
         self.assertEqual((record["version"], record["channel"]), ("0.51.02.4", "experimental"))
         release.validate_record(record)
-        self.assertEqual(self.attested, ["0.51.02.4"])
+        self.assertEqual(self.attested, [("0.51.02.4", self.pack)])
         kinds = [write[0] for write in self.fake.writes]
         # Notes for all three before any write; then tag, release, upload per product.
         self.assertEqual(kinds[:3], ["notes"] * 3)
-        self.assertEqual(kinds[3:], ["tag", "release", "upload"] * 3 + ["upload"])
+        self.assertEqual(kinds[3:], ["tag", "release", "upload"] * 3 + ["upload", "upload"])
+        self.assertEqual(self.fake.writes[-2], ("upload", "megamek", "Portraits-0.51.02.4.zip"))
+        self.assertNotIn("Portraits", json.dumps(record))
         self.assertEqual(self.fake.writes[-1], ("upload", "megamek", "suite-record-0.51.02.4.json"))
         self.assertTrue(all(w[3] == "v0.51.02.3" for w in self.fake.writes if w[0] == "notes"))
         self.assertTrue(all(w[3] is True for w in self.fake.writes if w[0] == "release"))
@@ -65,6 +69,7 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(entry["name"], f"{product} 0.51.02.4 (Experimental)")
             self.assertIn("**Channel: Experimental**", entry["body"])
             self.assertIn(f"{repo} change since v0.51.02.3", entry["body"])
+            self.assertNotIn("Portraits", entry["body"])
             self.assertEqual(self.fake.tags[repo]["v0.51.02.4"], support.SHA[repo])
         records = release.complete_records(self.fake.releases["megamek"], self.fake.fetch)
         self.assertEqual(release.latest(records, "experimental"), record)
@@ -76,6 +81,10 @@ class PublishTests(unittest.TestCase):
         record = self.publish(*self.prepare("core", None))
         self.assertEqual((record["version"], record["channel"]), ("0.51.02.33", "core"))
         self.assertEqual(record["mmData"]["commit"], branch["mm-data"])
+        self.assertEqual(self.fake.writes[-2:], [
+            ("upload", "megamek", "Portraits-0.51.02.33.zip"),
+            ("upload", "megamek", "suite-record-0.51.02.33.json")])
+        self.assertNotIn("Portraits", json.dumps(record))
         # Never compared with the Experimental release before it.
         self.assertFalse(any(w[0] == "notes" for w in self.fake.writes))
         self.assertTrue(all(w[3] is False for w in self.fake.writes if w[0] == "release"))
@@ -135,6 +144,53 @@ class PublishTests(unittest.TestCase):
         with self.assertRaises(release.UnsafeInventory):
             self.publish(inventory, {"MegaMek": archives["MegaMek"]})
         self.assertEqual(self.fake.writes, [])
+
+    def test_missing_or_wrong_pack_fails_before_any_write(self):
+        inventory, archives = self.prepare()
+        self.pack.unlink()
+        with self.assertRaisesRegex(release.UnsafeInventory, "portrait pack"):
+            self.publish(inventory, archives)
+        self.pack = Path(archives["MegaMek"])
+        with self.assertRaisesRegex(release.UnsafeInventory, "portrait pack"):
+            self.publish(inventory, archives)
+        self.assertEqual(self.fake.writes, [])
+
+    def test_pack_upload_failure_leaves_no_record_and_retry_allocates_next_version(self):
+        fake = self.fake
+
+        def interrupted(repo, release_id, path):
+            asset_id = support.FakeGitHub.upload(fake, repo, release_id, path)
+            if path == self.pack:
+                raise release.UnsafeInventory("upload response lost")
+            return asset_id
+
+        with patch.object(fake, "upload", interrupted), \
+                self.assertRaisesRegex(release.UnsafeInventory, "response lost"):
+            self.publish(*self.prepare())
+        self.assertEqual(release.complete_records(fake.releases["megamek"], fake.fetch), [])
+        self.assertEqual(self.publish(*self.prepare())["version"], "0.51.02.2")
+
+    def test_corrupt_or_replaced_remote_pack_blocks_record(self):
+        for fault in ("bytes", "duplicate", "removed"):
+            with self.subTest(fault=fault):
+                fake = self.fake = support.FakeGitHub(line="0.51.02")
+
+                def fetch(repo, asset_id, destination):
+                    support.FakeGitHub.fetch(fake, repo, asset_id, destination)
+                    if destination.name == self.pack.name:
+                        if fault == "bytes":
+                            destination.write_bytes(b"x" * destination.stat().st_size)
+                        else:
+                            assets = fake.releases["megamek"][0]["assets"]
+                            if fault == "duplicate":
+                                assets.append(dict(assets[-1], id=fake.new_id()))
+                            else:
+                                assets.pop()
+
+                with patch.object(fake, "fetch", fetch), \
+                        self.assertRaisesRegex(release.UnsafeInventory, "asset .*mismatch"):
+                    self.publish(*self.prepare())
+                self.assertEqual(release.complete_records(fake.releases["megamek"], fake.fetch), [])
 
     def test_a_failed_upload_leaves_no_record_and_the_next_run_moves_on(self):
         inventory, archives = self.prepare()

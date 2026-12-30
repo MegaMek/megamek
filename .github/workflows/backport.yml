@@ -2,7 +2,7 @@ name: Backport Merged Pull Requests
 
 # A small bug fix goes to main and to the current release branch. Instead of opening the second pull
 # request by hand, put the "Backport" label on the main pull request. When it merges, this workflow
-# cherry-picks the merged commit onto the current release branch and opens the patch pull request,
+# cherry-picks the fix onto a branch based on the current release and opens the patch pull request,
 # titled with "(PATCH)" after the colon:
 #
 #     Fix #9720: Toxic air breaches the cockpit        (the main pull request)
@@ -17,29 +17,32 @@ name: Backport Merged Pull Requests
 #
 # The label also works when added after the merge.
 #
+# The workflow never merges a patch pull request. Review the release diff against the original fix
+# and merge by hand. Green CI alone is not enough: the cherry-pick skips merge commits, so conflict
+# resolutions made only in those commits may be missing.
+#
 # main and the release branch drift apart, so some fixes will not fit. If the cherry-pick conflicts,
 # the workflow opens the patch pull request as a draft with the conflict committed, and comments on
-# the main pull request with how to resolve it. A draft is never merged automatically: fix the
-# conflict on its branch, mark it ready and merge it by hand.
+# the main pull request with how to resolve it. Fix the conflict on the patch branch and mark the
+# pull request ready for review.
 #
-# With a GitHub App configured, the rest is automatic too. The fix was already reviewed on main, so
-# the patch pull request gets no second review: its CI starts by itself, and the workflow merges it
-# once every CI run on it has passed. The build is the one check that is not a repeat, because the
-# release branch holds older code than main. If the build fails, the patch pull request stays open
-# and a comment on it says why.
+# The run is red when a backport that was asked for has no patch pull request. A comment on the pull
+# request says why. Running it again is safe: a target that already has a patch pull request, open or
+# merged, is left alone. The run is green when there is nothing to do: the patch pull request exists,
+# or the target branch already holds the changes.
 #
-# The App is set with the BACKPORT_APP_ID variable and the BACKPORT_APP_PRIVATE_KEY secret
-# (repository or organization level). It needs write access to contents and pull requests.
+# A failed lookup is retried, never taken to mean "there is no release branch". If the action
+# reports a failure opening a patch pull request, re-run the workflow to try again.
 #
-# To keep the App but stop the automatic merge, set the BACKPORT_AUTO_MERGE variable to "false". The
-# patch pull request is still opened and built; a person merges it. Use this once main has moved far
-# enough from the release branch that every patch should be looked at.
+# With a GitHub App configured, applicable CI runs start automatically. The App is set with the
+# BACKPORT_APP_ID variable and the BACKPORT_APP_PRIVATE_KEY secret (repository or organization
+# level). It needs write access to contents and pull requests.
 #
-# Without the App, the patch pull request is opened with GITHUB_TOKEN. GitHub does not start CI on
-# it then, and nothing is merged automatically: close and reopen it to run CI, then merge it by hand.
+# If the App is absent or token creation fails, the workflow uses GITHUB_TOKEN instead. Close and
+# reopen the patch pull request to start CI in that case.
 #
 # pull_request_target gives the token write access when the main pull request came from a fork. The
-# workflow only cherry-picks the merged commit; it never builds or runs the pull request's code.
+# workflow only cherry-picks the merged commits; it never builds or runs the pull request's code.
 on:
   pull_request_target:
     types: [ closed, labeled ]
@@ -66,8 +69,12 @@ jobs:
           (github.event.label.name == 'Backport' || startsWith(github.event.label.name, 'backport ')))
       )
     runs-on: ubuntu-latest
-    # Long enough to wait for the patch pull request's build before merging it.
-    timeout-minutes: 120
+    # Long enough to try again when GitHub does not answer.
+    timeout-minutes: 90
+    defaults:
+      run:
+        # Naming the shell also turns on "pipefail", so a failed command in a pipe is not missed.
+        shell: bash
 
     steps:
       # Secrets cannot be read in an "if", so this step turns "is the App set up?" into an output.
@@ -77,11 +84,12 @@ jobs:
           APP_ID: ${{ vars.BACKPORT_APP_ID }}
           APP_KEY_PRESENT: ${{ secrets.BACKPORT_APP_PRIVATE_KEY != '' }}
         run: |
+          echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
           if [[ -n "$APP_ID" && "$APP_KEY_PRESENT" == "true" ]]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No backport App is configured. The patch pull request will need a close and reopen to start CI, and a merge by hand."
+            echo "::notice::No backport App is configured. Close and reopen the patch pull request to start CI."
           fi
 
       # A pull request opened with the App's token starts CI like one a person opened. The token only
@@ -114,52 +122,204 @@ jobs:
           patch_title="${patch_title//\$\{/\{}"
           echo "patch_title=${patch_title}" >> "$GITHUB_OUTPUT"
 
-      # The branch the "Backport" label sends a fix to: the BACKPORT_BRANCH variable when it is set,
-      # otherwise the newest releases/<version> branch, compared as version numbers.
-      - name: Find the current release branch
-        id: release
+      # A connection to GitHub sometimes hangs, and git only gives up after five minutes. These
+      # commands go first on the PATH for the steps below, including the backport action's own git.
+      - name: Set up commands that try again
+        run: |
+          bin="$RUNNER_TEMP/backport-bin"
+          mkdir -p "$bin"
+
+          # retry COMMAND...: up to four attempts of 90 seconds. Prints the output of the last one.
+          cat > "$bin/retry" <<'EOF'
+          #!/usr/bin/env bash
+          out="$(mktemp)"
+          err="$(mktemp)"
+          trap 'rm -f "$out" "$err"' EXIT
+          for pause in 5 15 30 0; do
+            code=0
+            LC_ALL=C timeout --kill-after=10 90 "$@" > "$out" 2> "$err" || code=$?
+            # Git got a clear answer from GitHub, so asking again would not change it.
+            if (( code == 0 )) || grep -qE "couldn't find remote ref|\[(remote )?rejected\]" "$err"; then
+              cat "$out"
+              cat "$err" >&2
+              exit "$code"
+            fi
+            cat "$err" >&2
+            echo "Attempt failed with exit code ${code} (124 means it timed out): $1 $2" >&2
+            sleep "$pause"
+          done
+          # The backport action reads git's exit code 128 as "no such branch", so do not pass it on.
+          exit 1
+          EOF
+
+          # The action fetches targets from the snapshots taken below. A missing snapshot must fail
+          # the fetch, even if an earlier checkout left an origin/<branch> ref behind.
+          cat > "$bin/git" <<EOF
+          #!/usr/bin/env bash
+          # checkout uses git -c protocol.version=2 fetch. Keep all options when invoking git.
+          args=("\$@")
+          while (( \$# >= 2 )) && [[ "\$1" == -c || "\$1" == -C ]]; do
+            shift 2
+          done
+          case "\$1" in
+            fetch | push | ls-remote) ;;
+            *) exec "$(command -v git)" "\${args[@]}" ;;
+          esac
+          if [[ "\$1 \$2 \$3" == "fetch --depth=1 origin" && -n "\$4" && " \$BACKPORT_TARGETS " == *" \$4 "* ]]; then
+            exec "$(command -v git)" fetch --no-tags . "+refs/backport-targets/\$4:refs/remotes/origin/\$4"
+          fi
+          exec "$bin/retry" "$(command -v git)" "\${args[@]}"
+          EOF
+
+          # backport-comment NUMBER < TEXT: comments on a pull request. There is one comment for each
+          # run on a pull request, so trying again or re-running updates it instead of adding another.
+          # With --existing-only it does nothing when the run has no comment yet.
+          cat > "$bin/backport-comment" <<'EOF'
+          #!/usr/bin/env bash
+          marker="<!-- backport run ${GITHUB_RUN_ID} -->"
+          body="$(cat)"$'\n\n'"$marker"
+          comments="repos/${GITHUB_REPOSITORY}/issues/$1/comments"
+          for pause in 5 15 30 0; do
+            ids="$(retry gh api --paginate "${comments}?per_page=100" \
+              --jq ".[] | select(.user.type == \"Bot\" and (.body | contains(\"${marker}\"))) | .id")" || exit 1
+            if [[ -n "$ids" ]]; then
+              call=(--method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${ids%%$'\n'*}")
+            elif [[ "${2:-}" == "--existing-only" ]]; then
+              exit 0
+            else
+              call=(--method POST "$comments")
+            fi
+            timeout --kill-after=10 90 gh api "${call[@]}" --raw-field body="$body" --silent && exit 0
+            sleep "$pause"
+          done
+          exit 1
+          EOF
+
+          chmod +x "$bin"/*
+          echo "$bin" >> "$GITHUB_PATH"
+
+      # The "Backport" label means the BACKPORT_BRANCH variable when it is set, otherwise the newest
+      # releases/<version> branch, compared as version numbers. A "backport <branch>" label names its
+      # own branch. A target that cannot be handled is written to the problems file, for the check
+      # further down to report, so that the other targets still get their patch pull request.
+      - name: Find the branches this fix goes to
+        id: targets
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PULL_NUMBER: ${{ github.event.pull_request.number }}
+          # The pull request's own branch, and whether it is a branch of this repository or of a fork.
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          SAME_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           PINNED_BRANCH: ${{ vars.BACKPORT_BRANCH }}
           REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
-          if [[ -n "$PINNED_BRANCH" ]]; then
-            branch="$PINNED_BRANCH"
-          else
-            branch="$(git ls-remote --heads "$REPOSITORY_URL" 'releases/*' | sed 's#.*refs/heads/##' | sort -V | tail -n 1)"
-          fi
-          if [[ -z "$branch" ]]; then
-            echo "::warning::No releases/* branch found, so the Backport label has nowhere to send this fix."
-          fi
-          echo "Current release branch: ${branch:-none}"
-          echo "branch=${branch}" >> "$GITHUB_OUTPUT"
+          problems="$RUNNER_TEMP/backport-problems"
+          : > "$problems"
+
+          # GitHub ignores case in label names, and in the "if" at the top of this job.
+          backport_labels="$(jq -r '.[] | select(test("^backport( |$)"; "i"))' <<< "$LABELS")"
+          requested=()
+          while IFS= read -r label; do
+            if [[ -z "$label" ]]; then
+              continue
+            elif [[ "$label" == *" "* ]]; then
+              requested+=("${label#* }")
+            elif [[ -n "$PINNED_BRANCH" ]]; then
+              requested+=("$PINNED_BRANCH")
+            elif ! heads="$(git ls-remote --heads "$REPOSITORY_URL" 'refs/heads/releases/*')"; then
+              echo "- The current release branch: GitHub did not answer when asked for the list of release branches." >> "$problems"
+            elif [[ -z "$heads" ]]; then
+              echo "- The current release branch: this repository has no \`releases/*\` branch." >> "$problems"
+            else
+              requested+=("$(cut -d / -f 3- <<< "$heads" | sort -V | tail -n 1)")
+            fi
+          done <<< "$backport_labels"
+
+          branches=""
+          for branch in "${requested[@]}"; do
+            if ! git check-ref-format --branch "$branch" > /dev/null 2>&1; then
+              echo "- \`${branch}\`: this is not a valid branch name." >> "$problems"
+            elif [[ " $branches " == *" $branch "* ]]; then
+              continue
+            elif [[ "$branch" == "$HEAD_BRANCH" && "$SAME_REPOSITORY" == "true" ]]; then
+              echo "::notice::${branch} is the branch this pull request came from. Nothing to backport to it."
+            # Forks can use the same branch name, so only a pull request from this repository counts.
+            elif ! existing="$(retry gh pr list --state all --base "$branch" \
+                --head "backport-${PULL_NUMBER}-to-${branch}" --json number,state,isCrossRepository \
+                --jq '[.[] | select(.isCrossRepository == false and (.state == "OPEN" or .state == "MERGED")) | .number] | max // empty')"; then
+              echo "- \`${branch}\`: GitHub did not answer when asked whether a patch pull request already exists." >> "$problems"
+            elif [[ -n "$existing" ]]; then
+              echo "::notice::${branch} already has patch pull request #${existing}. Nothing to do."
+            # The backport action silently leaves out a target with the name of the pull request's branch.
+            elif [[ "$branch" == "$HEAD_BRANCH" ]]; then
+              echo "- \`${branch}\`: this pull request came from a fork's branch with the same name, which the backport action cannot handle." >> "$problems"
+            else
+              branches="${branches:+$branches }${branch}"
+            fi
+          done
+          echo "Branches to backport to: ${branches:-none}"
+          echo "branches=${branches}" >> "$GITHUB_OUTPUT"
 
       - name: Check out the repository
+        if: steps.targets.outputs.branches != ''
+        timeout-minutes: 15
         uses: actions/checkout@v7
         with:
           # The backport branch is pushed with this token.
           token: ${{ steps.app.outputs.token || github.token }}
 
+      # v5 aborts its entire target loop on transport errors. Fetch each target independently and
+      # give both attempts only the snapshots that succeeded. Never treat a timeout as a missing ref.
+      - name: Fetch the target branches
+        id: fetched
+        if: steps.targets.outputs.branches != ''
+        env:
+          BRANCHES: ${{ steps.targets.outputs.branches }}
+        run: |
+          fetched=""
+          for branch in $BRANCHES; do
+            if git fetch --depth=1 origin "+refs/heads/${branch}:refs/backport-targets/${branch}"; then
+              fetched="${fetched:+$fetched }${branch}"
+            elif (( $? == 128 )); then
+              echo "- \`${branch}\`: GitHub could not find this branch." >> "$RUNNER_TEMP/backport-problems"
+            else
+              echo "- \`${branch}\`: could not fetch this branch after four attempts." >> "$RUNNER_TEMP/backport-problems"
+            fi
+          done
+          echo "branches=${fetched}" >> "$GITHUB_OUTPUT"
+
+      # The check further down decides whether the run is red, not these steps.
       - name: Open the patch pull request
         id: backport
+        if: steps.fetched.outputs.branches != ''
+        continue-on-error: true
+        timeout-minutes: 30
+        env: &backport_env
+          BACKPORT_TARGETS: ${{ steps.fetched.outputs.branches }}
         uses: korthout/backport-action@v5
-        with:
+        with: &backport_inputs
           github_token: ${{ steps.app.outputs.token || github.token }}
           pull_title: ${{ steps.title.outputs.patch_title }}
-          # The "Backport" label means the current release branch. A "backport <branch>" label names
-          # its own branch, and the action reads those by itself.
-          target_branches: ${{ contains(github.event.pull_request.labels.*.name, 'Backport') && steps.release.outputs.branch || '' }}
+          # Every target is in this list, so the action does not read the labels itself.
+          target_branches: ${{ steps.fetched.outputs.branches }}
+          label_pattern: ''
+          # A merge from main in the pull request is not part of the fix. By default the action refuses
+          # the whole pull request because of it.
+          merge_commits: skip
           # The note at the top says plainly that no person opened this pull request.
           pull_description: |-
             > [!NOTE]
-            > **Opened automatically** by the Backport Merged Pull Requests workflow, because #${pull_number} merged with a backport label for `${target_branch}`. Nobody has built or tested this branch yet.
+            > **Review and merge by hand.** Compare the diff against `${target_branch}` with the original fix in #${pull_number}. Green CI alone is not enough: the workflow skips merge commits, so conflict resolutions made only in those commits may be missing.
             >
-            > ${{ steps.app.outputs.token && (vars.BACKPORT_AUTO_MERGE != 'false' && 'It merges by itself once its build passes. If the build fails, it stays open and a comment says why. A draft has a conflict to fix by hand first, and is never merged automatically.' || 'Its build starts by itself. Automatic merging is paused, so merge it by hand once the build is green.') || 'CI does not start on its own. Close and reopen this pull request to run it, then merge it by hand.' }}
+            > If this is a draft, resolve the committed conflicts and mark it ready for review. ${{ steps.app.outputs.token && 'Applicable CI runs start automatically.' || 'CI does not start on its own. Close and reopen this pull request to run it.' }}
 
-            Backport of #${pull_number} to `${target_branch}`.
+            Automatically opened backport of #${pull_number} to `${target_branch}`.
 
             ${pull_description}
           # The same labels as the main pull request, apart from the backport labels.
-          copy_labels_pattern: '^(?!Backport$).*'
+          copy_labels_pattern: '^(?![Bb][Aa][Cc][Kk][Pp][Oo][Rr][Tt]( |$)).*'
           # Marks the pull request as opened by this workflow, in pull request lists as well as on the page.
           add_labels: Automated Backport
           # The author of the fix owns the backport, and any conflict in it.
@@ -169,67 +329,124 @@ jobs:
           experimental: >
             {"conflict_resolution": "draft_commit_conflicts"}
 
-      # The fix was reviewed on main, so the patch pull request needs no second review. It does need
-      # its own build, because the release branch holds older code. Wait for every CI run on the
-      # patch commit, then merge only if all of them passed.
-      - name: Merge the patch pull request once its build passes
-        if: >
-          steps.app.outputs.token != '' &&
-          steps.backport.outputs.created_pull_numbers != '' &&
-          vars.BACKPORT_AUTO_MERGE != 'false'
+      # The action's own calls to GitHub are not tried again. When one fails while it reads the pull
+      # request, it stops before it has opened or commented on anything, so it can simply start over.
+      # When it hits the time limit instead, it can stop anywhere, so remove its local branches: it
+      # cannot create a branch that is already there.
+      #
+      # When it cannot open a patch pull request, the action has already commented on that and its step
+      # is green. That is not tried again here, because it could post the same comment twice.
+      - name: Prepare a second attempt
+        id: prepare_retry
+        if: steps.backport.outcome == 'failure'
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          GH_REPO: ${{ github.repository }}
-          PATCH_PULL_NUMBERS: ${{ steps.backport.outputs.created_pull_numbers }}
-          # Time for GitHub to start the CI runs before the first look at them.
-          SETTLE_SECONDS: 120
-          POLL_SECONDS: 60
-          WAIT_MINUTES: 90
+          BRANCHES: ${{ steps.fetched.outputs.branches }}
+          PULL_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          not_merged=0
-          for number in $PATCH_PULL_NUMBERS; do
-            # A draft holds a cherry-pick conflict. It is left for its author.
-            if [[ "$(gh pr view "$number" --json isDraft --jq .isDraft)" == "true" ]]; then
-              echo "Patch pull request #${number} is a draft with a conflict to fix by hand. Not merged."
-              continue
-            fi
-            head_sha="$(gh pr view "$number" --json headRefOid --jq .headRefOid)"
-            echo "Patch pull request #${number} at ${head_sha}: waiting for its build."
-            sleep "$SETTLE_SECONDS"
-
-            deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
-            result="did not finish within ${WAIT_MINUTES} minutes"
-            while (( $(date +%s) < deadline )); do
-              # One line for each CI workflow on the patch commit: "<status> <conclusion> <name>".
-              # Only the newest run of a workflow counts, so a re-run replaces the run before it.
-              runs="$(gh run list --commit "$head_sha" --event pull_request --limit 50 \
-                --json status,conclusion,name,createdAt \
-                --jq 'group_by(.name) | map(max_by(.createdAt)) | .[] | "\(.status) \(.conclusion) \(.name)"' || true)"
-              if [[ -z "$runs" ]] || grep -q -v '^completed ' <<< "$runs"; then
-                sleep "$POLL_SECONDS"
-                continue
-              fi
-              failed_runs="$(grep -v -E '^completed (success|skipped|neutral) ' <<< "$runs" \
-                | sed -E 's/^completed [a-z_]* //' | paste -sd ',' - || true)"
-              if [[ -n "$failed_runs" ]]; then
-                result="failed (${failed_runs})"
-              else
-                result="passed"
-              fi
-              break
-            done
-
-            if [[ "$result" == "passed" ]]; then
-              # Refused if anyone pushed to the branch after the build that was checked.
-              if gh pr merge "$number" --merge --delete-branch --match-head-commit "$head_sha"; then
-                echo "Merged patch pull request #${number}."
-                continue
-              fi
-              result="passed, but the merge was refused"
-            fi
-
-            echo "::error::Patch pull request #${number} was not merged: its build ${result}."
-            gh pr comment "$number" --body "Not merged automatically: the build ${result}. This pull request stays open. Fix the branch and merge it by hand, or close it." || true
-            not_merged=1
+          rm -f .git/index.lock
+          git reset --quiet --hard
+          git cherry-pick --quit
+          git checkout --quiet --detach
+          for branch in $BRANCHES; do
+            git update-ref -d "refs/heads/backport-${PULL_NUMBER}-to-${branch}"
           done
-          exit "$not_merged"
+          sleep 30
+          echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      - name: Open the patch pull request (second attempt)
+        id: backport_again
+        if: steps.backport.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 20
+        env: *backport_env
+        uses: korthout/backport-action@v5
+        with: *backport_inputs
+
+      # The action's step can be green when it opened nothing, and can stop halfway after opening some.
+      # So look at each target, and make the run red if one has no patch pull request.
+      - name: Check that every backport has a pull request
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PULL_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TARGETS_FOUND: ${{ steps.targets.outcome == 'success' }}
+          FETCH_INTERRUPTED: ${{ steps.targets.outputs.branches != '' && steps.fetched.outcome != 'success' }}
+          BRANCHES: ${{ steps.fetched.outputs.branches }}
+          # The action's own account: "<branch>=true" or "<branch>=false" for each target. A target it
+          # left out had nothing to do, as long as the action got to the end ("true" or "false" here).
+          RESULTS: ${{ steps.backport_again.outputs.was_successful_by_target || steps.backport.outputs.was_successful_by_target }}
+          FINISHED: ${{ steps.backport_again.outputs.was_successful || steps.backport.outputs.was_successful }}
+          # Only comments from the attempt that produced the results count.
+          COMMENTER: ${{ steps.app.outputs.app-slug || 'github-actions' }}[bot]
+          STARTED: ${{ steps.prepare_retry.outputs.started || steps.app_config.outputs.started }}
+        run: |
+          problems="$RUNNER_TEMP/backport-problems"
+          failed=0
+          refused=()
+          if [[ "$TARGETS_FOUND" != "true" ]]; then
+            echo "- The run stopped before it knew which branches to backport to." >> "$problems"
+          elif [[ "$FETCH_INTERRUPTED" == "true" ]]; then
+            echo "- The run stopped before it finished fetching the target branches." >> "$problems"
+          fi
+
+          for branch in $BRANCHES; do
+            # A PR can be closed while other targets run, or exist despite an interrupted action.
+            if ! number="$(retry gh pr list --state all --base "$branch" \
+                --head "backport-${PULL_NUMBER}-to-${branch}" --json number,state,isCrossRepository \
+                --jq '[.[] | select(.isCrossRepository == false and (.state == "OPEN" or .state == "MERGED")) | .number] | max // empty')"; then
+              echo "- \`${branch}\`: GitHub did not answer when asked whether its patch pull request exists." >> "$problems"
+            elif [[ -n "$number" ]]; then
+              echo "The patch pull request for ${branch} is #${number}."
+            elif grep -Fxq "${branch}=true" <<< "$RESULTS"; then
+              echo "- \`${branch}\`: the patch pull request was closed without merging or could not be found." >> "$problems"
+            elif grep -Fxq "${branch}=false" <<< "$RESULTS"; then
+              echo "::error::The backport to ${branch} was not created."
+              refused+=("$branch")
+              failed=1
+            # v5 omits skips even when a different target failed. In that case a complete
+            # result must also name at least one failed target.
+            elif [[ "$FINISHED" == true ]] || { [[ "$FINISHED" == false ]] && grep -q '=false$' <<< "$RESULTS"; }; then
+              echo "::notice::Nothing to backport to ${branch}: it already has the changes, or this pull request only holds merge commits."
+            else
+              echo "- \`${branch}\`: the backport stopped with an error before its patch pull request was opened." >> "$problems"
+            fi
+          done
+
+          # The action carries on if it cannot post a failure comment. Match its first line by target:
+          # a comment about a different branch (or skipped commits) does not explain this failure.
+          if (( ${#refused[@]} > 0 )); then
+            comments="$(retry gh api --paginate "repos/${GH_REPO}/issues/${PULL_NUMBER}/comments?per_page=100" \
+              --jq ".[] | select(.user.login == \"${COMMENTER}\" and (.created_at | fromdate) >= ${STARTED:-0})
+                | .body | split(\"\n\")[0]")" || comments=""
+            reported="$(sed -nE "s/^Backport failed for \`(.*)\`[:,] .*/\1/p; s/^Git push to origin failed for (.*) with exitcode .*/\1/p" <<< "$comments")"
+            for branch in "${refused[@]}"; do
+              if grep -Fxq -- "$branch" <<< "$reported"; then
+                continue
+              fi
+              # A PR creation error names no branch. Only a single target makes it unambiguous.
+              if [[ "$BRANCHES" == "$branch" ]] && grep -Fxq 'Backport branch created but failed to create PR.' <<< "$comments"; then
+                continue
+              fi
+              echo "- \`${branch}\`: the backport action reported a failure." >> "$problems"
+            done
+          fi
+
+          if [[ -s "$problems" ]]; then
+            failed=1
+            while IFS= read -r problem; do
+              echo "::error::Backport not created. ${problem#- }"
+            done < "$problems"
+            {
+              echo "This pull request was not backported to:"
+              echo
+              cat "$problems"
+              echo
+              echo "[The workflow run](${RUN_URL}) has the details. Re-run it to try again, or open the patch pull request by hand."
+            } | backport-comment "$PULL_NUMBER" || echo "::warning::The comment on #${PULL_NUMBER} could not be posted."
+          elif (( failed == 0 && GITHUB_RUN_ATTEMPT > 1 )); then
+            echo "An earlier attempt of [this workflow run](${RUN_URL}) could not backport this pull request. That is solved: nothing is left to backport." \
+              | backport-comment "$PULL_NUMBER" --existing-only || echo "::warning::The earlier comment on #${PULL_NUMBER} could not be updated."
+          fi
+          exit "$failed"

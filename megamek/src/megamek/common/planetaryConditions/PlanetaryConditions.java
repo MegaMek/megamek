@@ -44,16 +44,13 @@ import java.util.Set;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import jakarta.annotation.Nullable;
 import megamek.common.Messages;
+import megamek.common.battleArmor.BattleArmor;
+import megamek.common.board.Board;
+import megamek.common.board.Coords;
 import megamek.common.compute.Compute;
+import megamek.common.enums.BuildingType;
 import megamek.common.game.Game;
-import megamek.common.units.ConvInfantry;
-import megamek.common.units.CrewArmorKitRules;
-import megamek.common.units.Dropship;
-import megamek.common.units.Entity;
-import megamek.common.units.EnvironmentalSealingRules;
-import megamek.common.units.Jumpship;
-import megamek.common.units.Mek;
-import megamek.common.units.Tank;
+import megamek.common.units.*;
 
 
 /**
@@ -86,8 +83,6 @@ public class PlanetaryConditions implements Serializable {
     private Fog fog = Fog.FOG_NONE;
     private int temperature = 25;
     private int oldTemperature = 25;
-    private int extremeHeatLevel;
-    private int extremeColdLevel;
 
     public static final int BLACK_ICE_TEMP = -30;
     private float gravity = (float) 1.0;
@@ -134,8 +129,6 @@ public class PlanetaryConditions implements Serializable {
         atmosphere = other.atmosphere;
         atmosphericTaint = other.atmosphericTaint;
         temperature = other.temperature;
-        extremeHeatLevel = other.extremeHeatLevel;
-        extremeColdLevel = other.extremeColdLevel;
         gravity = other.gravity;
         emi = other.emi;
         fog = other.fog;
@@ -162,8 +155,6 @@ public class PlanetaryConditions implements Serializable {
         atmosphere = conditions.atmosphere;
         atmosphericTaint = conditions.atmosphericTaint;
         temperature = conditions.temperature;
-        extremeHeatLevel = conditions.extremeHeatLevel;
-        extremeColdLevel = conditions.extremeColdLevel;
         gravity = conditions.gravity;
         emi = conditions.emi;
         fog = conditions.fog;
@@ -304,7 +295,26 @@ public class PlanetaryConditions implements Serializable {
      * to-hit penalty for light TO:AR 6th ed. p. 56
      */
     public int getLightHitPenalty(boolean isWeapon) {
-        return Game.rulesManager.getRulesEnvironment().getLightHitPenalty(getLight(), isWeapon);
+        int penalty = 0;
+        if (isWeapon) {
+            if (getLight().isDusk()) {
+                penalty = 1;
+            } else if (getLight().isFullMoonOrGlare()) {
+                penalty = 2;
+            } else if (getLight().isMoonlessOrSolarFlare()) {
+                penalty = 3;
+            } else if (getLight().isPitchBack()) {
+                penalty = 4;
+            }
+        } else {
+            if (getLight().isMoonlessOrSolarFlare()) {
+                penalty = 1;
+            } else if (getLight().isPitchBack()) {
+                penalty = 2;
+            }
+        }
+
+        return penalty;
     }
 
     /**
@@ -357,15 +367,46 @@ public class PlanetaryConditions implements Serializable {
      * gravity penalties to PSRs According to email from TPTB, you apply a penalty for every 0.5 gravities above or
      * below 1 (rounding up)
      */
-    public int getGravityPilotPenalty(boolean isJumping) {
-        return Game.rulesManager.getRulesEnvironment().getGravityPilotPenalty(this, isJumping);
+    public int getGravityPilotPenalty() {
+        return (int) Math.floor(Math.abs(gravity - 1.0) / 0.5);
     }
 
     /**
      * piloting penalty for wind
      */
     public int getWindPilotPenalty(Entity en) {
-        return Game.rulesManager.getRulesEnvironment().getWindPilotPenalty(wind, en);
+        int penalty = 0;
+
+        switch (wind) {
+            case MOD_GALE:
+                if ((en instanceof VTOL) || en.getMovementMode().isWiGE()) {
+                    penalty = 1;
+                }
+                break;
+            case STRONG_GALE:
+                if ((en instanceof VTOL) || en.getMovementMode().isHoverOrWiGE()) {
+                    penalty = 2;
+                } else if ((en instanceof Mek) || (en.isAirborne())) {
+                    penalty = 1;
+                }
+                break;
+            case STORM:
+                if ((en instanceof VTOL) || (en instanceof Mek) || en.getMovementMode().isHoverOrWiGE()) {
+                    penalty = 3;
+                } else if (en.isAirborne()) {
+                    penalty = 2;
+                }
+                break;
+            case TORNADO_F1_TO_F3:
+                penalty = 3;
+                break;
+            case TORNADO_F4:
+                penalty = 5;
+                break;
+            default:
+                break;
+        }
+        return penalty;
     }
 
     public void determineWind() {
@@ -517,7 +558,63 @@ public class PlanetaryConditions implements Serializable {
      * @return an <code>int</code> with the modifier to movement
      */
     public int getMovementMods(Entity en) {
-        return Game.rulesManager.getRulesEnvironment().getMovementMods(this, en);
+        int mod = 0;
+
+        // weather mods are calculated based on conditional effects ie extreme temperatures, wind
+
+        // wind mods
+        switch (wind) {
+            case LIGHT_GALE:
+                if (!(en instanceof BattleArmor) && en.getMovementMode().isJumpOrLegInfantry()) {
+                    mod -= 1;
+                }
+                break;
+            case MOD_GALE:
+                if (en.isConventionalInfantry()) {
+                    mod -= 1;
+                }
+                break;
+            case STRONG_GALE:
+            case STORM:
+                if (en instanceof BattleArmor) {
+                    mod -= 1;
+                } else if (en instanceof Infantry) {
+                    mod -= 2;
+                }
+                break;
+            case TORNADO_F1_TO_F3:
+                if (en.isAirborne()) {
+                    mod -= 1;
+                } else {
+                    mod -= 2;
+                }
+                break;
+            default:
+        }
+
+        // atmospheric pressure mods
+        switch (atmosphere) {
+            case THIN:
+                if (en.getMovementMode().isHoverVTOLOrWiGE()) {
+                    mod -= 2;
+                }
+                break;
+            case HIGH:
+            case VERY_HIGH:
+                if (en.getMovementMode().isHoverVTOLOrWiGE()) {
+                    mod += 1;
+                }
+                break;
+            default:
+        }
+
+        // temperature difference
+        boolean InfantryNotXCT = en instanceof ConvInfantry infantry && !infantry.isXCT();
+        if ((en instanceof Tank) || InfantryNotXCT || (en instanceof ProtoMek)) {
+            mod -= Math.abs(getTemperatureDifference(50, -30));
+        }
+
+        return mod;
     }
 
     /**
@@ -526,6 +623,54 @@ public class PlanetaryConditions implements Serializable {
      * @return a string given the reason for being doomed, null if not doomed
      */
     public String whyDoomed(Entity en, Game game) {
+        return whyDoomed(en, game, en.getPosition(), en.getBoardId(), en.getElevation());
+    }
+
+    /**
+     * Checks the proposed placement without moving the unit. Only the tractor and its exposed trailers need to
+     * survive the conditions; passengers are protected until they disembark. An assault drop starts in the air,
+     * not inside a building at the landing site.
+     */
+    public @Nullable String whyDeploymentDoomed(Entity entity, Game game, Board board, @Nullable Coords coords,
+          int elevation, boolean assaultDrop) {
+        if (entity.isBoardProhibited(board)) {
+            return Messages.getString("PlanetaryConditions.Doomed.Board");
+        }
+        // Deployment puts a unit on top of a wall regardless of the elevation requested by the client.
+        IBuilding building = (coords == null) ? null : board.getBuildingAt(coords);
+        boolean onWall = (building != null) && (building.getBuildingType() == BuildingType.WALL);
+        String reason = whyDoomed(entity, game, (assaultDrop || onWall) ? null : coords, board.getBoardId(), elevation);
+        if (reason != null) {
+            return reason;
+        }
+        // Trailers are vehicles: shelter from extreme temperature applies only to infantry.
+        for (int id : entity.getAllTowedUnits()) {
+            Entity trailer = game.getEntity(id);
+            if (trailer != null) {
+                if (trailer.isBoardProhibited(board)) {
+                    return Messages.getString("PlanetaryConditions.Doomed.Board");
+                }
+                reason = whyDoomed(trailer, game, null, board.getBoardId(), elevation);
+                if (reason != null) {
+                    return reason;
+                }
+            }
+        }
+        return null;
+    }
+
+    private @Nullable String whyDoomed(Entity en, Game game, @Nullable Coords coords, int boardId, int elevation) {
+        String reason = whyDoomedApartFromWind(en, game, coords, boardId, elevation);
+        return (reason == null) ? whyProhibitedByWind(en) : reason;
+    }
+
+    /** A definite loss takes precedence over a wind prohibition that the GM could rule survivable. */
+    public @Nullable String whyDoomedApartFromWind(Entity entity, Game game) {
+        return whyDoomedApartFromWind(entity, game, entity.getPosition(), entity.getBoardId(), entity.getElevation());
+    }
+
+    private @Nullable String whyDoomedApartFromWind(Entity en, Game game, @Nullable Coords coords, int boardId,
+          int elevation) {
         if (getAtmosphere().isLighterThan(Atmosphere.THIN) && en.doomedInVacuum()) {
             // "Vacuum" alone does not tell the player what to change, and three quite different things cause it.
             String vacuumReason = EnvironmentalSealingRules.whyCannotOperateInVacuum(en);
@@ -535,6 +680,15 @@ public class PlanetaryConditions implements Serializable {
         if (taintReason != null) {
             return taintReason;
         }
+        if (isExtremeTemperature() && en.doomedInExtremeTemp()
+              && !Compute.isInBuilding(game, elevation, coords, boardId)) {
+            return MSG_DOOMED_EXTREME_TEMPERATURE;
+        }
+        return null;
+    }
+
+    /** Wind restrictions apply equally to deployment and to a change of wind during play (TO:AR pp.55, 60). */
+    public @Nullable String whyProhibitedByWind(Entity en) {
         if (getWind().isTornadoF4() && !(en instanceof Mek)) {
             return MSG_DOOMED_TORNADO;
         }
@@ -544,9 +698,6 @@ public class PlanetaryConditions implements Serializable {
         }
         if (getWind().isStorm() && en.isConventionalInfantry()) {
             return MSG_DOOMED_STORM;
-        }
-        if (isExtremeTemperature() && en.doomedInExtremeTemp() && !Compute.isInBuilding(game, en)) {
-            return MSG_DOOMED_EXTREME_TEMPERATURE;
         }
         return null;
     }
@@ -860,44 +1011,10 @@ public class PlanetaryConditions implements Serializable {
 
     public void setTemperature(int tem) {
         temperature = tem;
-        if (tem > 50) {
-            extremeHeatLevel = Math.min(3, Math.max(1, (tem - 40) / 10));
-            extremeColdLevel = 0;
-        } else if (tem < -30) {
-            extremeColdLevel = Math.min(3, Math.max(1, (-tem - 20) / 10));
-            extremeHeatLevel = 0;
-        } else {
-            extremeHeatLevel = 0;
-            extremeColdLevel = 0;
-        }
     }
 
     public int getTemperature() {
         return temperature;
-    }
-
-    public void setExtremeHeatLevel(int level) {
-        extremeHeatLevel = Math.max(0, Math.min(3, level));
-        if (extremeHeatLevel > 0) {
-            extremeColdLevel = 0;
-            temperature = 50 + (extremeHeatLevel * 10);
-        }
-    }
-
-    public int getExtremeHeatLevel() {
-        return extremeHeatLevel;
-    }
-
-    public void setExtremeColdLevel(int level) {
-        extremeColdLevel = Math.max(0, Math.min(3, level));
-        if (extremeColdLevel > 0) {
-            extremeHeatLevel = 0;
-            temperature = -30 - (extremeColdLevel * 10);
-        }
-    }
-
-    public int getExtremeColdLevel() {
-        return extremeColdLevel;
     }
 
 

@@ -43,15 +43,25 @@ Fixes #
 - [ ] Every file in the diff has a deliberate change (no stray formatting, no unrelated files)
 - [ ] Tests added or updated, if this implements a rule or changes game state
 - [ ] Javadoc literals use `{@code true}` / `{@code null}` rather than bare or quoted text
-- [ ] Bug fix: I checked whether it is also needed on `main` or the current `releases/` branch, and opened a separate PR there if so
+- Bug fixes only, tick one:
+  - [ ] Backport: the current `releases/` branch needs this fix too, and the **Backport** label is applied
+        (on merge it opens the "(PATCH)" pull request for you). Outside contributors: tick this and a
+        reviewer adds the label
+  - [ ] No backport: this fix is only needed on `main`
 - [ ] Dev team only: if AI tools were used, the **AI Assisted Development** label is applied, and I can
       explain and have verified the result
+- [ ] Outside contributors only: I did not use AI tools (chat assistants, code generators, AI agents or
+      AI code completion) to write the code, tests or this description. See the note at the bottom
 - [ ] Dev team only: one "Notes: ..." label is applied (type "notes" in the label picker), so the release
       notes list this under the right heading: **Notes: New Feature**, **Notes: Improvement**,
       **Notes: Rules**, **Notes: Bug Fix**, **Notes: Behind the Scenes** or **Notes: Skip**.
       Reviewers add it for outside contributors
 
-<!-- ABOUT THE AI BOX, IF YOU ARE NOT ON THE DEV TEAM:
+<!-- ABOUT THE AI BOXES, IF YOU ARE NOT ON THE DEV TEAM:
+
+     Tick the "Outside contributors only" box. A pull request from outside the dev team with that box
+     unticked will be asked to confirm before it is reviewed. If you did use AI tools, say so in the
+     description rather than leaving the box blank - being upfront is always better.
 
      Only active members of the dev team may use AI tools on contributions. That is not a judgement
      on your work. A developer carries the history of why the codebase is the way it is, and an AI

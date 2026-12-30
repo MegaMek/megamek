@@ -48,6 +48,7 @@ import java.util.Set;
 import megamek.common.enums.GamePhase;
 import megamek.common.game.Game;
 import megamek.common.units.Entity;
+import megamek.common.units.Targetable;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -138,6 +139,12 @@ class PriorityTargetEscortTest {
         when(princess.getGame()).thenReturn(game);
         when(princess.getPriorityUnitTargets()).thenReturn(priorityTargets);
         when(princess.getEnemyEntities()).thenReturn(List.of(enemies));
+
+        // mock up fire control state to disable caching for the purposes of the unit tests
+        FireControlState mockFireControlState = mock(FireControlState.class);
+        when(mockFireControlState.getThreatMultiplier(any(Targetable.class))).thenReturn(null);
+        when(princess.getFireControlState()).thenReturn(mockFireControlState);
+
         return spy(new FireControl(princess));
     }
 

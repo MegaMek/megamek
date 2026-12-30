@@ -46,6 +46,7 @@ def prepare(channel, branch, rehearsal, sources, state, *, discover=discovered_i
         "inventory": digest(state / "inventory.json"),
         "build": digest(state / "build_result.json"),
         "archives": {p: digest(result["archives"][p]) for p in REPOS},
+        "portraits": digest(result["portraits"]),
     })
     return proposal
 
@@ -78,8 +79,9 @@ def prepared_summary(proposal, state):
                      "and nothing will be published.")
     else:
         seal = parse_json((state / "seal.json").read_bytes())
-        lines += ["| Product | SHA-256 |", "| --- | --- |"]
+        lines += ["| Artifact | SHA-256 |", "| --- | --- |"]
         lines += [f"| {product} | `{seal['archives'][product]}` |" for product in REPOS]
+        lines.append(f"| Portraits | `{seal['portraits']}` |")
         lines += ["", "Previous release in this channel: "
                   + (proposal["previousTag"] or "none")]
     lines += ["", "Frozen sources: " + ", ".join(
@@ -107,6 +109,11 @@ def finish(state, sources, publish, *, publisher=publish_approved):
         path = Path(result["archives"][product])
         if not path.is_file() or digest(path) != seal["archives"][product]:
             raise UnsafeInventory("sealed archive changed")
+    portraits = Path(result.get("portraits", ""))
+    if (portraits != state.resolve() / "archives" / f"Portraits-{proposal['versionCandidate']}.zip"
+            or portraits.is_symlink() or not portraits.is_file()
+            or digest(portraits) != seal.get("portraits")):
+        raise UnsafeInventory("missing or changed sealed portrait pack")
     if not publish:
         # A dry run never calls the publisher, even if a write token is present.
         return "DRY_RUN_ONLY (archives built and verified; nothing published)"

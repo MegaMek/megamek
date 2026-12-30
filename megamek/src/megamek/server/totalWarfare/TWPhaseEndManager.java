@@ -80,6 +80,7 @@ record TWPhaseEndManager(TWGameManager gameManager) {
                 // scenario units placed with at: skip deployment, which is where a building is written into
                 // its hexes; without this the building fights as a unit on what the map shows as open ground
                 new ScenarioBuildingPlacementHandler(gameManager).placePreDeployedBuildings();
+                gameManager.checkScenarioDeployments();
                 gameManager.placeLobbyObjectives();
                 // deliberately not cleared afterwards: nothing reports again until the first initiative
                 // report, so these lines have to survive in the phase report until then. Clearing here

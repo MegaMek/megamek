@@ -825,6 +825,7 @@ public abstract class Entity extends TurnOrdered
      * The removal condition is set when the entity is removed from the game.
      */
     private int removalCondition = IEntityRemovalConditions.REMOVE_UNKNOWN;
+    private boolean removedByWind;
 
     /**
      * The round this unit will be deployed
@@ -11220,6 +11221,18 @@ public abstract class Entity extends TurnOrdered
     }
 
     /**
+     * Shifting winds put the unit out of play. It counts as devastated unless the campaign GM decides that
+     * it survived (TO:AR p.55). This does not determine the fate of a crew that already left the unit.
+     */
+    public boolean isRemovedByWind() {
+        return removedByWind;
+    }
+
+    public void setRemovedByWind(boolean removedByWind) {
+        this.removedByWind = removedByWind;
+    }
+
+    /**
      * Setter for property removalCondition.
      *
      * @param removalCondition New value of property removalCondition.
@@ -11243,6 +11256,10 @@ public abstract class Entity extends TurnOrdered
                   getShortNameRaw(), removalCondition, killerId);
         }
         removalCondition = IEntityRemovalConditions.REMOVE_UNKNOWN;
+        if (removedByWind) {
+            removedByWind = false;
+            salvageable = true;
+        }
         killerId = Entity.NONE;
     }
 

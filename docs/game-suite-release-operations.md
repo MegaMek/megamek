@@ -122,13 +122,15 @@ Run **Game suite release - Experimental** with `dry_run=false` and approve the
    allocates the version.
 2. Clones the four official repositories and builds, tests and verifies all
    three products from exactly those commits (MegaMekLab and MekHQ consume the
-   MegaMek and MegaMekLab archives built earlier in the same run).
+   MegaMek and MegaMekLab archives built earlier in the same run). Builds and
+   verifies the separate portrait archive from the frozen mm-data commit.
 3. Seals the inventory and archives. A dry run or no-op stops here with
    `DRY_RUN_ONLY` or `NOOP`.
 4. Mints a short-lived write token and rechecks the inventory, then:
    - generates release notes for each product from the pull requests merged
      since the previous build of the same channel;
    - creates the tag, release and archive in each repository;
+   - attaches the portrait archive only to MegaMek and checks all four uploads;
    - uploads the suite record (`suite-record-<version>.json`) to the MegaMek
      release **last**.
 5. Starts the Docker image build in `megamek-docker-image`, with a token that

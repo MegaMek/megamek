@@ -4493,6 +4493,8 @@ public class Princess extends BotClient {
             for (final Targetable target : potentialTargets) {
                 damageMap.put(target.getId(), 0d);
             }
+
+            getFireControlState().clearTransientData();
         } catch (Exception ignored) {
 
         }

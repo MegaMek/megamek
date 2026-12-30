@@ -190,6 +190,9 @@ public record TWPhasePreparationManager(TWGameManager gameManager) {
             case PREEND_DECLARATIONS:
             case INFANTRY_VS_INFANTRY_COMBAT:
                 gameManager.deployOffBoardEntities();
+                if (phase.isDeployment() || phase.isMovement()) {
+                    gameManager.excludeImpossibleDeployments(phase);
+                }
 
                 // Check for activating hidden units
                 if (gameManager.getGame().getOptions().booleanOption(OptionsConstants.ADVANCED_HIDDEN_UNITS)) {

@@ -257,7 +257,16 @@ public class PunchAttackAction extends PhysicalAttackAction {
 
         toHit = new ToHitData(base, "base");
 
-        toHit.addModifier(Game.rulesManager.getRulesPhysical().getPunchModifier(), "Punch");
+        final int armLoc = (arm == PunchAttackAction.RIGHT) ? Mek.LOC_RIGHT_ARM
+                                                            : Mek.LOC_LEFT_ARM;
+        final int otherArm = armLoc == Mek.LOC_RIGHT_ARM ? Mek.LOC_LEFT_ARM : Mek.LOC_RIGHT_ARM;
+        final boolean hasClaws = ((Mek) ae).hasClaw(armLoc);
+
+        if (hasClaws) {
+            toHit.addModifier(Game.rulesManager.getRulesPhysical().getClawToHitModifier(), "Claw Attack");
+        } else {
+            toHit.addModifier(Game.rulesManager.getRulesPhysical().getPunchModifier(), "Punch");
+        }
 
         PhysicalAttackAction.setCommonModifiers(toHit, game, ae, target);
 
@@ -289,9 +298,6 @@ public class PunchAttackAction extends PhysicalAttackAction {
                   "Targeting adjacent building.");
         }
 
-        final int armLoc = (arm == PunchAttackAction.RIGHT) ? Mek.LOC_RIGHT_ARM
-              : Mek.LOC_LEFT_ARM;
-        final int otherArm = armLoc == Mek.LOC_RIGHT_ARM ? Mek.LOC_LEFT_ARM : Mek.LOC_RIGHT_ARM;
 
         // damaged or missing actuators
         if (!ae.hasWorkingSystem(Mek.ACTUATOR_UPPER_ARM, armLoc)) {
@@ -314,20 +320,12 @@ public class PunchAttackAction extends PhysicalAttackAction {
             toHit.addModifier(-1, "AES modifier");
         }
 
-        // Claws replace Actuators, but they are Equipment vs System as they
-        // take up multiple crits.
-        // Rules state +1 bth with claws and if claws are critted then you get
-        // the normal +1 bth for missing hand actuator.
-        // Damned if you do damned if you dont. --Torren.
-        final boolean hasClaws = ((Mek) ae).hasClaw(armLoc);
         final boolean hasHandActuator = ae.hasSystem(Mek.ACTUATOR_HAND, armLoc);
         // Missing hand actuator is cumulative with missing lower arm actuator
         if (!hasClaws && !ae.hasWorkingSystem(Mek.ACTUATOR_HAND, armLoc)
               && (((arm == PunchAttackAction.RIGHT) && !ae.hasQuirk(OptionsConstants.QUIRK_POS_BARREL_FIST_RA))
               || ((arm == PunchAttackAction.LEFT) && !ae.hasQuirk(OptionsConstants.QUIRK_POS_BARREL_FIST_LA)))) {
             toHit.addModifier(1, "Hand actuator missing or destroyed");
-        } else if (hasClaws) {
-            toHit.addModifier(Game.rulesManager.getRulesPhysical().getClawToHitModifier(), "Using Claws");
         }
 
         if (hasHandActuator

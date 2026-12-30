@@ -75,6 +75,9 @@ import megamek.common.preference.PreferenceManager;
 import megamek.common.rolls.PilotingRollData;
 import megamek.common.rolls.Roll;
 import megamek.common.rolls.TargetRoll;
+import megamek.common.rules.RulesEquipment;
+import megamek.common.rules.core.CoreRulesEquipment;
+import megamek.common.rules.totalwarfare.TWRulesEquipment;
 import megamek.common.weapons.ppc.PPCWeapon;
 import megamek.logging.MMLogger;
 
@@ -6742,11 +6745,21 @@ public abstract class Mek extends Entity implements Fortifiable, RubbleClearer, 
 
     @Override
     public boolean isGyroDestroyed() {
-        if (getGyroType() == GYRO_HEAVY_DUTY) {
-            return getGyroHits() > 2;
-        } else {
-            return getGyroHits() > 1;
+        int hits = getGyroHits();
+        if (hits == 0) {
+            return false;
         }
+
+        // MekHQ can change its campaign's game options without replacing the global rules manager.
+        RulesEquipment rules;
+        if (game == null) {
+            rules = Game.rulesManager.getRulesEquipment();
+        } else {
+            IOption system = gameOptions().getOption(OptionsConstants.RULES_SYSTEM);
+            rules = (system != null && OptionsConstants.RULES_TW.equals(system.stringValue()))
+                  ? new TWRulesEquipment() : new CoreRulesEquipment();
+        }
+        return hits >= rules.hitsToDestroyGyro(getGyroType());
     }
 
     @Override
@@ -6948,6 +6961,11 @@ public abstract class Mek extends Entity implements Fortifiable, RubbleClearer, 
 
         }
 
+        if (isGyroDestroyed()) {
+            LOGGER.debug("{} CRIPPLED: Gyro destroyed.", getDisplayName());
+            return true;
+        }
+
         if ((getEngineHits() >= 1) && (getGyroHits() >= 1)) {
             LOGGER.debug("{} CRIPPLED: Engine + Gyro hit.", getDisplayName());
             return true;
@@ -7062,10 +7080,7 @@ public abstract class Mek extends Entity implements Fortifiable, RubbleClearer, 
         // Gyro destroyed? TW p. 258 at least heavily implies that that counts
         // as being immobilized as well, which makes sense because the 'Mek
         // certainly isn't leaving that hex under its own power anymore.
-
-        int hitsToDestroyGyro = Game.rulesManager.getRulesEquipment().hitsToDestroyGyro(gyroType);
-
-        return getGyroHits() >= hitsToDestroyGyro;
+        return isGyroDestroyed();
     }
 
     @Override
@@ -7100,7 +7115,7 @@ public abstract class Mek extends Entity implements Fortifiable, RubbleClearer, 
             return true;
         }
 
-        if (getGyroHits() == 1) {
+        if ((getGyroHits() > 0) && !isGyroDestroyed()) {
             LOGGER.debug("{} HEAVY DAMAGE: Gyro hit", getDisplayName());
             return true;
         }

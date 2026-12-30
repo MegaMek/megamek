@@ -369,7 +369,7 @@ public class AmmoType extends EquipmentType {
           rulesRefs(SourceBookCode.TM, 230));
 
     private static final MunitionMutator ACID_MUNITION_MUTATOR = new MunitionMutator("Acid",
-          2,
+          1,
           Munitions.M_AX_HEAD,
           new TechAdvancement(TechBase.IS)
                 .setTechRating(TechRating.E)
@@ -509,7 +509,7 @@ public class AmmoType extends EquipmentType {
           rulesRefs(SourceBookCode.TW, 142));
 
     private static final MunitionMutator CLAN_ACID_MUNITION_MUTATOR = new MunitionMutator("(Clan) Acid",
-          2,
+          1,
           Munitions.M_AX_HEAD,
           new TechAdvancement(TechBase.CLAN)
                 .setStaticTechLevel(SimpleTechLevel.UNOFFICIAL)

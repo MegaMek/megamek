@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 from suite_archive_attestation import archive_identity
+from suite_pinned_data import prepare_portraits
 from suite_release_plan import (REPOS, SOURCES, UnsafeInventory, branch_line, failure_detail,
                                 parse_json, plan, run_gradle)
 
@@ -165,13 +166,16 @@ def build(inventory, sources, output, *, runner=subprocess.run):
         for source in SOURCES:
             clean(root / source, commits[source], runner)
         output.mkdir(parents=True)
+        portraits = output / f"Portraits-{version}.zip"
+        prepare_portraits(root / "mm-data", commits["mm-data"], portraits)
         results = {}
         for product in REPOS:
             destination = output / f"{product}-{version}.tar.gz"
             shutil.copyfile(paths[product], destination)
             results[product] = str(destination.resolve())
         return {"status": "OFFLINE_NONPUBLISHING", "versionCandidate": version,
-                "productVersions": versions, "archives": results}
+                "productVersions": versions, "archives": results,
+                "portraits": str(portraits.resolve())}
 
 
 def main():
@@ -180,7 +184,7 @@ def main():
     parser.add_argument("--sources", type=Path, required=True,
                         help="directory of four local official Git mirrors")
     parser.add_argument("--output", type=Path, required=True,
-                        help="new directory for the three resulting archives")
+                        help="new directory for the three product archives and portrait pack")
     args = parser.parse_args()
     try:
         inventory = parse_json(args.inventory.read_bytes())

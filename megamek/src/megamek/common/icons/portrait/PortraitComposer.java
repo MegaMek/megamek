@@ -40,6 +40,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import java.util.function.Function;
 import javax.imageio.ImageIO;
 
 import jakarta.annotation.Nullable;
@@ -64,6 +65,8 @@ final class PortraitComposer {
     static final int WIDTH = 256;
     static final int HEIGHT = 320;
     private static final int PIXELS = WIDTH * HEIGHT;
+    /** Parts that cover less than this are not worth coloring. */
+    static final float VISIBLE = .004f;
 
     private static final int[] HEAD_ANGLES = { 0, 6, 15, 26 };
 
@@ -153,13 +156,15 @@ final class PortraitComposer {
               : dropForTallPart(hat.picture(), upright, MAXIMUM_DROP_FOR_HAT);
         Placement placement = upright.lowerBy(drop);
 
-        float greyShare = PortraitAging.greyShare(recipe);
+        PortraitYouth youth = loadYouth(recipe, head, angle);
+
+        float greyShare = PortraitAging.greyShare(head, recipe);
         PortraitLayer portrait = copyOf(load("background", recipe.background()));
 
         File hairBehind = partFile("hair", hairName + "-back" + angle);
         if (hairBehind.isFile()) {
             PortraitLayer hairBack = place(load(hairBehind), placement);
-            tint(hairBack, recipe.hairColor().hairTint(greyShare));
+            PortraitGreying.color(hairBack, PortraitGreying.Place.HEAD, greyShare, recipe.hairColor()::hairTint);
             keepHairUnderHat(hairBack, hat, placement);
             drawOver(portrait, hairBack);
         }
@@ -171,23 +176,24 @@ final class PortraitComposer {
             paintMarks(markPainter, bareHead, recipe, head);
         }
         File scar = (markPainter == null) ? null : scarFile(recipe, head);
-        PortraitLayer face = place(bareHead, placement);
-        paintOnFace(face, place(loadForAge("iris", head, angle, recipe), placement),
+        PortraitLayer face = placeOnFace(bareHead, placement, youth);
+        paintOnFace(face, placeOnFace(loadForAge("iris", head, angle, recipe), placement, youth),
               recipe.marks().implants().has(PortraitImplant.PALE_EYES) ? PALE_EYES : recipe.eyeColor().tint());
         if (implants != null) {
-            drawOver(face, place(implants.picture(), placement));
+            drawOver(face, placeOnFace(implants.picture(), placement, youth));
         }
         PortraitLayer brows = loadForAge("brow", head, angle, recipe);
         if (scar != null) {
             markPainter.removeHair(brows, scar);
         }
         removeHairUnder(brows, implants);
-        paintOnFace(face, place(brows, placement),
-              recipe.hairColor().browTint(greyShare));
-        addFacialHair(face, recipe, head, angle, placement, markPainter, implants);
+        PortraitLayer placedBrows = placeOnFace(brows, placement, youth);
+        PortraitGreying.color(placedBrows, PortraitGreying.Place.FACE, greyShare, recipe.hairColor()::browTint);
+        drawOver(face, placedBrows);
+        addFacialHair(face, recipe, head, angle, placement, youth, markPainter, implants);
 
         PortraitLayer hair = place(hairPart, placement);
-        tint(hair, recipe.hairColor().hairTint(greyShare));
+        PortraitGreying.color(hair, PortraitGreying.Place.HEAD, greyShare, recipe.hairColor()::hairTint);
         keepHairUnderHat(hair, hat, placement);
         closeGapBesideHead(hair, face);
         shadeFaceUnderHair(face, hair);
@@ -202,11 +208,11 @@ final class PortraitComposer {
               && partFile("glasses", head.name() + glasses).isFile();
         PortraitLayer glassesPart = wearsGlasses ? loadForAge("glasses", head, glasses, recipe) : null;
         if (wearsGlasses) {
-            drawOver(portrait, place(rowsOf(glassesPart, HEIGHT, HEIGHT), placement));
+            drawOver(portrait, placeOnFace(rowsOf(glassesPart, HEIGHT, HEIGHT), placement, youth));
         }
         drawOver(portrait, hair);
         if (wearsGlasses) {
-            drawOver(portrait, place(rowsOf(glassesPart, 0, HEIGHT), placement));
+            drawOver(portrait, placeOnFace(rowsOf(glassesPart, 0, HEIGHT), placement, youth));
         }
         if ((hat != null) && !recipe.hat().isWornOverUniform()) {
             drawOver(portrait, place(hat.picture(), placement));
@@ -225,6 +231,13 @@ final class PortraitComposer {
         addFilmFinish(portrait);
         stampStrip(portrait);
         return portrait.toOpaqueImage();
+    }
+
+    /** @return how this person's face differs from the grown one, or {@code null} if they are grown up */
+    private @Nullable PortraitYouth loadYouth(PortraitRecipe recipe, Head head, String angle) throws IOException {
+        float share = PortraitAging.teenageShare(recipe.age());
+        File shape = partFile("young", head.name() + angle);
+        return ((share > 0) && shape.isFile()) ? new PortraitYouth(load(shape), share) : null;
     }
 
     /** @return the hat this person wears, or {@code null} if there is none or none fits this head */
@@ -447,19 +460,33 @@ final class PortraitComposer {
 
     /** Moves and scales a part about the chin. Parts can be larger than the portrait, with the extra on top. */
     private static PortraitLayer place(PortraitLayer part, Placement placement) {
+        return placeOnFace(part, placement, null);
+    }
+
+    /**
+     * Works like {@link #place(PortraitLayer, Placement)}, and gives the part the shape of a young face on the way.
+     *
+     * @param youth how the young face differs from the grown one, or {@code null} for a grown one
+     */
+    private static PortraitLayer placeOnFace(PortraitLayer part, Placement placement, @Nullable PortraitYouth youth) {
         PortraitLayer placed = new PortraitLayer(WIDTH, HEIGHT);
         int sideMargin = (part.width - WIDTH) / 2;
         int extraTop = part.height - HEIGHT - (2 * sideMargin);
         for (int y = 0; y < HEIGHT; y++) {
-            double sourceY = ((y - placement.chinY()) / placement.scaleY()) + placement.chinY() - placement.shiftY()
-                  + sideMargin + extraTop;
-            int top = (int) Math.floor(sourceY);
-            double bottomShare = sourceY - top;
+            double headY = ((y - placement.chinY()) / placement.scaleY()) + placement.chinY() - placement.shiftY();
             for (int x = 0; x < WIDTH; x++) {
-                double sourceX = ((x - placement.chinX()) / placement.scaleX()) + placement.chinX()
-                      - placement.shiftX() + sideMargin;
+                double headX = ((x - placement.chinX()) / placement.scaleX()) + placement.chinX()
+                      - placement.shiftX();
+                double sourceX = headX + sideMargin;
+                double sourceY = headY + sideMargin + extraTop;
+                if (youth != null) {
+                    sourceX += youth.shiftX(headX, headY);
+                    sourceY += youth.shiftY(headX, headY);
+                }
                 int left = (int) Math.floor(sourceX);
+                int top = (int) Math.floor(sourceY);
                 double rightShare = sourceX - left;
+                double bottomShare = sourceY - top;
                 int target = (y * WIDTH) + x;
                 addSample(part, left, top, (1 - rightShare) * (1 - bottomShare), placed, target);
                 addSample(part, left + 1, top, rightShare * (1 - bottomShare), placed, target);
@@ -484,15 +511,18 @@ final class PortraitComposer {
     private static void tint(PortraitLayer layer, float[] tint) {
         float[] alpha = layer.alpha();
         for (int index = 0; index < alpha.length; index++) {
-            if (alpha[index] < .004f) {
-                continue;
+            if (alpha[index] >= VISIBLE) {
+                tintPixel(layer, index, tint);
             }
-            float brightness = (layer.channels[0][index] + layer.channels[1][index] + layer.channels[2][index])
-                  / (3 * alpha[index]);
-            for (int color = 0; color < PortraitLayer.COLORS; color++) {
-                float value = (TINT_GAIN * brightness * tint[color]) + (TINT_SHINE * brightness * brightness);
-                layer.channels[color][index] = Math.min(1, value) * alpha[index];
-            }
+        }
+    }
+
+    static void tintPixel(PortraitLayer layer, int index, float[] tint) {
+        float alpha = layer.alpha()[index];
+        float brightness = (layer.channels[0][index] + layer.channels[1][index] + layer.channels[2][index]) / (3 * alpha);
+        for (int color = 0; color < PortraitLayer.COLORS; color++) {
+            float value = (TINT_GAIN * brightness * tint[color]) + (TINT_SHINE * brightness * brightness);
+            layer.channels[color][index] = Math.min(1, value) * alpha;
         }
     }
 
@@ -512,8 +542,8 @@ final class PortraitComposer {
     }
 
     private void addFacialHair(PortraitLayer face, PortraitRecipe recipe, Head head, String angle,
-          Placement placement, @Nullable PortraitMarkPainter markPainter, @Nullable FaceImplants implants)
-          throws IOException {
+          Placement placement, @Nullable PortraitYouth youth, @Nullable PortraitMarkPainter markPainter,
+          @Nullable FaceImplants implants) throws IOException {
         File scar = (markPainter == null) ? null : scarFile(recipe, head);
         List<String> parts = new ArrayList<>(recipe.beard().parts());
         if (recipe.moustache() != PortraitMoustache.NONE) {
@@ -522,8 +552,8 @@ final class PortraitComposer {
             }
             parts.add(recipe.moustache().part());
         }
-        float[] tint = recipe.hairColor().facialHairTint(recipe.lighterFacialHair(),
-              PortraitAging.greyShare(recipe));
+        float greyShare = PortraitAging.greyShare(head, recipe);
+        Function<Float, float[]> tints = share -> recipe.hairColor().facialHairTint(recipe.lighterFacialHair(), share);
         for (String part : parts) {
             String partOfHead = "-" + part + angle;
             if (partFile("beard", head.name() + partOfHead).isFile()) {
@@ -533,14 +563,15 @@ final class PortraitComposer {
                     markPainter.removeHair(hair, scar);
                 }
                 removeHairUnder(hair, implants);
-                addFacialHairPart(face, place(hair, placement), tint,
+                addFacialHairPart(face, placeOnFace(hair, placement, youth), tints, greyShare,
                       part.equals(STUBBLE), isFaint);
             }
         }
     }
 
-    private static void addFacialHairPart(PortraitLayer face, PortraitLayer beard, float[] tint, boolean isStubble,
-          boolean isFaint) {
+    private static void addFacialHairPart(PortraitLayer face, PortraitLayer beard, Function<Float, float[]> tints,
+          float greyShare, boolean isStubble, boolean isFaint) {
+        float[] tint = tints.apply(greyShare);
         // Light beards lose some of their light and dark strands, which otherwise read as dirt.
         float tintBrightness = (tint[0] + tint[1] + tint[2]) / 3;
         float evenShare = Math.clamp((tintBrightness - .3f) * 1.6f, 0f, .5f);
@@ -551,7 +582,7 @@ final class PortraitComposer {
                       + (.27f * beardAlpha[index] * evenShare);
             }
         }
-        tint(beard, tint);
+        PortraitGreying.color(beard, PortraitGreying.Place.FACE, greyShare, tints);
         if (isFaint) {
             for (float[] channel : beard.channels) {
                 for (int index = 0; index < PIXELS; index++) {

@@ -116,7 +116,7 @@ class PortraitBuilderPanel extends JPanel {
     private static final int PREVIEW_HEIGHT = 320;
     private static final int GAP = 12;
     private static final int BUTTON_GAP = 8;
-    private static final int YOUNGEST = 18;
+    private static final int YOUNGEST = 16;
     private static final int OLDEST = 80;
 
     private final transient PortraitPartCatalog catalog = BuiltPortraits.getCatalog();
@@ -516,7 +516,7 @@ class PortraitBuilderPanel extends JPanel {
             Set<PortraitSection> kept = EnumSet.of(PortraitSection.HAT, PortraitSection.IMPLANT,
                   PortraitSection.UNIFORM, PortraitSection.BACKGROUND);
             recipe = randomizer.reroll(new PortraitSubject(isFemale, shownAge(), null, null)
-                  .withParents(subject.parents()), recipe, kept);
+                  .withParents(subject.parents()).withHeadsInFamily(subject.headsInFamily()), recipe, kept);
             showRecipe();
         }
     }
@@ -560,7 +560,7 @@ class PortraitBuilderPanel extends JPanel {
         PortraitRole role = (uniformRole() == null) ? subject.role() : uniformRole();
         Integer age = isAgeFixed ? subject.age() : null;
         recipe = randomizer.reroll(new PortraitSubject(isFemale(), age, role, null, subject.implants(),
-              subject.parents()), recipe,
+              subject.parents(), subject.headsInFamily()), recipe,
               keptSections());
         showRecipe();
     }

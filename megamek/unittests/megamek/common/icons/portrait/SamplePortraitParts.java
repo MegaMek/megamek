@@ -62,6 +62,21 @@ final class SamplePortraitParts {
         }
     }
 
+    /** Adds a teenage version of the first man, who has everything on his face 12 pixels further left. */
+    static void addTeenageManTo(Path directory) throws IOException {
+        BufferedImage shape = new BufferedImage(33, 41, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < shape.getHeight(); y++) {
+            for (int x = 0; x < shape.getWidth(); x++) {
+                shape.setRGB(x, y, ((128 + (12 * 6)) << 16) | (128 << 8));
+            }
+        }
+        for (int angle : ANGLES) {
+            File file = directory.resolve("young/m-one_" + angle + ".png").toFile();
+            Files.createDirectories(file.getParentFile().toPath());
+            ImageIO.write(shape, "png", file);
+        }
+    }
+
     /** Adds marks that cover the whole face, and the face maps for every head but the second man's. */
     static void addMarksTo(Path directory) throws IOException {
         write(directory, "marks.csv", """

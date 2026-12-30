@@ -66,6 +66,8 @@ public final class PortraitRandomizer {
           PortraitEyeColor.HAZEL, PortraitEyeColor.GREEN, PortraitEyeColor.BLUE, PortraitEyeColor.GREY);
 
     /** Someone whose age is not known gets one from these years, every year as likely as the next. */
+    /** How likely a head becomes when a close relative or in-law already has it; rare, but better than no head at all. */
+    private static final double HEAD_IN_FAMILY_FIT = 0.02;
     private static final int YOUNGEST_ROLLED = 20;
     private static final int OLDEST_ROLLED = 50;
 
@@ -289,7 +291,8 @@ public final class PortraitRandomizer {
         // the heads of one age group share the chance of that group, so adding heads does not change the mix of ages
         double[] shares = canAge ? sharesOfAgingHeads(age) : sharesOfFixedHeads(age);
         return pick(choices, head -> (shares[head.age().ordinal()] / headsPerAge.get(head.age()))
-              * ancestryFit(head.ancestry(), ancestry) * ((family == null) ? 1 : family.fitOf(head)));
+              * ancestryFit(head.ancestry(), ancestry) * ((family == null) ? 1 : family.fitOf(head))
+              * (subject.headsInFamily().contains(head.name()) ? HEAD_IN_FAMILY_FIT : 1));
     }
 
     /**

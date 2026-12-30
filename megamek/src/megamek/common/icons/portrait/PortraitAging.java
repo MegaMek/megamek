@@ -32,6 +32,8 @@
  */
 package megamek.common.icons.portrait;
 
+import java.util.Random;
+
 import jakarta.annotation.Nullable;
 import megamek.common.icons.portrait.PortraitPartCatalog.Head;
 
@@ -40,6 +42,10 @@ import megamek.common.icons.portrait.PortraitPartCatalog.Head;
  * ages the same way, on every computer, because nothing here is random.
  */
 final class PortraitAging {
+    /** Up to this age a face looks as young as it gets. */
+    private static final int FACE_IS_TEENAGE_UNTIL = 16;
+    /** From this age on nothing of the teenage face is left. */
+    private static final int FACE_IS_GROWN_UP_AT = 22;
     /** Up to this age a young head looks the way it was made. */
     private static final int YOUNG_HEAD_CHANGES_FROM = 35;
     /** Up to this age a middle-aged head looks the way it was made. */
@@ -47,10 +53,21 @@ final class PortraitAging {
     /** From this age on a face has reached its older version. */
     private static final int FACE_IS_OLD_AT = 70;
 
-    /** The first hairs turn grey somewhere in these years; when exactly differs from person to person. */
-    private static final int EARLIEST_GREY = 35;
-    private static final int LATEST_GREY = 62;
-    private static final int YEARS_TO_TURN_GREY = 22;
+    /** The average age of the first grey hair for each ancestry, from studies of real people. */
+    private static final double FIRST_GREY_ASIAN = 38;
+    private static final double FIRST_GREY_EUROPEAN = 34;
+    private static final double FIRST_GREY_AFRICAN = 44;
+    /** Two people in three find their first grey hair within this many years of the average. */
+    private static final double FIRST_GREY_SPREAD = 9.6;
+    private static final double EARLIEST_GREY = 20;
+    private static final double LATEST_GREY = 65;
+    /** From the first grey hair to the last dark one. */
+    private static final double YEARS_TO_TURN_GREY = 42;
+    private static final double YEARS_TO_TURN_GREY_SPREAD = 7;
+    private static final double FASTEST_YEARS_TO_TURN_GREY = 25;
+    private static final double SLOWEST_YEARS_TO_TURN_GREY = 60;
+    /** Similar people need seeds that are far apart, or their random numbers are alike. */
+    private static final long SEED_SPREAD = 0x9E3779B97F4A7C15L;
 
     private PortraitAging() {}
 
@@ -69,21 +86,38 @@ final class PortraitAging {
     }
 
     /**
+     * @param years the person's age in years, or {@code null} to leave the head as it was made
+     *
+     * @return how much of the way the face goes back to its teenage shape, from 0 for grown up to 1 for age 16
+     */
+    static float teenageShare(@Nullable Integer years) {
+        return (years == null) ? 0 : shareOf(FACE_IS_GROWN_UP_AT - years, FACE_IS_GROWN_UP_AT - FACE_IS_TEENAGE_UNTIL);
+    }
+
+    /**
+     * Most people turn grey around the average age for their ancestry, a few much sooner or later. The dice are always the
+     * same for a person, so they look the same on every computer.
+     *
+     * @param head   the person's head
      * @param recipe the person
      *
      * @return how grey their hair has become, from 0 for their own color to 1 for all grey
      */
-    static float greyShare(PortraitRecipe recipe) {
+    static float greyShare(Head head, PortraitRecipe recipe) {
         if (recipe.age() == null) {
             return 0;
         }
         // built from the traits that a haircut, a shave or a new uniform do not change
         String person = recipe.head() + recipe.eyeColor().name() + recipe.hairColor().name();
-        int start = EARLIEST_GREY + Math.floorMod(person.hashCode(), (LATEST_GREY - EARLIEST_GREY) + 1);
-        return shareOf(recipe.age() - start, YEARS_TO_TURN_GREY);
+        Random dice = new Random(person.hashCode() * SEED_SPREAD);
+        double average = head.ancestry().blend(FIRST_GREY_ASIAN, FIRST_GREY_EUROPEAN, FIRST_GREY_AFRICAN);
+        double start = Math.clamp(average + (FIRST_GREY_SPREAD * dice.nextGaussian()), EARLIEST_GREY, LATEST_GREY);
+        double years = Math.clamp(YEARS_TO_TURN_GREY + (YEARS_TO_TURN_GREY_SPREAD * dice.nextGaussian()),
+              FASTEST_YEARS_TO_TURN_GREY, SLOWEST_YEARS_TO_TURN_GREY);
+        return shareOf(recipe.age() - start, years);
     }
 
-    private static float shareOf(int yearsPassed, int yearsNeeded) {
-        return Math.clamp((float) yearsPassed / yearsNeeded, 0f, 1f);
+    private static float shareOf(double yearsPassed, double yearsNeeded) {
+        return (float) Math.clamp(yearsPassed / yearsNeeded, 0.0, 1.0);
     }
 }

@@ -45,6 +45,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -125,6 +126,22 @@ class PortraitFamilyTest {
         Map<String, Integer> sons = countHeads(child(false, MOTHER, FATHER));
         assertNull(sons.get("father"));
         assertTrue(sons.get("son-like") > (ROLLS * 0.95), sons::toString);
+    }
+
+    @Test
+    void aFaceSomeoneInTheFamilyAlreadyHasIsAvoided() {
+        PortraitSubject wife = new PortraitSubject(true, 30, null, EUROPEAN);
+        assertTrue(countHeads(wife).getOrDefault("mother", 0) > (ROLLS / 5));
+
+        Map<String, Integer> counts = countHeads(wife.withHeadsInFamily(Set.of("mother")));
+        assertTrue(counts.getOrDefault("mother", 0) < (ROLLS / 20));
+    }
+
+    @Test
+    void aFamilyThatHasEveryFaceStillGetsOne() {
+        PortraitSubject wife = new PortraitSubject(true, 30, null, null)
+              .withHeadsInFamily(Set.of("mother", "daughter-like", "daughter-unlike", "daughter-dark"));
+        assertEquals(Set.of("mother", "daughter-like", "daughter-unlike", "daughter-dark"), countHeads(wife).keySet());
     }
 
     @Test

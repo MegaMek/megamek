@@ -47,13 +47,16 @@ import jakarta.annotation.Nullable;
  * @param ancestry the mix of features that goes with the person's name, or {@code null} for anyone
  * @param implants the kinds of implants the person has that would show in a portrait
  * @param parents  the built portraits of their parents, for someone who takes after them; empty if there are none
+ * @param headsInFamily the names of the heads that close relatives and in-laws already have. They are avoided, so that
+ *                 two people in one family tree do not look like twins
  */
 public record PortraitSubject(boolean isFemale, @Nullable Integer age, @Nullable PortraitRole role,
       @Nullable PortraitAncestry ancestry, Set<PortraitImplantKind> implants,
-      List<PortraitRecipe> parents) {
+      List<PortraitRecipe> parents, Set<String> headsInFamily) {
 
     public PortraitSubject {
         parents = List.copyOf(parents);
+        headsInFamily = Set.copyOf(headsInFamily);
     }
 
     /** Someone without implants. */
@@ -65,7 +68,7 @@ public record PortraitSubject(boolean isFemale, @Nullable Integer age, @Nullable
     /** Someone who does not take after anyone. */
     public PortraitSubject(boolean isFemale, @Nullable Integer age, @Nullable PortraitRole role,
           @Nullable PortraitAncestry ancestry, Set<PortraitImplantKind> implants) {
-        this(isFemale, age, role, ancestry, implants, List.of());
+        this(isFemale, age, role, ancestry, implants, List.of(), Set.of());
     }
 
     /**
@@ -74,6 +77,15 @@ public record PortraitSubject(boolean isFemale, @Nullable Integer age, @Nullable
      * @return the same person, who takes after these parents
      */
     public PortraitSubject withParents(List<PortraitRecipe> newParents) {
-        return new PortraitSubject(isFemale, age, role, ancestry, implants, newParents);
+        return new PortraitSubject(isFemale, age, role, ancestry, implants, newParents, headsInFamily);
+    }
+
+    /**
+     * @param newHeadsInFamily the names of the heads that close relatives and in-laws already have
+     *
+     * @return the same person, who should not look like a twin of these relatives
+     */
+    public PortraitSubject withHeadsInFamily(Set<String> newHeadsInFamily) {
+        return new PortraitSubject(isFemale, age, role, ancestry, implants, parents, newHeadsInFamily);
     }
 }

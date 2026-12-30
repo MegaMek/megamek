@@ -146,7 +146,6 @@ import megamek.common.weapons.handlers.capitalMissile.CapitalMissileBearingsOnly
 import megamek.common.weapons.infantry.InfantryWeapon;
 import megamek.logging.MMLogger;
 import megamek.server.totalWarfare.TWGameManager;
-import megamek.utilities.xml.MMXMLUtility;
 
 /**
  * Entity is a master class for basically anything on the board except terrain.
@@ -18966,7 +18965,7 @@ public abstract class Entity extends TurnOrdered
 
     @Override
     public void setForceString(String f) {
-        forceString = MMXMLUtility.escape(f);
+        forceString = f;
     }
 
     @Override

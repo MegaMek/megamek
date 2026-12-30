@@ -840,7 +840,8 @@ public class Compute {
         }
 
         // check for thin ice
-        if (destHex.containsTerrain(Terrains.ICE)
+        if (Game.rulesManager.getRulesTerrain().iceCanBeDestroyed()
+              && destHex.containsTerrain(Terrains.ICE)
               && destHex.containsTerrain(Terrains.WATER)
               && !(entity.getElevation() > destHex.getLevel())
               && !isPavementStep
@@ -3004,6 +3005,8 @@ public class Compute {
               .getOptions()
               .stringOption(OptionsConstants.MISC_ENV_SPECIALIST)
               .equals(Crew.ENVIRONMENT_SPECIALIST_LIGHT)
+              && Game.rulesManager.getRulesEnvironment().usesStandardLightRules(
+                    game.getOptions().booleanOption(OptionsConstants.RULES_CORE_LIGHT))
               && !target.isIlluminated()
               && game.getPlanetaryConditions().getLight().isMoonlessOrSolarFlareOrPitchBack()) {
             toHit.addModifier(-1, "light specialist");

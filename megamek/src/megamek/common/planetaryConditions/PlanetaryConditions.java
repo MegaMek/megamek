@@ -50,6 +50,7 @@ import megamek.common.board.Coords;
 import megamek.common.compute.Compute;
 import megamek.common.enums.BuildingType;
 import megamek.common.game.Game;
+import megamek.common.options.OptionsConstants;
 import megamek.common.units.*;
 
 
@@ -852,9 +853,12 @@ public class PlanetaryConditions implements Serializable {
         // TO:AR v6 p189
         // Illuminated?  Flat 45 hex distance
         boolean isLowAltitudeAero = (isAero && (en.getAltitude() < 2));
-        if (targetIlluminated && (getLight().isDuskOrFullMoonOrMoonlessOrPitchBack())) {
+        boolean standardLight = (en.getGame() == null) || Game.rulesManager.getRulesEnvironment()
+              .usesStandardLightRules(en.getGame().getOptions().booleanOption(OptionsConstants.RULES_CORE_LIGHT));
+        Light effectiveLight = standardLight ? getLight() : Light.DAY;
+        if (targetIlluminated && (effectiveLight.isDuskOrFullMoonOrMoonlessOrPitchBack())) {
             lightRange = 45;
-        } else if (Spotlight && (getLight().isDuskOrFullMoonOrMoonlessOrPitchBack())) {
+        } else if (Spotlight && (effectiveLight.isDuskOrFullMoonOrMoonlessOrPitchBack())) {
             // Using a searchlight?  Flat 30 hex range
             if (isMekOrVee || isAero || isLargeCraft) {
                 lightRange = 30;
@@ -862,7 +866,7 @@ public class PlanetaryConditions implements Serializable {
                 // Except infantry/handheld, 10 hexes
                 lightRange = 10;
             }
-        } else if (getLight().isPitchBack()) {
+        } else if (effectiveLight.isPitchBack()) {
             if (isMekOrVee || isLowAltitudeAero) {
                 lightRange = 3;
             } else if (isAero) {
@@ -872,7 +876,7 @@ public class PlanetaryConditions implements Serializable {
             } else {
                 lightRange = 1;
             }
-        } else if (getLight().isMoonless()) {
+        } else if (effectiveLight.isMoonless()) {
             if (isMekOrVee || isLowAltitudeAero) {
                 lightRange = 5;
             } else if (isAero) {
@@ -882,7 +886,7 @@ public class PlanetaryConditions implements Serializable {
             } else {
                 lightRange = 2;
             }
-        } else if (getLight().isFullMoon()) {
+        } else if (effectiveLight.isFullMoon()) {
             if (isMekOrVee || isLowAltitudeAero) {
                 lightRange = 10;
             } else if (isAero) {
@@ -892,7 +896,7 @@ public class PlanetaryConditions implements Serializable {
             } else {
                 lightRange = 5;
             }
-        } else if (getLight().isDusk()) {
+        } else if (effectiveLight.isDusk()) {
             if (isMekOrVee || isLowAltitudeAero) {
                 lightRange = 15;
             } else if (isAero) {
@@ -916,7 +920,8 @@ public class PlanetaryConditions implements Serializable {
 
         int otherRange;
 
-        if (getFog().isFogHeavy()) {
+        boolean standardFog = Game.rulesManager.getRulesEnvironment().usesStandardFogRules();
+        if (standardFog && getFog().isFogHeavy()) {
             if (isMekOrVee || isLowAltitudeAero) {
                 otherRange = 5;
             } else if (isAero) {
@@ -957,7 +962,7 @@ public class PlanetaryConditions implements Serializable {
             } else {
                 otherRange = 10;
             }
-        } else if (getWeather().isLightRainOrLightSnowOrLightHail() || getFog().isFogLight()) {
+        } else if (getWeather().isLightRainOrLightSnowOrLightHail() || (standardFog && getFog().isFogLight())) {
             if (isMekOrVee || isLowAltitudeAero) {
                 otherRange = 30;
             } else if (isAero) {
@@ -1044,7 +1049,8 @@ public class PlanetaryConditions implements Serializable {
     }
 
     public boolean isRecklessConditions() {
-        return !getFog().isFogNone() || getLight().isFullMoonOrGlareOrMoonlessOrSolarFlareOrPitchBack();
+        return (Game.rulesManager.getRulesEnvironment().usesStandardFogRules() && !getFog().isFogNone())
+              || getLight().isFullMoonOrGlareOrMoonlessOrSolarFlareOrPitchBack();
     }
 
     public static int setTempFromWeather(Weather weather, int temperature) {
@@ -1057,7 +1063,7 @@ public class PlanetaryConditions implements Serializable {
     }
 
     private void setTempFromWeather() {
-        temperature = setTempFromWeather(weather, temperature);
+        temperature = Game.rulesManager.getRulesEnvironment().temperatureForWeather(weather, temperature);
     }
 
     public static Wind setWindFromWeather(Weather weather, Wind wind) {

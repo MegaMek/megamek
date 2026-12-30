@@ -34,10 +34,6 @@
 
 package megamek.client.ui;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.ListIterator;
-
 import jakarta.annotation.Nullable;
 import megamek.client.Client;
 import megamek.common.Hex;
@@ -58,6 +54,10 @@ import megamek.common.units.*;
 import megamek.common.weapons.TeleMissile;
 import megamek.logging.MMLogger;
 import megamek.server.totalWarfare.TWGameManager;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.ListIterator;
 
 
 public class SharedUtility {
@@ -203,7 +203,7 @@ public class SharedUtility {
         Coords curPos = entity.getPosition();
         int curBoardId = entity.getBoardId();
         int lastElevation = entity.getElevation();
-        int curElevation;
+        int curElevation = entity.getElevation();
         int curFacing = entity.getFacing();
         int distance;
         EntityMovementType moveType;
@@ -308,6 +308,9 @@ public class SharedUtility {
                 }
             }
 
+            rollTarget = entity.checkMudTurn(step, prevStep, prevFacing, overallMoveType, curHex);
+            checkNag(rollTarget, nagReport, psrList);
+
             // Check for skid.
             rollTarget = entity.checkSkid(moveType, prevHex, overallMoveType,
                   prevStep, step, prevFacing, curFacing, lastPos, curPos,
@@ -326,7 +329,8 @@ public class SharedUtility {
             checkNag(rollTarget, nagReport, psrList);
 
             // check for crossing ice
-            if (curHex.containsTerrain(Terrains.ICE)
+            if (Game.rulesManager.getRulesTerrain().iceCanBeDestroyed()
+                  && curHex.containsTerrain(Terrains.ICE)
                   && curHex.containsTerrain(Terrains.WATER)
                   && !(curPos.equals(lastPos))
                   && (step.getElevation() == 0)
@@ -413,7 +417,7 @@ public class SharedUtility {
             }
 
             // Check if used more MPs than Mek/Vehicle would have w/o gravity
-            if (!i.hasNext() && !firstStep) {
+            if (!i.hasNext() && !firstStep && Game.rulesManager.getRulesEnvironment().usesGravityMovementEffects()) {
                 if ((entity instanceof Mek) || (entity instanceof Tank)) {
                     if ((moveType == EntityMovementType.MOVE_WALK)
                           || (moveType == EntityMovementType.MOVE_VTOL_WALK)
@@ -429,7 +433,8 @@ public class SharedUtility {
                             rollTarget = entity.checkMovedTooFast(step, overallMoveType);
                             checkNag(rollTarget, nagReport, psrList);
                         }
-                    } else if (moveType == EntityMovementType.MOVE_JUMP) {
+                    } else if ((moveType == EntityMovementType.MOVE_JUMP)
+                          && Game.rulesManager.getRulesEnvironment().usesTacticalGravityJumpChecks(entity)) {
                         int origWalkMP = entity.getWalkMP(MPCalculationSetting.NO_GRAVITY);
                         int gravWalkMP = entity.getWalkMP();
                         int availableJumpMP = step.isUsingMekJumpBooster() ? entity.getMechanicalJumpBoosterMP(
@@ -442,7 +447,7 @@ public class SharedUtility {
                             rollTarget = entity.getBasePilotingRoll(md.getLastStepMovementType());
                             entity.addPilotingModifierForTerrain(rollTarget, step);
                             int gravMod = game.getPlanetaryConditions()
-                                  .getGravityPilotPenalty(moveType == EntityMovementType.MOVE_JUMP);
+                                              .getGravityPilotPenalty();
                             if ((gravMod != 0) && !board.isSpace()) {
                                 rollTarget.addModifier(gravMod, game
                                       .getPlanetaryConditions().getGravity()
@@ -598,6 +603,7 @@ public class SharedUtility {
 
         // running with destroyed hip or gyro needs a check
         for (PilotingRollData runningRoll : entity.checkRunningWithDamage(overallMoveType, md.getHexesMoved())) {
+            entity.addIcePilotingModifierIfNeeded(runningRoll, game.getBoard(curBoardId).getHex(curPos), curElevation);
             checkNag(runningRoll, nagReport, psrList);
         }
 
@@ -614,10 +620,17 @@ public class SharedUtility {
         rollTarget = entity.checkGunningIt(overallMoveType);
         checkNag(rollTarget, nagReport, psrList);
 
+        if (overallMoveType == EntityMovementType.MOVE_JUMP) {
+            rollTarget = entity.checkLandingInGravity(overallMoveType);
+            entity.addIcePilotingModifierIfNeeded(rollTarget, game.getBoard(curBoardId).getHex(curPos), curElevation);
+            checkNag(rollTarget, nagReport, psrList);
+        }
+
         // but the danger isn't over yet! landing from a jump can be risky!
         if ((overallMoveType == EntityMovementType.MOVE_JUMP) && !entity.isMakingDfa()) {
             // check for damaged critical slots
             for (PilotingRollData landingRoll : entity.checkLandingWithDamage(overallMoveType)) {
+                entity.addIcePilotingModifierIfNeeded(landingRoll, game.getBoard(curBoardId).getHex(curPos), curElevation);
                 checkNag(landingRoll, nagReport, psrList);
             }
             // check for landing with prototype JJs
@@ -633,7 +646,7 @@ public class SharedUtility {
             }
             int waterLevel = hex.terrainLevel(Terrains.WATER);
             if (hex.containsTerrain(Terrains.ICE) && (waterLevel > 0)) {
-                if (!(entity instanceof Infantry)) {
+                if (Game.rulesManager.getRulesTerrain().iceCanBeDestroyed() && !(entity instanceof Infantry)) {
                     nagReport.append(Messages.getString("MovementDisplay.IceLanding"));
                 }
             } else if (prevStep != null && !(prevStep.climbMode() && hex.containsTerrain(Terrains.BRIDGE))) {

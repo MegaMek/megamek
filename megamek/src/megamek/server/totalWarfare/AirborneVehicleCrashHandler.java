@@ -644,17 +644,21 @@ class AirborneVehicleCrashHandler extends AbstractTWRuleHandler {
             } else if (newElevation <= 0) {
                 boolean waterFall = fallHex.containsTerrain(Terrains.WATER);
                 if (waterFall && fallHex.containsTerrain(Terrains.ICE)) {
-                    Roll diceRoll = Compute.rollD6(1);
-                    report = new Report(2119);
-                    report.subject = tank.getId();
-                    report.addDesc(tank);
-                    report.add(diceRoll);
-                    report.subject = tank.getId();
-                    reports.add(report);
-                    if (diceRoll.getIntValue() > 3) {
-                        reports.addAll(gameManager.resolveIceBroken(crashPos));
+                    if (!Game.rulesManager.getRulesTerrain().iceCanBeDestroyed()) {
+                        waterFall = false;
                     } else {
-                        waterFall = false; // saved by ice
+                        Roll diceRoll = Compute.rollD6(1);
+                        report = new Report(2119);
+                        report.subject = tank.getId();
+                        report.addDesc(tank);
+                        report.add(diceRoll);
+                        report.subject = tank.getId();
+                        reports.add(report);
+                        if (diceRoll.getIntValue() > 3) {
+                            reports.addAll(gameManager.resolveIceBroken(crashPos));
+                        } else {
+                            waterFall = false; // saved by ice
+                        }
                     }
                 }
                 if (waterFall) {

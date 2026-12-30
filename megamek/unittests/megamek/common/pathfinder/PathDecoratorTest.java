@@ -38,6 +38,11 @@ import static org.mockito.Mockito.when;
 
 import megamek.common.game.Game;
 import megamek.common.moves.MovePath;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.core.CoreRulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -45,6 +50,21 @@ import org.junit.jupiter.api.Test;
  * gravity-free MP on a low gravity world (issue #9265) and are unchanged everywhere else.
  */
 class PathDecoratorTest {
+
+    private RulesManager previousRules;
+
+    /** Selects Total Warfare for its low-gravity path cap. */
+    @BeforeEach
+    void selectTotalWarfare() {
+        previousRules = Game.rulesManager;
+        Game.rulesManager = new TWRulesManager();
+    }
+
+    /** Restores the selected ruleset. */
+    @AfterEach
+    void restoreRules() {
+        Game.rulesManager = previousRules;
+    }
 
     private static MovePath pathAtGravity(float gravity) {
         Game game = new Game();
@@ -74,5 +94,12 @@ class PathDecoratorTest {
     @Test
     void highGravityIsUnchanged() {
         assertEquals(4, PathDecorator.capForLowGravity(pathAtGravity(1.5f), 4, 6));
+    }
+
+    /** Core rules do not cap movement based on gravity. */
+    @Test
+    void coreDoesNotApplyLowGravityCap() {
+        Game.rulesManager = new CoreRulesManager();
+        assertEquals(12, PathDecorator.capForLowGravity(pathAtGravity(0.5f), 12, 9));
     }
 }

@@ -82,6 +82,7 @@ public class GameOptions extends BasicGameOptions {
         IBasicOptionGroup base = addGroup("basic");
 
         addOption(base, OptionsConstants.SEARCHLIGHTS_ON, true);
+        addOption(base, OptionsConstants.RULES_CORE_LIGHT, false);
         addOption(base, OptionsConstants.BASE_PUSH_OFF_BOARD, true);
         addOption(base, OptionsConstants.BASE_DUMPING_FROM_ROUND, 1);
         addOption(base, OptionsConstants.BASE_LOBBY_AMMO_DUMP, false);

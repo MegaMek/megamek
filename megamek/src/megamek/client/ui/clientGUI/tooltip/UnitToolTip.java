@@ -2336,7 +2336,8 @@ public final class UnitToolTip {
             sMove += sMoveMode;
 
             if ((walkMP != walkMPModified) || (runMP != runMPModified) || (jumpMP != jumpMPModified)) {
-                if (entity.getGame().getPlanetaryConditions().getGravity() != 1.0) {
+                if (Game.rulesManager.getRulesEnvironment().usesGravityMovementEffects()
+                      && (entity.getGame().getPlanetaryConditions().getGravity() != 1.0)) {
                     sMove += DOT_SPACER;
                     String sGravity = entity.getGame().getPlanetaryConditions().getGravity() + "g";
                     String attr = String.format("FACE=Dialog COLOR=%s",

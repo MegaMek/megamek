@@ -32,20 +32,6 @@
  */
 package megamek.server.totalWarfare;
 
-import static megamek.common.game.Game.TEAM_HAS_COMBAT_PARALYSIS;
-import static megamek.common.game.Game.TEAM_HAS_COMBAT_SENSE;
-import static megamek.common.game.Game.TEAM_HAS_NO_INITIATIVE_APTITUDE;
-import static megamek.common.options.OptionsConstants.INIT_INITIATIVE_STREAK_COMPENSATION;
-import static megamek.common.options.OptionsConstants.RPG_INDIVIDUAL_INITIATIVE;
-import static megamek.common.weapons.handlers.AreaEffectHelper.calculateDamageFallOff;
-
-import java.io.File;
-import java.time.LocalDateTime;
-import java.util.*;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.function.Predicate;
-import java.util.stream.Collectors;
-
 import jakarta.annotation.Nullable;
 import megamek.client.bot.AIType;
 import megamek.client.bot.princess.BehaviorSettings;
@@ -151,6 +137,20 @@ import megamek.server.UnitOwnershipRules.OwnershipVerdict;
 import megamek.server.commands.*;
 import megamek.server.props.OrbitalBombardment;
 import megamek.server.victory.VictoryResult;
+
+import java.io.File;
+import java.time.LocalDateTime;
+import java.util.*;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
+
+import static megamek.common.game.Game.TEAM_HAS_COMBAT_PARALYSIS;
+import static megamek.common.game.Game.TEAM_HAS_COMBAT_SENSE;
+import static megamek.common.game.Game.TEAM_HAS_NO_INITIATIVE_APTITUDE;
+import static megamek.common.options.OptionsConstants.INIT_INITIATIVE_STREAK_COMPENSATION;
+import static megamek.common.options.OptionsConstants.RPG_INDIVIDUAL_INITIATIVE;
+import static megamek.common.weapons.handlers.AreaEffectHelper.calculateDamageFallOff;
 
 /**
  * Manages the Game and processes player actions.
@@ -9237,6 +9237,8 @@ public class TWGameManager extends AbstractGameManager {
             return true;
         }
 
+        entity.addIcePilotingModifierIfNeeded(roll, game.getHexOf(entity), entity.getElevation());
+
         // okay, print the info
         Report r = new Report(2180);
         r.subject = entity.getId();
@@ -9379,6 +9381,7 @@ public class TWGameManager extends AbstractGameManager {
      */
     int doSkillCheckWhileMoving(Entity entity, int entityElevation, Coords src, Coords dest, PilotingRollData roll,
           boolean isFallRoll, Vector<Report> skillReport) {
+        entity.addIcePilotingModifierIfNeeded(roll, game.getBoard(entity.getBoardId()).getHex(dest), entityElevation);
         boolean fallsInPlace;
 
         // Start the info for this roll.
@@ -9686,8 +9689,10 @@ public class TWGameManager extends AbstractGameManager {
                 PilotingRollData pilotRoll = entity.getBasePilotingRoll();
                 pilotRoll.append(roll);
                 vPhaseReport.addAll(doEntityFall(entity, dest, fallElevation, 3, pilotRoll, false, false));
-                vPhaseReport.addAll(doEntityDisplacementMinefieldCheck(entity, src, dest, entity.getElevation()));
-                displaceUnitFallenOn(entity, dest, direction, vPhaseReport);
+                if (dest.equals(entity.getPosition())) {
+                    vPhaseReport.addAll(doEntityDisplacementMinefieldCheck(entity, src, dest, entity.getElevation()));
+                    displaceUnitFallenOn(entity, dest, direction, vPhaseReport);
+                }
                 return vPhaseReport;
             }
             // ok, we missed, let's fall into a valid other hex and not cause an
@@ -9717,6 +9722,10 @@ public class TWGameManager extends AbstractGameManager {
         } else {
             // damage as normal
             vPhaseReport.addAll(doEntityFall(entity, dest, fallElevation, roll));
+            // An avalanche can move the faller away before the fall is resolved.
+            if (!dest.equals(entity.getPosition())) {
+                return vPhaseReport;
+            }
             Entity violation = Compute.stackingViolation(game, entity, dest, null, entity.climbMode(), false);
             if (violation != null) {
                 PilotingRollData prd = new PilotingRollData(violation.getId(), 0, "domino effect");
@@ -9870,6 +9879,9 @@ public class TWGameManager extends AbstractGameManager {
                 roll = entity.getBasePilotingRoll();
             }
             displacementReport.addAll(doEntityFall(entity, dest, 0, roll));
+            if (!dest.equals(entity.getPosition())) {
+                return displacementReport;
+            }
         }
         // check bog-down conditions
         displacementReport.addAll(doEntityDisplacementBogDownCheck(entity, dest, entity.getElevation()));
@@ -9885,7 +9897,7 @@ public class TWGameManager extends AbstractGameManager {
         int waterDepth = destHex.terrainLevel(Terrains.WATER);
 
         if (destHex.containsTerrain(Terrains.ICE) && destHex.containsTerrain(Terrains.WATER)) {
-            if (!(entity instanceof Infantry)) {
+            if (Game.rulesManager.getRulesTerrain().iceCanBeDestroyed() && !(entity instanceof Infantry)) {
                 Roll diceRoll = Compute.rollD6(1);
                 r = new Report(2118);
                 r.addDesc(entity);
@@ -10471,6 +10483,12 @@ public class TWGameManager extends AbstractGameManager {
             }
             if (attacker.getId() != entity.getId()) {
                 LOGGER.error("Attack packet has wrong attacker");
+                continue;
+            }
+            if ((ea instanceof SearchlightAttackAction)
+                  && !Game.rulesManager.getRulesEnvironment().usesStandardLightRules(
+                        game.getOptions().booleanOption(OptionsConstants.RULES_CORE_LIGHT))) {
+                LOGGER.warn("Invalid searchlight declaration by {}", entity.getDisplayName());
                 continue;
             }
             datasetLogger.append(game, ea, withHeader);
@@ -12067,13 +12085,14 @@ public class TWGameManager extends AbstractGameManager {
         // if there is snow on the ground and this a hotgun or inferno, it may
         // melt the snow instead
         if ((hex.containsTerrain(Terrains.SNOW) ||
-              hex.containsTerrain(Terrains.ICE) ||
+              (hex.containsTerrain(Terrains.ICE) && Game.rulesManager.getRulesTerrain().iceCanBeDestroyed()) ||
               hex.containsTerrain(Terrains.BLACK_ICE)) && (bHotGun || bInferno)) {
             boolean melted = false;
             int meltCheck = Compute.d6(2);
             if ((hex.terrainLevel(Terrains.SNOW) > 1) && (meltCheck == 12)) {
                 melted = true;
-            } else if ((hex.containsTerrain(Terrains.ICE) || hex.containsTerrain(Terrains.BLACK_ICE)) &&
+            } else if (((hex.containsTerrain(Terrains.ICE) && Game.rulesManager.getRulesTerrain().iceCanBeDestroyed())
+                  || hex.containsTerrain(Terrains.BLACK_ICE)) &&
                   (meltCheck > 9)) {
                 melted = true;
             } else if (hex.containsTerrain(Terrains.SNOW) && (meltCheck > 7)) {
@@ -12225,7 +12244,7 @@ public class TWGameManager extends AbstractGameManager {
             }
             jungle.setTerrainFactor(tf);
         }
-        if (ice != null) {
+        if ((ice != null) && Game.rulesManager.getRulesTerrain().iceCanBeDestroyed()) {
             int tf = ice.getTerrainFactor() - nDamage;
             if (tf <= 0) {
                 // ice melted
@@ -17078,7 +17097,8 @@ public class TWGameManager extends AbstractGameManager {
                 // entity isn't DFA-ing anymore
                 ae.setDisplacementAttack(null);
                 addReport(doEntityFall(ae, dest, 2, 3, ae.getBasePilotingRoll(), false, false), 1);
-                Entity violation = Compute.stackingViolation(game, ae, dest, null, ae.climbMode(), false);
+                Entity violation = dest.equals(ae.getPosition())
+                      ? Compute.stackingViolation(game, ae, dest, null, ae.climbMode(), false) : null;
                 if (violation != null) {
                     // target gets displaced
                     targetDest = Compute.getValidDisplacement(game, violation.getId(), dest, direction);
@@ -17242,6 +17262,10 @@ public class TWGameManager extends AbstractGameManager {
         // That's it for target buildings.
         if ((target.getTargetType() == Targetable.TYPE_BUILDING) ||
               (target.getTargetType() == Targetable.TYPE_FUEL_TANK)) {
+            if (!ae.isProne() && Game.rulesManager.getRulesEnvironment()
+                  .requiresGravityJumpCheck(ae, game.getPlanetaryConditions().getGravity())) {
+                game.addPSR(new PilotingRollData(ae.getId(), -1, "jumping in nonstandard gravity", false));
+            }
             return;
         }
         ae.setElevation(ae.calcElevation(aeHex, teHex, 0, false));
@@ -17254,6 +17278,11 @@ public class TWGameManager extends AbstractGameManager {
 
         // entity isn't DFA-ing anymore
         ae.setDisplacementAttack(null);
+
+        if (!ae.isProne() && Game.rulesManager.getRulesEnvironment()
+              .requiresGravityJumpCheck(ae, game.getPlanetaryConditions().getGravity())) {
+            game.addPSR(new PilotingRollData(ae.getId(), -1, "jumping in nonstandard gravity", false));
+        }
 
         // if the target is an industrial mek, it needs to check for crits at the end of
         // turn
@@ -17296,6 +17325,10 @@ public class TWGameManager extends AbstractGameManager {
         }
         // entity isn't DFA-ing anymore
         attacker.setDisplacementAttack(null);
+        if (!attacker.isProne() && Game.rulesManager.getRulesEnvironment()
+              .requiresGravityJumpCheck(attacker, game.getPlanetaryConditions().getGravity())) {
+            game.addPSR(new PilotingRollData(attacker.getId(), -1, "jumping in nonstandard gravity", false));
+        }
     }
 
     /**
@@ -24650,6 +24683,192 @@ public class TWGameManager extends AbstractGameManager {
         return vDesc;
     }
 
+    /** The landing position and extra levels accumulated during an avalanche. */
+    record AvalancheFall(Coords position, int additionalLevels) {}
+
+    /**
+     * Resolves an avalanche before applying the falling unit's damage.
+     *
+     * @param entity the falling unit
+     * @param start the hex in which the initial fall occurs
+     * @param initialRoll the roll that caused the fall, or an automatic-failure roll
+     * @param reports reports to append as the unit moves
+     * @return the landing position and additional fall levels, or null when no avalanche occurs
+     */
+    AvalancheFall resolveAvalanche(Entity entity, Coords start, PilotingRollData initialRoll,
+          Vector<Report> reports) {
+        Board board = game.getBoard(entity.getBoardId());
+        var rules = Game.rulesManager.getRulesTerrain();
+        List<Coords> destinations = rules.avalancheStartDestinations(board, entity, start);
+        if (destinations.isEmpty()) {
+            return null;
+        }
+
+        PilotingRollData avalancheRoll = initialRoll.needsRoll() ? initialRoll : entity.getBasePilotingRoll();
+        Coords current = start;
+        Coords next = destinations.get(destinations.size() == 1 ? 0 : Compute.randomInt(destinations.size()));
+        int direction = start.direction(next);
+        int woodsLevels = 0;
+        entity.setProne(true);
+
+        while (true) {
+            Coords previous = current;
+            current = next;
+            Hex hex = board.getHex(current);
+            if (hex.terrainLevel(Terrains.WOODS) == 2) {
+                woodsLevels++;
+            }
+            entity.setPosition(current);
+            entity.setElevation(0);
+
+            Report displacement = new Report(6467);
+            displacement.subject = entity.getId();
+            displacement.addDesc(entity);
+            displacement.add(current.getBoardNum(), true);
+            reports.add(displacement);
+            reports.addAll(doEntityDisplacementMinefieldCheck(entity, previous, current, 0));
+            entityUpdate(entity.getId());
+            resolveAvalancheDomino(entity, current, direction, reports);
+
+            next = current.translated(direction);
+            if (!rules.avalancheContinues(hex, board.getHex(next))) {
+                break;
+            }
+            Report check = new Report(6468);
+            check.subject = entity.getId();
+            check.addDesc(entity);
+            reports.add(check);
+            if (avalancheRoll.isAutomaticSuccess()) {
+                break;
+            }
+            if (avalancheRoll.cannotSucceed()) {
+                Report failure = new Report(2296);
+                failure.subject = entity.getId();
+                reports.add(failure);
+                continue;
+            }
+            Roll dice = entity.getCrew().rollPilotingSkill();
+            Report result = new Report(6469);
+            result.subject = entity.getId();
+            result.add(avalancheRoll.getValueAsString());
+            result.add(avalancheRoll.getDesc());
+            result.add(dice);
+            boolean success = dice.getIntValue() >= avalancheRoll.getValue();
+            result.choose(success);
+            reports.add(result);
+            if (success) {
+                break;
+            }
+        }
+        int height = board.getHex(start).getLevel() - board.getHex(current).getLevel();
+        return new AvalancheFall(current, height + woodsLevels);
+    }
+
+    /**
+     * Resolves the domino effect when an avalanche enters a hex containing another Mek.
+     *
+     * @param faller the sliding Mek
+     * @param position the occupied hex
+     * @param direction the direction in which the avalanche is travelling
+     * @param reports reports to append
+     */
+    private void resolveAvalancheDomino(Entity faller, Coords position, int direction, Vector<Report> reports) {
+        List<Entity> targets = game.getEntitiesVector(position, faller.getBoardId()).stream()
+              .filter(target -> (target != faller) && (target instanceof Mek) && (target.getElevation() == 0))
+              .toList();
+        for (Entity target : targets) {
+            PilotingRollData roll = target.getBasePilotingRoll();
+            target.addPilotingModifierForTerrain(roll);
+            boolean success = roll.isAutomaticSuccess();
+            if (roll.needsRoll()) {
+                Roll dice = target.getCrew().rollPilotingSkill();
+                Report check = new Report(2351);
+                check.subject = target.getId();
+                check.addDesc(target);
+                check.add(roll);
+                check.add(dice);
+                success = dice.getIntValue() >= roll.getValue();
+                check.choose(success);
+                reports.add(check);
+            }
+            if (success && avalancheDominoDodge(faller, target, direction, reports)) {
+                entityUpdate(target.getId());
+                continue;
+            }
+            boolean alreadyProne = target.isProne();
+            reports.addAll(doEntityDisplacement(target, position, position.translated(direction), null));
+            if (!success && !alreadyProne && !target.isProne() && !game.isOutOfGame(target)) {
+                reports.addAll(doEntityFall(target, target.getPosition(), 0, roll));
+            }
+            if (!game.isOutOfGame(target)) {
+                entityUpdate(target.getId());
+            }
+        }
+    }
+
+    /**
+     * Offers a successful domino target its normal forward or backward dodge.
+     *
+     * @param faller the sliding Mek
+     * @param target the Mek attempting to dodge
+     * @param direction the avalanche direction
+     * @param reports reports to append
+     * @return true if the target dodged
+     */
+    private boolean avalancheDominoDodge(Entity faller, Entity target, int direction, Vector<Report> reports) {
+        MovePath forward = new MovePath(game, target);
+        MovePath backward = new MovePath(game, target);
+        boolean noCost = !Game.rulesManager.getRulesMovement().getDominoDisplacementCostsMP();
+        forward.addStep(MoveStepType.FORWARDS, noCost);
+        backward.addStep(MoveStepType.BACKWARDS, noCost);
+        forward.compile(game, target, false);
+        backward.compile(game, target, false);
+        if (target.isProne() || target.isImmobile()
+              || !Game.rulesManager.getRulesMovement().dominoEffectMovementCriteria(direction, faller, forward,
+                    backward, target)) {
+            return false;
+        }
+        synchronized (cfrPacketQueue) {
+            sendDominoEffectCFR(target, direction);
+            try {
+                while (cfrPacketQueue.isEmpty()) {
+                    cfrPacketQueue.wait();
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while waiting for an avalanche domino response", ex);
+            }
+            Server.ReceivedPacket response = cfrPacketQueue.poll();
+            if (response.getPacket().getPacketCommand(0) != PacketCommand.CFR_DOMINO_EFFECT) {
+                throw new IllegalStateException("Unexpected response to avalanche domino request");
+            }
+            MovePath path = (MovePath) response.getPacket().data()[1];
+            if ((path == null) || (path.getLastStep() == null)) {
+                return false;
+            }
+            MoveStepType stepType = path.getLastStep().getType();
+            boolean isForward = stepType == MoveStepType.FORWARDS;
+            MovePath checkedPath = isForward ? forward : backward;
+            if (((stepType != MoveStepType.FORWARDS) && (stepType != MoveStepType.BACKWARDS))
+                  || !Objects.equals(path.getFinalCoords(), checkedPath.getFinalCoords())
+                  || !Game.rulesManager.getRulesMovement()
+                        .isDominoMoveLegal(direction, target, checkedPath, isForward)) {
+                LOGGER.warn("Invalid avalanche domino dodge for {}", target.getDisplayName());
+                return false;
+            }
+            Report report = new Report(2352);
+            report.subject = target.getId();
+            report.addDesc(target);
+            report.choose(!isForward);
+            report.add(checkedPath.getFinalCoords().getBoardNum());
+            reports.add(report);
+            target.setPosition(checkedPath.getFinalCoords());
+            target.mpUsed += checkedPath.getMpUsed();
+            target.moved = checkedPath.getLastStepMovementType();
+            return true;
+        }
+    }
+
     /**
      * Makes a mek fall.
      *
@@ -24681,6 +24900,20 @@ public class TWGameManager extends AbstractGameManager {
             vPhaseReport.add(r);
             entity.setProne(true);
             return vPhaseReport;
+        }
+
+        boolean avalancheOccurred = false;
+        if (!intoBasement) {
+            AvalancheFall avalanche = resolveAvalanche(entity, fallPos, roll, vPhaseReport);
+            if (avalanche != null) {
+                avalancheOccurred = true;
+                fallPos = avalanche.position();
+                fallHeight += avalanche.additionalLevels();
+                fallHex = game.getBoard(entity.getBoardId()).getHex(fallPos);
+                if (fallHex.containsTerrain(Terrains.WATER) && !fallHex.containsTerrain(Terrains.ICE)) {
+                    fallHeight += Math.max(0, fallHex.terrainLevel(Terrains.WATER));
+                }
+            }
         }
 
         // facing after fall
@@ -24884,8 +25117,10 @@ public class TWGameManager extends AbstractGameManager {
         }
 
         // adjust damage for gravity
-        damage = Math.round(damage * game.getPlanetaryConditions().getGravity());
-        waterDamage = Math.round(waterDamage * game.getPlanetaryConditions().getGravity());
+        damage = Game.rulesManager.getRulesEnvironment()
+              .gravityFallDamage(entity, damage, game.getPlanetaryConditions().getGravity());
+        waterDamage = Game.rulesManager.getRulesEnvironment()
+              .gravityFallDamage(entity, waterDamage, game.getPlanetaryConditions().getGravity());
 
         // report falling
         if (waterDamage == 0) {
@@ -25038,7 +25273,8 @@ public class TWGameManager extends AbstractGameManager {
         game.resetPSRs(entity);
 
         // if there is a minefield in this hex, then the mek may set it off
-        if (game.containsMinefield(fallPos) && enterMinefield(entity, fallPos, newElevation, true, vPhaseReport, 12)) {
+        if (!avalancheOccurred && game.containsMinefield(fallPos)
+              && enterMinefield(entity, fallPos, newElevation, true, vPhaseReport, 12)) {
             resetMines();
         }
         // if we have to, check if the building/bridge we fell on collapses -
@@ -25050,6 +25286,9 @@ public class TWGameManager extends AbstractGameManager {
             checkForCollapse(game.getBoard(entity.getBoardId()).getBuildingAt(fallPos), fallPos, false, vPhaseReport);
         }
 
+        if (avalancheOccurred && !game.isOutOfGame(entity)) {
+            entityUpdate(entity.getId());
+        }
         return vPhaseReport;
     }
 
@@ -29865,7 +30104,8 @@ public class TWGameManager extends AbstractGameManager {
     void checkExtremeGravityMovement(Entity entity, MoveStep step, EntityMovementType moveType, Coords curPos,
           int cachedMaxMPExpenditure) {
         PilotingRollData rollTarget;
-        if (game.getPlanetaryConditions().getGravity() != 1) {
+        if (Game.rulesManager.getRulesEnvironment().usesGravityMovementEffects()
+              && (game.getPlanetaryConditions().getGravity() != 1)) {
             if ((entity instanceof Mek) || (entity instanceof Tank)) {
                 if ((moveType == EntityMovementType.MOVE_WALK) ||
                       (moveType == EntityMovementType.MOVE_VTOL_WALK) ||
@@ -29882,7 +30122,8 @@ public class TWGameManager extends AbstractGameManager {
                         // damage
                         game.addExtremeGravityPSR(entity.checkMovedTooFast(step, moveType));
                     }
-                } else if (moveType == EntityMovementType.MOVE_JUMP) {
+                } else if ((moveType == EntityMovementType.MOVE_JUMP)
+                      && Game.rulesManager.getRulesEnvironment().usesTacticalGravityJumpChecks(entity)) {
                     LOGGER.debug("Gravity move check jump: {}/{}", step.getMpUsed(), cachedMaxMPExpenditure);
                     int origWalkMP = entity.getWalkMP(MPCalculationSetting.NO_GRAVITY);
                     int gravWalkMP = entity.getWalkMP();
@@ -29897,7 +30138,7 @@ public class TWGameManager extends AbstractGameManager {
                         entity.addPilotingModifierForTerrain(rollTarget, step);
                         int gravMod =
                               game.getPlanetaryConditions()
-                                    .getGravityPilotPenalty(moveType.equals(EntityMovementType.MOVE_JUMP));
+                                  .getGravityPilotPenalty();
                         if ((gravMod != 0) && !game.getBoard().isSpace()) {
                             rollTarget.addModifier(gravMod, game.getPlanetaryConditions().getGravity() + "G gravity");
                         }
@@ -31460,6 +31701,9 @@ public class TWGameManager extends AbstractGameManager {
      */
     Vector<Report> resolveIceBroken(Coords c, int boardId) {
         Vector<Report> vPhaseReport = new Vector<>();
+        if (!Game.rulesManager.getRulesTerrain().iceCanBeDestroyed()) {
+            return vPhaseReport;
+        }
         Hex hex = game.getBoard(boardId).getHex(c);
         hex.removeTerrain(Terrains.ICE);
         sendChangedHex(c, boardId);
@@ -31499,6 +31743,11 @@ public class TWGameManager extends AbstractGameManager {
         Vector<Report> vDesc = new Vector<>();
         Report r;
         Hex hex = game.getBoard(boardId).getHex(c);
+        if (hex.containsTerrain(Terrains.ICE) && !hex.containsTerrain(Terrains.SNOW)
+              && !hex.containsTerrain(Terrains.BLACK_ICE)
+              && !Game.rulesManager.getRulesTerrain().iceCanBeDestroyed()) {
+            return vDesc;
+        }
         r = new Report(3069);
         r.indent(2);
         r.subject = entityId;
@@ -31507,11 +31756,13 @@ public class TWGameManager extends AbstractGameManager {
             hex.removeTerrain(Terrains.SNOW);
             sendChangedHex(c, boardId);
         }
-        if (hex.containsTerrain(Terrains.ICE)) {
+        if (Game.rulesManager.getRulesTerrain().iceCanBeDestroyed() && hex.containsTerrain(Terrains.ICE)) {
             vDesc.addAll(resolveIceBroken(c, boardId));
         }
         // if we were not in water, then add mud
-        if (!hex.containsTerrain(Terrains.MUD) && !hex.containsTerrain(Terrains.WATER)) {
+        if (Game.rulesManager.getRulesTerrain()
+              .isTerrainAllowedAtTemperature(Terrains.MUD, game.getPlanetaryConditions().getTemperature())
+              && !hex.containsTerrain(Terrains.MUD) && !hex.containsTerrain(Terrains.WATER)) {
             hex.addTerrain(new Terrain(Terrains.MUD, 1));
             sendChangedHex(c, boardId);
         }

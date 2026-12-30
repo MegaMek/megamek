@@ -1607,6 +1607,11 @@ class MovePathHandler extends AbstractTWRuleHandler {
         if ((overallMoveType == EntityMovementType.MOVE_JUMP) && !entity.isMakingDfa()) {
             final Hex curHex = getGame().getBoard(curBoardId).getHex(curPos);
 
+            rollTarget = entity.checkLandingInGravity(overallMoveType);
+            if (rollTarget.getValue() != TargetRoll.CHECK_FALSE) {
+                gameManager.doSkillCheckInPlace(entity, rollTarget);
+            }
+
             // check for damaged criticalSlots; with several checks, a failed one ends the sequence
             for (PilotingRollData landingRoll : entity.checkLandingWithDamage(overallMoveType)) {
                 if (!gameManager.doSkillCheckInPlace(entity, landingRoll)) {
@@ -1643,7 +1648,7 @@ class MovePathHandler extends AbstractTWRuleHandler {
             // jumped into water?
             int waterLevel = curHex.terrainLevel(Terrains.WATER);
             if (curHex.containsTerrain(Terrains.ICE) && (waterLevel > 0)) {
-                if (!(entity instanceof Infantry)) {
+                if (Game.rulesManager.getRulesTerrain().iceCanBeDestroyed() && !(entity instanceof Infantry)) {
                     // check for breaking ice
                     Roll diceRoll = Compute.rollD6(1);
                     report = new Report(2122);
@@ -3753,6 +3758,20 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 }
             }
 
+            rollTarget = entity.checkMudTurn(step, prevStep, prevFacing, overallMoveType, curHex);
+            if (rollTarget.getValue() != TargetRoll.CHECK_FALSE) {
+                int startingFacing = entity.getFacing();
+                entity.setFacing(curFacing);
+                if (gameManager.doSkillCheckWhileMoving(entity, curElevation, curPos, curPos, rollTarget, true) > 0) {
+                    curFacing = entity.getFacing();
+                    curPos = entity.getPosition();
+                    fellDuringMovement = true;
+                    turnOver = true;
+                    break;
+                }
+                entity.setFacing(startingFacing);
+            }
+
             // Check for skid.
             rollTarget = entity.checkSkid(moveType,
                                           prevHex,
@@ -4309,7 +4328,8 @@ class MovePathHandler extends AbstractTWRuleHandler {
             }
 
             // check for breaking ice by breaking through from below
-            if ((lastElevation < 0)
+            if (Game.rulesManager.getRulesTerrain().iceCanBeDestroyed()
+                && (lastElevation < 0)
                 && (step.getElevation() == 0)
                 && lastHex.containsTerrain(Terrains.ICE)
                 && lastHex.containsTerrain(
@@ -4327,7 +4347,8 @@ class MovePathHandler extends AbstractTWRuleHandler {
                 entity.setPosition(lastPos);
             }
             // check for breaking ice by stepping on it
-            if (curHex.containsTerrain(Terrains.ICE) && curHex.containsTerrain(Terrains.WATER) && (stepMoveType
+            if (Game.rulesManager.getRulesTerrain().iceCanBeDestroyed()
+                && curHex.containsTerrain(Terrains.ICE) && curHex.containsTerrain(Terrains.WATER) && (stepMoveType
                                                                                                    != EntityMovementType.MOVE_JUMP) && !lastPos.equals(
                     curPos) && !(entity instanceof Infantry) && !(isPavementStep
                                                                   && curHex.containsTerrain(Terrains.BRIDGE))) {

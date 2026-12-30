@@ -52,6 +52,9 @@ import megamek.common.board.HexEditSpec;
 import megamek.common.game.Game;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.Packet;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.core.CoreRulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
 import megamek.common.units.BipedMek;
 import megamek.common.units.Entity;
 import megamek.common.units.Terrain;
@@ -67,6 +70,29 @@ import org.mockito.Mockito;
  * would leave the hex invalid is refused, and that the water depth under a unit is left alone.
  */
 class HexEditHandlerTest {
+
+    /** Incompatible ice and mud edits are refused only under Core rules. */
+    @Test
+    void temperatureRestrictsNewIceAndMudOnlyInCore() {
+        RulesManager originalRules = Game.rulesManager;
+        try {
+            Game.rulesManager = new CoreRulesManager();
+            game.getPlanetaryConditions().setTemperature(6);
+            assertNotNull(hexEditHandler.setTerrain(WATER_HEX, board.getBoardId(), Terrains.ICE, 1, GAMEMASTER));
+            assertFalse(board.getHex(WATER_HEX).containsTerrain(Terrains.ICE));
+
+            game.getPlanetaryConditions().setTemperature(-11);
+            assertNotNull(hexEditHandler.setTerrain(BARE_HEX, board.getBoardId(), Terrains.MUD, 1, GAMEMASTER));
+            assertFalse(board.getHex(BARE_HEX).containsTerrain(Terrains.MUD));
+
+            Game.rulesManager = new TWRulesManager();
+            assertNull(hexEditHandler.setTerrain(BARE_HEX, board.getBoardId(), Terrains.MUD, 1, GAMEMASTER));
+            game.getPlanetaryConditions().setTemperature(6);
+            assertNull(hexEditHandler.setTerrain(WATER_HEX, board.getBoardId(), Terrains.ICE, 1, GAMEMASTER));
+        } finally {
+            Game.rulesManager = originalRules;
+        }
+    }
 
     /**
      * Rebuilt for every test. The board must not be shared between tests, because each test edits it and a shared

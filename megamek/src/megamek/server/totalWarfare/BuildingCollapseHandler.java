@@ -52,6 +52,7 @@ import megamek.common.compute.Compute;
 import megamek.common.enums.HitDamageType;
 import megamek.common.equipment.GunEmplacement;
 import megamek.common.equipment.MiscType;
+import megamek.common.game.Game;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.Packet;
 import megamek.common.rolls.PilotingRollData;
@@ -453,6 +454,9 @@ public class BuildingCollapseHandler extends AbstractTWRuleHandler {
                         damage *= 3;
                     }
                 }
+
+                damage = Game.rulesManager.getRulesEnvironment()
+                      .gravityCollapseDamage(entity, damage, getGame().getPlanetaryConditions().getGravity());
 
                 // Apply collapse damage the entity.
                 r = new Report(6455);

@@ -67,6 +67,7 @@ public enum BFSSpecialType {
     MASH("MASH", true, "Mobile Army Surgical Hospital"),
     MECHANIZED("Mechanized", false, "Mechanized"),
     PROBE("PRB", false, "Active Probe", "Probe"),
+    SNOW("Snow", false, "Snow"),
     REFLECTIVE_ARMOR("RFA", false, "Reflective Armor", "ReflectiveArmor");
 
     private static final Map<String, BFSSpecialType> LOOKUP = new HashMap<>();

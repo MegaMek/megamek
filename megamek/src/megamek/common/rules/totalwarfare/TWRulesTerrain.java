@@ -32,10 +32,150 @@ package megamek.common.rules.totalwarfare;
  * affiliated with Microsoft.
  */
 
+import java.util.List;
+
 import megamek.common.Hex;
+import megamek.common.board.Board;
+import megamek.common.board.Coords;
+import megamek.common.planetaryConditions.Weather;
 import megamek.common.rules.RulesTerrain;
+import megamek.common.options.OptionsConstants;
+import megamek.common.units.Entity;
+import megamek.common.units.EntityMovementType;
+import megamek.common.units.Terrain;
+import megamek.common.units.Terrains;
 
 public class TWRulesTerrain extends RulesTerrain {
+
+    /** {@inheritDoc} */
+    @Override
+    public List<Coords> avalancheStartDestinations(Board board, Entity entity, Coords position) {
+        return List.of();
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean avalancheContinues(Hex current, Hex next) {
+        return false;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean isTerrainAllowedAtTemperature(int terrainType, int temperature) {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int mudOrIceMovementCost(Entity entity, int terrainType) {
+        if (entity.getMovementMode().isHoverOrWiGE()) {
+            return 0;
+        }
+        if ((terrainType == Terrains.MUD)
+              && (entity.isNaval() || entity.hasAbility(OptionsConstants.PILOT_TM_SWAMP_BEAST))) {
+            return 0;
+        }
+        return 1;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int mudOrIcePilotingModifier(Entity entity, int terrainType) {
+        if (entity.getMovementMode().isHoverOrWiGE()) {
+            return 0;
+        }
+        return terrainType == Terrains.MUD ? 1 : 4;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean iceCanBeDestroyed() {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean nonCarefulIceMovementDiscount() {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean iceRequiresRecklessChecks() {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean iceAffectsAllMekPilotingChecks() {
+        return false;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean mudAndIceCostsApplyOnRoads() {
+        return false;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean canCrossIceSurface(Hex source, Hex destination, int sourceElevation, int destinationElevation) {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean requiresMudTurnCheck(Entity entity, Hex hex, EntityMovementType movementType) {
+        return false;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public void applyRainTerrain(Hex hex, Weather weather) {
+        if (weather.isModerateRainOrLightningStorm()) {
+            if ((hex.terrainsPresent() == 0)
+                  || (hex.containsTerrain(Terrains.WATER) && (hex.depth() == 0))
+                  || (hex.containsTerrain(Terrains.ROAD)
+                  && hex.terrainLevel(Terrains.ROAD) == Terrains.ROAD_LVL_DIRT)) {
+                hex.addTerrain(new Terrain(Terrains.MUD, 1));
+                if (hex.containsTerrain(Terrains.WATER)) {
+                    hex.removeTerrain(Terrains.WATER);
+                }
+            }
+        }
+
+        if (weather.isHeavyRainOrGustingRain()) {
+            if (hex.containsTerrain(Terrains.WATER) && !hex.containsTerrain(Terrains.RAPIDS)
+                  && (hex.depth() > 0)) {
+                hex.addTerrain(new Terrain(Terrains.RAPIDS, 1));
+            } else if (!hex.containsTerrain(Terrains.BUILDING)
+                  && !hex.containsTerrain(Terrains.PAVEMENT)
+                  && (!hex.containsTerrain(Terrains.ROAD)
+                  || hex.terrainLevel(Terrains.ROAD) == Terrains.ROAD_LVL_GRAVEL
+                  || hex.terrainLevel(Terrains.ROAD) == Terrains.ROAD_LVL_DIRT)) {
+                hex.addTerrain(new Terrain(Terrains.MUD, 1));
+                if (hex.containsTerrain(Terrains.WATER)) {
+                    hex.removeTerrain(Terrains.WATER);
+                }
+            }
+        }
+
+        if (weather.isDownpour()) {
+            if (hex.containsTerrain(Terrains.WATER) && !(hex.terrainLevel(Terrains.RAPIDS) > 1)
+                  && (hex.depth() > 0)) {
+                hex.addTerrain(new Terrain(Terrains.RAPIDS, 2));
+            } else if (hex.containsTerrain(Terrains.WATER)) {
+                hex.addTerrain(new Terrain(Terrains.SWAMP, 1));
+                hex.removeTerrain(Terrains.WATER);
+            } else if (!hex.containsTerrain(Terrains.BUILDING)
+                  && !hex.containsTerrain(Terrains.PAVEMENT)
+                  && (!hex.containsTerrain(Terrains.ROAD)
+                  || hex.terrainLevel(Terrains.ROAD) == Terrains.ROAD_LVL_GRAVEL
+                  || hex.terrainLevel(Terrains.ROAD) == Terrains.ROAD_LVL_DIRT)) {
+                hex.addTerrain(new Terrain(Terrains.MUD, 1));
+            }
+        }
+    }
     
     /**
      * Do we change the road elevation cost? No

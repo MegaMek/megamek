@@ -51,6 +51,7 @@ import megamek.common.board.BoardType;
 import megamek.common.board.Coords;
 import megamek.common.compute.Compute;
 import megamek.common.enums.BuildingType;
+import megamek.common.game.Game;
 import megamek.common.loaders.MapSettings;
 import megamek.common.planetaryConditions.Weather;
 import megamek.common.planetaryConditions.Wind;
@@ -1377,54 +1378,7 @@ public class BoardUtilities {
                 Coords c = new Coords(x, y);
                 Hex hex = board.getHex(c);
 
-                //moderate rain - mud in clear hexes, depth 0 water, and dirt roads
-                if (weatherCond.isModerateRainOrLightningStorm()) {
-                    if ((hex.terrainsPresent() == 0)
-                          || (hex.containsTerrain(Terrains.WATER) && (hex.depth() == 0))
-                          || (hex.containsTerrain(Terrains.ROAD)
-                          && hex.terrainLevel(Terrains.ROAD) == Terrains.ROAD_LVL_DIRT)) {
-                        hex.addTerrain(new Terrain(Terrains.MUD, 1));
-                        if (hex.containsTerrain(Terrains.WATER)) {
-                            hex.removeTerrain(Terrains.WATER);
-                        }
-                    }
-                }
-
-                //heavy rain - mud in all hexes except buildings, depth 1+ water, pavement, and standard roads
-                //rapids in all depth 1+ water
-                if (weatherCond.isHeavyRainOrGustingRain()) {
-                    if (hex.containsTerrain(Terrains.WATER) && !hex.containsTerrain(Terrains.RAPIDS) && (hex.depth()
-                          > 0)) {
-                        hex.addTerrain(new Terrain(Terrains.RAPIDS, 1));
-                    } else if (!hex.containsTerrain(Terrains.BUILDING)
-                          && !hex.containsTerrain(Terrains.PAVEMENT)
-                          && (!hex.containsTerrain(Terrains.ROAD)
-                          || hex.terrainLevel(Terrains.ROAD) == Terrains.ROAD_LVL_GRAVEL
-                          || hex.terrainLevel(Terrains.ROAD) == Terrains.ROAD_LVL_DIRT)) {
-                        hex.addTerrain(new Terrain(Terrains.MUD, 1));
-                        if (hex.containsTerrain(Terrains.WATER)) {
-                            hex.removeTerrain(Terrains.WATER);
-                        }
-                    }
-                }
-
-                //torrential downpour - mud in all hexes except buildings, depth 1+ water, and non-dirt roads
-                //torrent in all depth 1+ water, swamps in all depth 0 water hexes
-                if (weatherCond.isDownpour()) {
-                    if (hex.containsTerrain(Terrains.WATER) && !(hex.terrainLevel(Terrains.RAPIDS) > 1) && (hex.depth()
-                          > 0)) {
-                        hex.addTerrain(new Terrain(Terrains.RAPIDS, 2));
-                    } else if (hex.containsTerrain(Terrains.WATER)) {
-                        hex.addTerrain(new Terrain(Terrains.SWAMP, 1));
-                        hex.removeTerrain(Terrains.WATER);
-                    } else if (!hex.containsTerrain(Terrains.BUILDING)
-                          && !hex.containsTerrain(Terrains.PAVEMENT)
-                          && (!hex.containsTerrain(Terrains.ROAD)
-                          || hex.terrainLevel(Terrains.ROAD) == Terrains.ROAD_LVL_GRAVEL
-                          || hex.terrainLevel(Terrains.ROAD) == Terrains.ROAD_LVL_DIRT)) {
-                        hex.addTerrain(new Terrain(Terrains.MUD, 1));
-                    }
-                }
+                Game.rulesManager.getRulesTerrain().applyRainTerrain(hex, weatherCond);
 
                 // check for rapids/torrents created by wind
                 if (windCond.isStrongerThan(Wind.MOD_GALE)

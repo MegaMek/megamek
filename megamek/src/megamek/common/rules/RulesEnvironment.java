@@ -33,5 +33,163 @@ package megamek.common.rules;
  */
 
 
+import megamek.common.planetaryConditions.PlanetaryConditions;
+import megamek.common.planetaryConditions.Weather;
+import megamek.common.units.Entity;
+import megamek.common.units.EntityMovementMode;
+import megamek.common.units.Targetable;
+
 public abstract class RulesEnvironment {
+    /**
+     * Determines whether the existing light and searchlight rules are in force.
+     *
+     * @param coreLightOption whether the Core light override is enabled
+     *
+     * @return whether the existing light and searchlight rules apply
+     */
+    public abstract boolean usesStandardLightRules(boolean coreLightOption);
+
+    /**
+     * Determines whether the existing fog movement, visibility and combat rules apply.
+     *
+     * @return whether to use the standard fog effects
+     */
+    public abstract boolean usesStandardFogRules();
+
+    /**
+     * Calculates the low-visibility modifier caused by fog for a ranged attack.
+     *
+     * @param conditions the planetary conditions
+     * @param attacker the attacking unit
+     * @param target the target of the attack
+     *
+     * @return the low-visibility target-number modifier
+     */
+    public abstract int fogLowVisibilityModifier(PlanetaryConditions conditions, Entity attacker, Targetable target);
+
+    /**
+     * Calculates the additional wind movement cost for entering a hex.
+     *
+     * @param conditions the planetary conditions
+     * @param entity the moving unit
+     * @param movementMode the unit's movement mode for this step
+     *
+     * @return the additional movement points per hex
+     */
+    public abstract int windMovementCost(PlanetaryConditions conditions, Entity entity,
+          EntityMovementMode movementMode);
+
+    /**
+     * Calculates the ambient temperature's heat effect before heat-dissipating armor.
+     *
+     * @param entity the affected unit
+     * @param conditions the planetary conditions
+     *
+     * @return heat added as a positive value, or heat dissipated or removed as a negative value
+     */
+    public abstract int temperatureHeatChange(Entity entity, PlanetaryConditions conditions);
+
+    /**
+     * Determines how ambient cold is applied to heat.
+     *
+     * @return whether cold adds dissipation instead of reducing external heat
+     */
+    public abstract boolean temperatureColdIsDissipation();
+
+    /**
+     * Calculates the ambient temperature modifier to heat shutdown and ammunition explosion Avoid numbers.
+     *
+     * @param entity the affected unit
+     * @param conditions the planetary conditions
+     *
+     * @return the signed Avoid number modifier
+     */
+    public abstract int temperatureAvoidModifier(Entity entity, PlanetaryConditions conditions);
+
+    /**
+     * Calculates crew damage from damaged life support after applying ambient temperature.
+     *
+     * @param normalDamage crew damage before the ambient temperature effect
+     * @param heat the unit's heat after dissipation
+     * @param torsoCockpit whether the cockpit is torso-mounted
+     * @param conditions the planetary conditions
+     *
+     * @return the number of crew hits
+     */
+    public abstract int lifeSupportDamage(int normalDamage, int heat, boolean torsoCockpit,
+          PlanetaryConditions conditions);
+
+    /**
+     * Determines the temperature after setting a weather condition.
+     *
+     * @param weather the selected weather
+     * @param temperature the existing temperature in degrees Celsius
+     *
+     * @return the resulting temperature in degrees Celsius
+     */
+    public abstract int temperatureForWeather(Weather weather, int temperature);
+
+    /**
+     * Determines whether the existing snowfall temperature restrictions apply.
+     *
+     * @return whether the existing restrictions are used
+     */
+    public abstract boolean usesStandardSnowTemperatureRestrictions();
+
+    /**
+     * Determines the gravity used by the ruleset for ground environmental effects.
+     *
+     * @param gravity the configured gravity in G
+     *
+     * @return the gravity rating to use
+     */
+    public abstract float groundGravity(float gravity);
+
+    /**
+     * Calculates fall damage after applying gravity.
+     *
+     * @param entity the falling unit
+     * @param damage the unmodified damage
+     * @param gravity the configured gravity in G
+     *
+     * @return the gravity-adjusted damage
+     */
+    public abstract int gravityFallDamage(Entity entity, int damage, float gravity);
+
+    /**
+     * Calculates building collapse damage after applying gravity.
+     *
+     * @param entity the affected unit
+     * @param damage the unmodified collapse damage
+     * @param gravity the configured gravity in G
+     *
+     * @return the gravity-adjusted damage
+     */
+    public abstract int gravityCollapseDamage(Entity entity, int damage, float gravity);
+
+    /**
+     * Determines whether gravity changes available movement points or causes overspeed checks.
+     *
+     * @return whether the existing gravity movement effects apply
+     */
+    public abstract boolean usesGravityMovementEffects();
+
+    /**
+     * Determines whether the existing Tactical Operations gravity jump checks apply.
+     *
+     * @param entity the affected unit
+     *
+     * @return whether to use the existing gravity jump checks
+     */
+    public abstract boolean usesTacticalGravityJumpChecks(Entity entity);
+
+    /**
+     * Determines whether a Mek jumping on a ground map must make a Core gravity landing check.
+     *
+     * @param entity the jumping unit
+     * @param gravity the configured gravity in G
+     *
+     * @return whether the jump requires a gravity landing check
+     */
+    public abstract boolean requiresGravityJumpCheck(Entity entity, float gravity);
 }

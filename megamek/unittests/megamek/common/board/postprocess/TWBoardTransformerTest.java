@@ -34,6 +34,7 @@
 package megamek.common.board.postprocess;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
@@ -44,13 +45,21 @@ import java.util.List;
 
 import megamek.common.Configuration;
 import megamek.common.board.Board;
+import megamek.common.game.Game;
 import megamek.common.loaders.MapSettings;
 import megamek.common.options.GameOptions;
 import megamek.common.planetaryConditions.PlanetaryConditions;
+import megamek.common.planetaryConditions.Weather;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.core.CoreRulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
+import megamek.common.units.Terrains;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * Characterization tests for {@link TWBoardTransformer}. These pin the behavior of the board assembly pipeline
@@ -80,8 +89,17 @@ class TWBoardTransformerTest {
           hex 0202 7 "" ""
           end""";
 
+    private static final String FLAT_BOARD_CONTENT = """
+          size 2 2
+          hex 0101 0 "" ""
+          hex 0201 0 "" ""
+          hex 0102 0 "" ""
+          hex 0202 0 "" ""
+          end""";
+
     private static final String FIRST_BOARD_NAME = "transformerTestBoardOne";
     private static final String SECOND_BOARD_NAME = "transformerTestBoardTwo";
+    private static final String FLAT_BOARD_NAME = "transformerTestFlatBoard";
 
     @TempDir
     private static Path temporaryBoardsDirectory;
@@ -92,6 +110,7 @@ class TWBoardTransformerTest {
     static void createBoardFilesAndRedirectBoardsDirectory() throws IOException {
         Files.writeString(temporaryBoardsDirectory.resolve(FIRST_BOARD_NAME + ".board"), FIRST_BOARD_CONTENT);
         Files.writeString(temporaryBoardsDirectory.resolve(SECOND_BOARD_NAME + ".board"), SECOND_BOARD_CONTENT);
+        Files.writeString(temporaryBoardsDirectory.resolve(FLAT_BOARD_NAME + ".board"), FLAT_BOARD_CONTENT);
         originalBoardsDirectory = Configuration.boardsDir();
         Configuration.setBoardsDir(temporaryBoardsDirectory.toFile());
     }
@@ -201,5 +220,38 @@ class TWBoardTransformerTest {
         int cornerLevel = board.getHex(0, 0).getLevel();
         assertTrue((cornerLevel == 0) || (cornerLevel == 4),
               "Surprise pick must load one of the two offered boards, but corner level was " + cornerLevel);
+    }
+
+    /**
+     * Checks that board creation applies the selected ruleset and terrain-change option.
+     *
+     * @param core whether to use Core rules
+     * @param weather the selected rain intensity
+     * @param terrainAffected whether weather may alter terrain
+     * @param expectedMud whether the clear hex becomes muddy
+     */
+    @ParameterizedTest
+    @CsvSource({"true, MOD_RAIN, true, false", "true, HEAVY_RAIN, true, true",
+          "true, DOWNPOUR, true, true", "true, HEAVY_RAIN, false, false",
+          "false, MOD_RAIN, true, true", "false, HEAVY_RAIN, true, true"})
+    void rainAtBoardCreationUsesSelectedTerrainRules(boolean core, Weather weather, boolean terrainAffected,
+          boolean expectedMud) {
+        RulesManager originalRules = Game.rulesManager;
+        try {
+            Game.rulesManager = core ? new CoreRulesManager() : new TWRulesManager();
+            PlanetaryConditions conditions = new PlanetaryConditions();
+            conditions.setWeather(weather);
+            conditions.setTerrainAffected(terrainAffected);
+
+            Board board = TWBoardTransformer.instantiateBoard(createMapSettingsFor(List.of(FLAT_BOARD_NAME)),
+                  conditions, new GameOptions());
+
+            assertEquals(expectedMud, board.getHex(0, 0).containsTerrain(Terrains.MUD));
+            if (!terrainAffected) {
+                assertFalse(board.getHex(1, 1).containsTerrain(Terrains.MUD));
+            }
+        } finally {
+            Game.rulesManager = originalRules;
+        }
     }
 }

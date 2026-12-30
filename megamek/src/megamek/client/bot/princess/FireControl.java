@@ -2550,10 +2550,7 @@ public class FireControl {
 
     /**
      * Predicts the heat the engine will add to (or remove from) this unit during the upcoming heat phase
-     * because of planetary temperature. Mirrors {@code HeatResolver.adjustHeatExtremeTemp}: above 50 C
-     * heat is added (halved for Meks with intact heat-dissipating armor); below -30 C the same number of
-     * points is removed, which is a bonus the bot should exploit by firing more. Spaceborne units are
-     * exempt, and temperatures in the -30 C to 50 C band produce no change.
+     * because of planetary temperature, under the rules in force.
      *
      * @param shooter the unit whose environmental heat is being predicted
      *
@@ -2566,17 +2563,8 @@ public class FireControl {
         }
 
         PlanetaryConditions conditions = shooter.getGame().getPlanetaryConditions();
-        int temperatureDifference = conditions.getTemperatureDifference(50, -30);
-        if (temperatureDifference == 0) {
-            return 0;
-        }
-
-        if (conditions.getTemperature() > 50) {
-            return Game.rulesManager.getRulesArmor().reduceExtremeHeat(shooter, temperatureDifference);
-        }
-
-        // Extreme cold: the engine removes heat, so treat it as extra tolerance.
-        return -temperatureDifference;
+        int heatChange = Game.rulesManager.getRulesEnvironment().temperatureHeatChange(shooter, conditions);
+        return (heatChange > 0) ? Game.rulesManager.getRulesArmor().reduceExtremeHeat(shooter, heatChange) : heatChange;
     }
 
     /**

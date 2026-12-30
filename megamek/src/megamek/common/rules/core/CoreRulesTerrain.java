@@ -32,16 +32,188 @@ package megamek.common.rules.core;
  * affiliated with Microsoft.
  */
 
+import java.util.ArrayList;
+import java.util.List;
+
 import megamek.common.Hex;
+import megamek.common.board.Board;
+import megamek.common.board.Coords;
+import megamek.common.battlefieldSupport.BFSAssetType;
+import megamek.common.battlefieldSupport.BattlefieldSupportAsset;
+import megamek.common.battlefieldSupport.BFSSpecialType;
+import megamek.common.planetaryConditions.Weather;
 import megamek.common.rules.RulesTerrain;
 import megamek.common.units.Entity;
+import megamek.common.units.EntityMovementMode;
+import megamek.common.units.EntityMovementType;
+import megamek.common.units.Mek;
+import megamek.common.units.Tank;
+import megamek.common.units.Terrain;
 import megamek.common.units.Terrains;
 
 public class CoreRulesTerrain extends RulesTerrain {
 
+    private static final int MAX_ICE_TEMPERATURE = 5;
+    private static final int MIN_MUD_TEMPERATURE = -10;
+
     /**
      * {@inheritDoc}
-     * Road to road elevation change is -1 MP
+     * Core Rules p. 125 (Avalanche), with errata p. 3.
+     */
+    @Override
+    public List<Coords> avalancheStartDestinations(Board board, Entity entity, Coords position) {
+        Hex start = board.getHex(position);
+        if (!(entity instanceof Mek) || (start == null) || !start.containsTerrain(Terrains.SNOW)) {
+            return List.of();
+        }
+        List<Coords> lower = new ArrayList<>();
+        List<Coords> snowy = new ArrayList<>();
+        for (int direction = 0; direction < 6; direction++) {
+            Coords neighbor = position.translated(direction);
+            Hex hex = board.getHex(neighbor);
+            if ((hex != null) && (hex.getLevel() < start.getLevel())) {
+                lower.add(neighbor);
+                if (hex.containsTerrain(Terrains.SNOW)) {
+                    snowy.add(neighbor);
+                }
+            }
+        }
+        return snowy.isEmpty() ? lower : snowy;
+    }
+
+    /**
+     * {@inheritDoc}
+     * Core Rules p. 125 (Avalanche), with errata p. 3.
+     */
+    @Override
+    public boolean avalancheContinues(Hex current, Hex next) {
+        return (current != null) && current.containsTerrain(Terrains.SNOW)
+              && (next != null) && (next.getLevel() < current.getLevel());
+    }
+
+    /**
+     * {@inheritDoc}
+     * Core Rules p. 124 (Ice and Mud). The temperature thresholds implement the rules' extreme temperature restrictions.
+     */
+    @Override
+    public boolean isTerrainAllowedAtTemperature(int terrainType, int temperature) {
+        return switch (terrainType) {
+            case Terrains.ICE -> temperature <= MAX_ICE_TEMPERATURE;
+            case Terrains.MUD -> temperature >= MIN_MUD_TEMPERATURE;
+            default -> true;
+        };
+    }
+
+    /**
+     * {@inheritDoc}
+     * Core Rules p. 124 (Ice and Mud).
+     */
+    @Override
+    public int mudOrIceMovementCost(Entity entity, int terrainType) {
+        EntityMovementMode mode = entity.getMovementMode();
+        if (terrainType == Terrains.MUD) {
+            return (entity instanceof Mek) || mode.isHoverOrWiGE() || entity.isNaval() ? 0 : 1;
+        }
+        boolean vehicle = (entity instanceof Tank) || ((entity instanceof BattlefieldSupportAsset asset)
+              && (asset.getAssetType() == BFSAssetType.VEHICLE));
+        boolean snowSpecial = (entity instanceof BattlefieldSupportAsset asset)
+              && asset.hasSpecial(BFSSpecialType.SNOW);
+        return vehicle && (mode == EntityMovementMode.WHEELED) && !snowSpecial ? 1 : 0;
+    }
+
+    /**
+     * {@inheritDoc}
+     * Core Rules p. 124 (Ice), with errata p. 3.
+     */
+    @Override
+    public int mudOrIcePilotingModifier(Entity entity, int terrainType) {
+        return (terrainType == Terrains.ICE) && (entity instanceof Mek) ? 1 : 0;
+    }
+
+    /**
+     * {@inheritDoc}
+     * Core Rules p. 124 (Ice).
+     */
+    @Override
+    public boolean iceCanBeDestroyed() {
+        return false;
+    }
+
+    /**
+     * {@inheritDoc}
+     * Core Rules p. 124 (Ice).
+     */
+    @Override
+    public boolean nonCarefulIceMovementDiscount() {
+        return false;
+    }
+
+    /**
+     * {@inheritDoc}
+     * Core Rules p. 124 (Ice), with errata p. 3.
+     */
+    @Override
+    public boolean iceRequiresRecklessChecks() {
+        return false;
+    }
+
+    /**
+     * {@inheritDoc}
+     * Core Rules p. 124 (Ice), with errata p. 3.
+     */
+    @Override
+    public boolean iceAffectsAllMekPilotingChecks() {
+        return true;
+    }
+
+    /**
+     * {@inheritDoc}
+     * Core Rules pp. 53 and 124 (Road Movement, Ice and Mud).
+     */
+    @Override
+    public boolean mudAndIceCostsApplyOnRoads() {
+        return true;
+    }
+
+    /**
+     * {@inheritDoc}
+     * Core Rules p. 124 (Ice).
+     */
+    @Override
+    public boolean canCrossIceSurface(Hex source, Hex destination, int sourceElevation, int destinationElevation) {
+        return !(source.containsTerrain(Terrains.ICE) && source.containsTerrain(Terrains.WATER)
+              && destination.containsTerrain(Terrains.ICE) && destination.containsTerrain(Terrains.WATER)
+              && ((sourceElevation < 0) != (destinationElevation < 0)));
+    }
+
+    /**
+     * {@inheritDoc}
+     * Core Rules p. 124 (Mud).
+     */
+    @Override
+    public boolean requiresMudTurnCheck(Entity entity, Hex hex, EntityMovementType movementType) {
+        return (entity instanceof Mek) && hex.containsTerrain(Terrains.MUD)
+              && ((movementType == EntityMovementType.MOVE_RUN) || (movementType == EntityMovementType.MOVE_SPRINT));
+    }
+
+    /**
+     * {@inheritDoc}
+     * Core Rules p. 121 (Rain).
+     */
+    @Override
+    public void applyRainTerrain(Hex hex, Weather weather) {
+        if (weather.isHeavyRainOrDownpour()
+              && !(hex.containsTerrain(Terrains.WATER) && (hex.depth() > 0))
+              && !hex.containsTerrain(Terrains.PAVEMENT)
+              && !hex.containsTerrain(Terrains.ROAD)
+              && !hex.containsTerrain(Terrains.BUILDING)) {
+            hex.addTerrain(new Terrain(Terrains.MUD, 1));
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     * Road to road elevation change is -1 MP. Core Rules p. 53 (Road Movement).
      */
     @Override
     public int getRoadElevationCostDifference(Hex srcHex, Hex destHex, int deltaElevation) {
@@ -53,7 +225,7 @@ public class CoreRulesTerrain extends RulesTerrain {
 
     /**
      * {@inheritDoc}
-     * Using roads can increase the max elevation change by 1. Core p.53
+     * Using roads can increase the max elevation change by 1. Core Rules p. 53 (Road Movement).
      */
     @Override
     public int getMaxElevationChangeAllowed(Hex srcHex, Hex destHex, int maxElevationChange) {

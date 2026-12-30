@@ -64,6 +64,7 @@ import megamek.client.ui.util.UIUtil.OptionPanel;
 import megamek.client.ui.util.UIUtil.TipLabel;
 import megamek.codeUtilities.MathUtility;
 import megamek.common.Configuration;
+import megamek.common.game.Game;
 import megamek.common.planetaryConditions.Atmosphere;
 import megamek.common.planetaryConditions.AtmosphericTaint;
 import megamek.common.planetaryConditions.BlowingSand;
@@ -385,12 +386,15 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
         }
 
         // The following temperature checks are not exactly what the rules demand, but see the comment above.
-        if (weather.isLightSnowOrSleetOrLightHailOrHeavyHail() && (temp > -40)) {
+        boolean standardSnowTemperatures = Game.rulesManager.getRulesEnvironment()
+              .usesStandardSnowTemperatureRestrictions();
+        if (weather.isLightSnowOrSleetOrLightHailOrHeavyHail() && (temp > -40)
+              && (standardSnowTemperatures || !weather.isLightSnow())) {
             tempTip.append(Messages.getString("PlanetaryConditionsDialog.invalid.lightSnowTemp"));
             weatherTip.append(Messages.getString("PlanetaryConditionsDialog.invalid.lightSnowTemp"));
         }
 
-        if (weather.isModerateSnowOrHeavySnowOrSnowFlurries() && (temp > -50)) {
+        if (weather.isModerateSnowOrHeavySnowOrSnowFlurries() && (temp > -50) && standardSnowTemperatures) {
             tempTip.append(Messages.getString("PlanetaryConditionsDialog.invalid.modSnowTemp"));
             weatherTip.append(Messages.getString("PlanetaryConditionsDialog.invalid.modSnowTemp"));
         }

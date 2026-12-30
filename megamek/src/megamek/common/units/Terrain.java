@@ -43,6 +43,7 @@ import java.util.Objects;
 
 import jakarta.annotation.Nullable;
 import megamek.common.equipment.MiscType;
+import megamek.common.game.Game;
 import megamek.common.options.OptionsConstants;
 import megamek.common.rolls.PilotingRollData;
 import megamek.common.rolls.TargetRoll;
@@ -303,11 +304,12 @@ public class Terrain implements Serializable {
     }
 
     /**
-     * @param moveMode       the movement mode of the pilot
+     * @param entity         the unit making the piloting roll
      * @param roll           the piloting roll
      * @param enteringRubble if the entered terrain contains rubble
      */
-    public void applyPilotingModifier(EntityMovementMode moveMode, PilotingRollData roll, boolean enteringRubble) {
+    public void applyPilotingModifier(Entity entity, PilotingRollData roll, boolean enteringRubble) {
+        EntityMovementMode moveMode = entity.getMovementMode();
         switch (type) {
             case JUNGLE:
                 if (level == 3) {
@@ -347,8 +349,9 @@ public class Terrain implements Serializable {
                 }
                 break;
             case MUD:
-                if ((moveMode != EntityMovementMode.HOVER) && (moveMode != EntityMovementMode.WIGE)) {
-                    roll.addModifier(1, "Mud");
+                int mudModifier = Game.rulesManager.getRulesTerrain().mudOrIcePilotingModifier(entity, MUD);
+                if (mudModifier != 0) {
+                    roll.addModifier(mudModifier, "Mud");
                 }
                 break;
             case GEYSER:
@@ -381,8 +384,9 @@ public class Terrain implements Serializable {
                 }
                 break;
             case ICE:
-                if ((moveMode != EntityMovementMode.HOVER) && (moveMode != EntityMovementMode.WIGE)) {
-                    roll.addModifier(4, "Ice");
+                int iceModifier = Game.rulesManager.getRulesTerrain().mudOrIcePilotingModifier(entity, ICE);
+                if (iceModifier != 0) {
+                    roll.addModifier(iceModifier, "Ice");
                 }
                 break;
             case BLACK_ICE:
@@ -512,13 +516,7 @@ public class Terrain implements Serializable {
                 }
                 return 0;
             case MUD:
-                if (moveMode.isHoverOrWiGE() || e.isNaval()) {
-                    return 0;
-                }
-                if (e.hasAbility(OptionsConstants.PILOT_TM_SWAMP_BEAST)) {
-                    return 0;
-                }
-                return 1;
+                return Game.rulesManager.getRulesTerrain().mudOrIceMovementCost(e, MUD);
             case SWAMP:
                 mp = 2;
                 if ((moveMode == EntityMovementMode.HOVER) || (moveMode == EntityMovementMode.WIGE)) {
@@ -532,6 +530,7 @@ public class Terrain implements Serializable {
                 }
                 return Math.max(0, mp);
             case ICE:
+                return Game.rulesManager.getRulesTerrain().mudOrIceMovementCost(e, ICE);
             case BLACK_ICE:
                 if ((moveMode == EntityMovementMode.HOVER) || (moveMode == EntityMovementMode.WIGE)) {
                     return 0;

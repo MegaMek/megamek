@@ -116,12 +116,14 @@ public class ComputeEnvironmentalToHitMods {
             }
 
             // fog mods
-            if (isEnergy && conditions.getFog().isFogHeavy()) {
+            if (isEnergy && conditions.getFog().isFogHeavy()
+                  && Game.rulesManager.getRulesEnvironment().usesStandardFogRules()) {
                 weatherToHitMods.addModifier(1, Messages.getString("WeaponAttackAction.HeavyFog"));
             }
 
             // blowing sand mods
-            if (isEnergy && conditions.isBlowingSandActive()) {
+            if (isEnergy && conditions.isBlowingSandActive()
+                  && (Game.rulesManager.getRulesEnvironment().usesStandardFogRules() || !conditions.isFog())) {
                 weatherToHitMods.addModifier(1, Messages.getString("WeaponAttackAction.BlowingSand"));
             }
         }
@@ -131,6 +133,11 @@ public class ComputeEnvironmentalToHitMods {
                 weatherToHitMods.addModifier(-1, Messages.getString("WeaponAttackAction.Weathered"));
             }
             toHit.append(weatherToHitMods);
+        }
+
+        int fogModifier = Game.rulesManager.getRulesEnvironment().fogLowVisibilityModifier(conditions, attacker, target);
+        if (fogModifier != 0) {
+            toHit.addModifier(fogModifier, Messages.getString("WeaponAttackAction.LowVisibility"));
         }
 
         // gravity mods (not in space)

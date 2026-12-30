@@ -159,6 +159,7 @@ class ComputeAbilityMods {
                       .equals(Crew.ENVIRONMENT_SPECIALIST_FOG)
                       && weaponType.hasFlag(WeaponType.F_ENERGY)
                       && !targetEntity.isSpaceborne()
+                      && Game.rulesManager.getRulesEnvironment().usesStandardFogRules()
                       && conditions.getFog().isFogHeavy()) {
                     toHit.addModifier(-1, Messages.getString("WeaponAttackAction.FogSpec"));
                 }
@@ -167,7 +168,9 @@ class ComputeAbilityMods {
                 if (attacker.getCrew()
                       .getOptions()
                       .stringOption(OptionsConstants.MISC_ENV_SPECIALIST)
-                      .equals(Crew.ENVIRONMENT_SPECIALIST_LIGHT)) {
+                      .equals(Crew.ENVIRONMENT_SPECIALIST_LIGHT)
+                      && Game.rulesManager.getRulesEnvironment().usesStandardLightRules(
+                            game.getOptions().booleanOption(OptionsConstants.RULES_CORE_LIGHT))) {
                     if (!targetEntity.isIlluminated() &&
                           conditions.getLight().isDuskOrFullMoonOrGlareOrMoonlessOrSolarFlareOrPitchBack()) {
                         toHit.addModifier(-1, Messages.getString("WeaponAttackAction.LightSpec"));

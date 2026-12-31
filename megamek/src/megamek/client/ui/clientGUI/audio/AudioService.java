@@ -33,7 +33,7 @@
 
 package megamek.client.ui.clientGUI.audio;
 
-public interface AudioService {
+public interface AudioService extends AutoCloseable {
     void loadSoundFiles();
 
     void playSound(SoundType id);
@@ -41,4 +41,8 @@ public interface AudioService {
     void playSoundNoMute(SoundType id);
 
     void setVolume();
+
+    /** Releases the audio lines permanently. Late playback and preference callbacks are ignored. */
+    @Override
+    void close();
 }

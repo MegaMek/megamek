@@ -532,8 +532,6 @@ public class ClientGUI extends AbstractClientGUI
         clientGuiPanel.add(panMain, BorderLayout.CENTER);
         clientGuiPanel.add(panSecondary, BorderLayout.SOUTH);
 
-        audioService.loadSoundFiles();
-
         unitDisplayPanel = new UnitDisplayPanel(this, controller);
         try {
             tilesetManager = new TilesetManager(client.getGame());
@@ -561,6 +559,10 @@ public class ClientGUI extends AbstractClientGUI
         }
         registerCommand(new HelpCommand(this));
         registerCommand(new BotHelpCommand(this));
+
+        // An embedded host can shut down the client without closing the window first.
+        client.addCloseClientListener(audioService::close);
+        audioService.loadSoundFiles();
     }
 
     public boolean isHostedLocally() {
@@ -1826,6 +1828,7 @@ public class ClientGUI extends AbstractClientGUI
             return;
         }
 
+        audioService.close();
         if (upnpEnabled && !persistUPnP && !disableUPnP()) {
             logger.warn("Could not remove UPnP port mapping for port {}", client.getPort());
         }

@@ -41,6 +41,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Vector;
 import java.util.stream.Collectors;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
@@ -64,6 +65,7 @@ import megamek.client.ui.widget.MegaMekButton;
 import megamek.common.HexTarget;
 import megamek.common.LosEffects;
 import megamek.common.Player;
+import megamek.common.actions.ManualStartupAction;
 import megamek.common.actions.ScanAction;
 import megamek.common.board.Coords;
 import megamek.common.compute.InfantryActionStrengths;
@@ -96,6 +98,7 @@ public class PreEndDeclarationsDisplay extends AttackPhaseDisplay {
         PREEND_NOVA_NETWORK("novaNetwork"),
         PREEND_VAR_RANGE_TARGETING("varRangeTargeting"),
         PREEND_ABANDON("abandon"),
+        PREEND_STARTUP("startup"),
         PREEND_DETONATE_CHARGES("detonateCharges"),
         PREEND_MINESWEEPER("minesweeper"),
         PREEND_DEPLOY_BRIDGE("deployBridge"),
@@ -201,6 +204,7 @@ public class PreEndDeclarationsDisplay extends AttackPhaseDisplay {
         setTooltip(PreEndCommand.PREEND_NOVA_NETWORK);
         setTooltip(PreEndCommand.PREEND_VAR_RANGE_TARGETING);
         setTooltip(PreEndCommand.PREEND_ABANDON);
+        setTooltip(PreEndCommand.PREEND_STARTUP);
         setTooltip(PreEndCommand.PREEND_DETONATE_CHARGES);
         setTooltip(PreEndCommand.PREEND_MINESWEEPER);
         setTooltip(PreEndCommand.PREEND_SCAN);
@@ -218,6 +222,7 @@ public class PreEndDeclarationsDisplay extends AttackPhaseDisplay {
         buttonList.add(buttons.get(PreEndCommand.PREEND_NOVA_NETWORK));
         buttonList.add(buttons.get(PreEndCommand.PREEND_VAR_RANGE_TARGETING));
         buttonList.add(buttons.get(PreEndCommand.PREEND_ABANDON));
+        buttonList.add(buttons.get(PreEndCommand.PREEND_STARTUP));
         buttonList.add(buttons.get(PreEndCommand.PREEND_DETONATE_CHARGES));
         buttonList.add(buttons.get(PreEndCommand.PREEND_MINESWEEPER));
         buttonList.add(buttons.get(PreEndCommand.PREEND_DEPLOY_BRIDGE));
@@ -236,6 +241,8 @@ public class PreEndDeclarationsDisplay extends AttackPhaseDisplay {
             showVariableRangeTargetingDialog();
         } else if (ev.getActionCommand().equals(PreEndCommand.PREEND_ABANDON.getCmd())) {
             showAbandonDialog();
+        } else if (ev.getActionCommand().equals(PreEndCommand.PREEND_STARTUP.getCmd())) {
+            startUp();
         } else if (ev.getActionCommand().equals(PreEndCommand.PREEND_DETONATE_CHARGES.getCmd())) {
             showDetonateChargesDialog();
         } else if (ev.getActionCommand().equals(PreEndCommand.PREEND_MINESWEEPER.getCmd())) {
@@ -246,6 +253,24 @@ public class PreEndDeclarationsDisplay extends AttackPhaseDisplay {
             doScan();
         } else if (ev.getActionCommand().equals(PreEndCommand.PREEND_NEXT.getCmd())) {
             selectEntity(nextEligibleUnit());
+        }
+    }
+
+    private void startUp() {
+        Entity entity = currentEntity();
+        GameTurn turn = clientgui.getClient().getMyTurn();
+        if ((entity == null) || (turn == null) || !turn.isValidEntity(entity, game)
+              || !entity.canStartUpInPreEndDeclarations()) {
+            return;
+        }
+        String title = entity.isPendingAbandon()
+              ? "MovementDisplay.StartupCancelAbandonDialog.title" : "MovementDisplay.StartupDialog.title";
+        String message = entity.isPendingAbandon()
+              ? "PreEndDeclarationsDisplay.startup.cancelAbandon.confirm" : "PreEndDeclarationsDisplay.startup.confirm";
+        if (clientgui.doYesNoDialog(Messages.getString(title), Messages.getString(message))) {
+            clientgui.getClient().sendAttackData(entity.getId(),
+                  new Vector<>(List.of(new ManualStartupAction(entity.getId()))));
+            endMyTurn();
         }
     }
 
@@ -734,6 +759,9 @@ public class PreEndDeclarationsDisplay extends AttackPhaseDisplay {
         setNovaNetworkEnabled(nova);
         setVariableRangeTargetingEnabled(variableRange);
         setAbandonEnabled(abandon);
+        GameTurn turn = clientgui.getClient().getMyTurn();
+        buttons.get(PreEndCommand.PREEND_STARTUP).setEnabled(isMyTurn() && (entity != null) && (turn != null)
+              && turn.isValidEntity(entity, game) && entity.canStartUpInPreEndDeclarations());
         setDetonateChargesEnabled(charges);
         setMinesweeperEnabled(minesweeper);
 
@@ -1247,6 +1275,7 @@ public class PreEndDeclarationsDisplay extends AttackPhaseDisplay {
         setNovaNetworkEnabled(false);
         setVariableRangeTargetingEnabled(false);
         setAbandonEnabled(false);
+        buttons.get(PreEndCommand.PREEND_STARTUP).setEnabled(false);
         setDetonateChargesEnabled(false);
         setMinesweeperEnabled(false);
         setDeployBridgeEnabled(false);

@@ -912,6 +912,8 @@ public class Client extends AbstractClient {
                     entity.dodging = true;
                     addAction = false;
                 }
+            } else if (entityAction instanceof ManualStartupAction) {
+                addAction = false;
             } else if (entityAction instanceof ClubAttackAction clubAttackAction) {
                 Mounted<?> club = clubAttackAction.getClub();
                 club.restore();

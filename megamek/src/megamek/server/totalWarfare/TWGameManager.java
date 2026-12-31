@@ -1984,7 +1984,7 @@ public class TWGameManager extends AbstractGameManager {
         boolean infMoveMulti = gameOpts.booleanOption(OptionsConstants.INIT_INF_MOVE_MULTI) && (currPhase.isMovement()
               || currPhase.isDeployment()
               || currPhase.isInitiative());
-        boolean protoMeksMoved = entityUsed instanceof ProtoMek;
+        boolean protoMeksMoved = (entityUsed instanceof ProtoMek) && !currPhase.isPreEndDeclarations();
         boolean protoMeksMoveMulti = gameOpts.booleanOption(OptionsConstants.INIT_PROTOMEKS_MOVE_MULTI);
         boolean tanksMoved = entityUsed instanceof Tank;
         boolean tanksMoveMulti = gameOpts.booleanOption(OptionsConstants.ADVANCED_GROUND_MOVEMENT_VEHICLE_LANCE_MOVEMENT)
@@ -3135,8 +3135,10 @@ public class TWGameManager extends AbstractGameManager {
                     game.getPhase().isDeployment())) ||
               (game.getOptions().booleanOption(OptionsConstants.INIT_PROTOMEKS_MOVE_EVEN) &&
                     game.getPhase().isDeployment());
-        boolean protoMeksMoveMulti = game.getOptions().booleanOption(OptionsConstants.INIT_PROTOMEKS_MOVE_MULTI);
-        boolean protoMeksMoveByPoint = !protoMeksMoveMulti;
+        // Pre-end startup is per unit, even for ProtoMeks that normally declare by point.
+        boolean protoMeksMoveMulti = !phase.isPreEndDeclarations()
+              && game.getOptions().booleanOption(OptionsConstants.INIT_PROTOMEKS_MOVE_MULTI);
+        boolean protoMeksMoveByPoint = !phase.isPreEndDeclarations() && !protoMeksMoveMulti;
         boolean tankMoveByLance = game.getOptions()
               .booleanOption(OptionsConstants.ADVANCED_GROUND_MOVEMENT_VEHICLE_LANCE_MOVEMENT) &&
               (game.getPhase().isInitiative() ||
@@ -10456,6 +10458,23 @@ public class TWGameManager extends AbstractGameManager {
                     game.addDisplacementAttack(paa);
                 }
                 case DodgeAction ignored -> entity.dodging = true;
+                case ManualStartupAction ignored -> {
+                    if (game.getPhase().isPreEndDeclarations() && entity.canStartUpInPreEndDeclarations()) {
+                        entity.performManualStartup();
+                        if (entity.isShutDown()) {
+                            sendServerChat(entity.getDisplayName() + " attempted to start up but remains shut down.");
+                        } else {
+                            sendServerChat(entity.getDisplayName() + " has started up.");
+                            if (entity.isPendingAbandon()) {
+                                entity.setPendingAbandon(false);
+                                sendServerChat(entity.getDisplayName() + " has cancelled its abandonment.");
+                            }
+                        }
+                    } else {
+                        LOGGER.warn("Invalid manual startup request for {} in {}", entity.getDisplayName(),
+                              game.getPhase());
+                    }
+                }
                 case SpotAction spotAction -> {
                     entity.setSpotting(true);
                     entity.setSpotTarget(spotAction.getTargetType(), spotAction.getTargetId());

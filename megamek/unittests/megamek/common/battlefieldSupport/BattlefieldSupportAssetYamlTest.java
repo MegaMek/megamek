@@ -135,6 +135,20 @@ class BattlefieldSupportAssetYamlTest {
     }
 
     @Test
+    void coreGroundSpecialsRoundTripAsRecognizedSpecials() throws Exception {
+        BattlefieldSupportAssetData asset = maxim();
+        asset.setSpecials(List.of(
+              BFSSpecial.of("BRA"), BFSSpecial.of("Fire Resistant"), BFSSpecial.of("MFB"),
+              BFSSpecial.of("Narc"), BFSSpecial.of("Night"), BFSSpecial.of("Popup"),
+              BFSSpecial.of("RCA"), BFSSpecial.of("Sand"), BFSSpecial.of("Snow"), BFSSpecial.of("Zipline")));
+        BattlefieldSupportAssetData restored = BattlefieldSupportAssetYaml.fromYaml(
+              BattlefieldSupportAssetYaml.toYaml(asset));
+
+        assertEquals(asset.getSpecials(), restored.getSpecials());
+        assertTrue(restored.getSpecials().stream().allMatch(BFSSpecial::isKnown));
+    }
+
+    @Test
     void optionalFieldsOmittedWhenUnset() throws Exception {
         BattlefieldSupportAssetData asset = new BattlefieldSupportAssetData();
         asset.setChassis("Bare Asset");

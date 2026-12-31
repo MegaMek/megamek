@@ -41,6 +41,7 @@ import java.util.Vector;
 import java.util.stream.Collectors;
 
 import jakarta.annotation.Nullable;
+import megamek.client.ui.Messages;
 import megamek.client.ui.clientGUI.calculationReport.CalculationReport;
 import megamek.common.ECMInfo;
 import megamek.common.HitData;
@@ -637,6 +638,17 @@ public class BattlefieldSupportAsset extends Entity {
      */
     public SkillLevel getCrewSkillLevel() {
         return isVeteranCrew() ? SkillLevel.VETERAN : SkillLevel.REGULAR;
+    }
+
+    /** @return the asset-specific localized label for the current crew's base or improved Skill */
+    public String getCrewSkillLevelDisplay() {
+        return getSkillLevelDisplay(getCrewSkillLevel());
+    }
+
+    /** @return the asset-specific localized label without changing the global Regular/Veteran labels */
+    public static String getSkillLevelDisplay(SkillLevel skillLevel) {
+        return Messages.getString(skillLevel == SkillLevel.VETERAN
+              ? "MekSelectorDialog.AssetSkill.Veteran" : "MekSelectorDialog.AssetSkill.Regular");
     }
 
     /**

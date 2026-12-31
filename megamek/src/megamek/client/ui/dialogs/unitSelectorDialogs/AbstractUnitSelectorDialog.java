@@ -79,6 +79,7 @@ import megamek.client.ui.models.XTableColumnModel;
 import megamek.common.TechConstants;
 import megamek.common.battleValue.BVCalculator;
 import megamek.common.battlefieldSupport.BattlefieldSupportAsset;
+import megamek.common.enums.SkillLevel;
 import megamek.common.internationalization.I18n;
 import megamek.common.loaders.EntityLoadingException;
 import megamek.common.loaders.MekFileParser;
@@ -123,8 +124,8 @@ public abstract class AbstractUnitSelectorDialog extends JDialog implements Runn
     private final JToggleButton buttonAssetCostToggle =
           new JToggleButton(Messages.getString("MekSelectorDialog.ToggleAssetCost"));
     private final JComboBox<String> assetSkillChooser = new JComboBox<>(new String[] {
-          Messages.getString("MekSelectorDialog.AssetSkill.Regular"),
-          Messages.getString("MekSelectorDialog.AssetSkill.Veteran") });
+          BattlefieldSupportAsset.getSkillLevelDisplay(SkillLevel.REGULAR),
+          BattlefieldSupportAsset.getSkillLevelDisplay(SkillLevel.VETERAN) });
     private final JToggleButton buttonGPToggle = new JToggleButton(Messages.getString("MekSelectorDialog.ToggleGP"));
     protected JList<String> listTechLevel = new JList<>();
     private final JComponent gpLine = new JPanel();

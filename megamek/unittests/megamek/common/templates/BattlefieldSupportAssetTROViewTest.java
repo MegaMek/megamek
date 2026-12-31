@@ -85,6 +85,17 @@ class BattlefieldSupportAssetTROViewTest {
     }
 
     @Test
+    void baseCrewUsesAssetSpecificSkillLabel() {
+        BattlefieldSupportAsset asset = testAsset();
+        asset.setVeteranCrew(false);
+        String output = TROView.createView(asset, ViewFormatting.NONE).processTemplate();
+
+        assertNotNull(output);
+        assertTrue(output.contains("Base Skill"));
+        assertFalse(output.contains("Regular"));
+    }
+
+    @Test
     void hidingFluffTextKeepsTheStats() {
         for (ViewFormatting formatting : List.of(ViewFormatting.HTML, ViewFormatting.NONE)) {
             TROView view = TROView.createView(testAsset(), formatting);
@@ -116,6 +127,8 @@ class BattlefieldSupportAssetTROViewTest {
     }
 
     private static void assertAssetStats(String output) {
+        assertTrue(output.contains("Improved Skill"));
+        assertFalse(output.contains("Veteran"));
         assertTrue(output.contains("Asset Type:"));
         assertTrue(output.contains("Vehicle"));
         assertTrue(output.contains("Movement:"));

@@ -92,6 +92,18 @@ class BattlefieldSupportAssetReadoutTest {
         assertTrue(plainText.contains("APC1, IF2"));
         assertTrue(plainText.contains("23(27)"));
         assertTrue(plainText.contains("460(540)"));
+        assertTrue(plainText.contains("Improved Skill"));
+        assertFalse(plainText.contains("Veteran"));
+    }
+
+    @Test
+    void baseCrewUsesAssetSpecificSkillLabel() {
+        BattlefieldSupportAsset asset = testAsset();
+        asset.setVeteranCrew(false);
+        String output = EntityReadout.createReadout(asset, false, false).getFullReadout(null, ViewFormatting.NONE);
+
+        assertTrue(output.contains("Base Skill"));
+        assertFalse(output.contains("Regular"));
     }
 
     @Test

@@ -1419,7 +1419,7 @@ class LobbyMekCellFormatter {
 
         result.append(" (");
         if (entity instanceof BattlefieldSupportAsset asset) {
-            result.append(asset.getCrewSkillLevel());
+            result.append(asset.getCrewSkillLevelDisplay());
         } else {
             result.append(CrewSkillSummaryUtil.getEffectiveSkillsAsString(entity, rpgSkills));
         }
@@ -1474,8 +1474,8 @@ class LobbyMekCellFormatter {
                 result.append("<BR>");
             }
             if (entity instanceof BattlefieldSupportAsset asset) {
-                // Assets have only a Regular/Veteran grade, not gunnery/piloting numbers.
-                result.append("<B>").append(asset.getCrewSkillLevel()).append("</B><BR>");
+                // Assets show base or improved Skill, not gunnery/piloting numbers.
+                result.append("<B>").append(asset.getCrewSkillLevelDisplay()).append("</B><BR>");
             } else {
                 result.append(CrewSkillSummaryUtil.getSkillNames(entity)).append(": ");
                 result.append("<B>").append(CrewSkillSummaryUtil.getEffectiveSkillsAsString(entity, rpgSkills))

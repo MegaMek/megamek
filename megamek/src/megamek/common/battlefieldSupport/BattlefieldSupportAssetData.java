@@ -47,8 +47,8 @@ import megamek.common.units.UnitRole;
  * this class (and can produce one via {@link BattlefieldSupportAsset#toAssetData()}), but the rest of the program works
  * with the {@link BattlefieldSupportAsset} entity, not with this stat block.
  * <p>
- * Because Assets have no construction rules, no validation is performed here. Fields are plain values; the entity is
- * responsible for any derived/display forms and Battle Value.
+ * No design validation is performed here. Special type restrictions are checked by the verifier and editor, not at
+ * the save/load boundary. The entity is responsible for derived/display forms and Battle Value.
  */
 public class BattlefieldSupportAssetData implements Serializable {
 

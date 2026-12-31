@@ -67,7 +67,17 @@ public enum BFSSpecialType {
     MASH("MASH", true, "Mobile Army Surgical Hospital"),
     MECHANIZED("Mechanized", false, "Mechanized"),
     PROBE("PRB", false, "Active Probe", "Probe"),
-    REFLECTIVE_ARMOR("RFA", false, "Reflective Armor", "ReflectiveArmor");
+    REFLECTIVE_ARMOR("RFA", false, "Reflective Armor", "ReflectiveArmor"),
+    BALLISTIC_REINFORCED_ARMOR("BRA", false, "Ballistic-Reinforced Armor", "BallisticReinforcedArmor"),
+    FIRE_RESISTANT("Fire Resistant", false, "Fire Resistant"),
+    MFB("MFB", false, "Mobile Field Base"),
+    NARC("Narc", false, "Narc"),
+    NIGHT("Night", false, "Night"),
+    POPUP("Popup", false, "Popup"),
+    REACTIVE_ARMOR("RCA", false, "Reactive Armor", "ReactiveArmor"),
+    SAND("Sand", false, "Sand"),
+    SNOW("Snow", false, "Snow"),
+    ZIPLINE("Zipline", false, "Zipline");
 
     private static final Map<String, BFSSpecialType> LOOKUP = new HashMap<>();
 
@@ -104,6 +114,18 @@ public enum BFSSpecialType {
 
     public String displayName() {
         return displayName;
+    }
+
+    /**
+     * Tests the explicit Asset type restrictions in Core pp. 150-151. Other Specials have no type restriction.
+     */
+    public boolean isAllowedFor(BFSAssetType assetType) {
+        return switch (this) {
+            case MECHANIZED -> assetType == BFSAssetType.BATTLE_ARMOR;
+            case SWARM, ZIPLINE -> assetType == BFSAssetType.CONV_INFANTRY || assetType == BFSAssetType.BATTLE_ARMOR;
+            case POPUP -> assetType == BFSAssetType.EMPLACEMENT;
+            default -> true;
+        };
     }
 
     /**

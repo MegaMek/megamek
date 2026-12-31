@@ -37,9 +37,10 @@ import java.io.Serializable;
 import jakarta.annotation.Nullable;
 
 /**
- * The damage of a Battlefield Support Asset, stored as a tuple of the damage applied per grouping ({@code perHit}) and
- * the number of groupings ({@code hits}). The Asset card shows this as {@code perHit x hits} (for example {@code 5x4});
- * a single value such as {@code 5} is {@code 5x1}, and a blank ({@code -}) is {@code 0x0}.
+ * The damage of a Battlefield Support Asset, stored as a tuple of the damage applied per successful attack
+ * ({@code perHit}) and the number of separately rolled attack groupings ({@code hits}). The Asset card shows this as
+ * {@code perHit x hits} (for example {@code 5x4}); a single value such as {@code 5} is {@code 5x1}, and a blank
+ * ({@code -}) is {@code 0x0}.
  *
  * @param perHit the damage value applied to each rolled location
  * @param hits   the number of separate damage groupings
@@ -57,7 +58,7 @@ public record BFSDamage(int perHit, int hits) implements Serializable {
         return perHit > 0 && hits > 0;
     }
 
-    /** @return the total damage dealt across all groupings ({@code perHit * hits}) */
+    /** @return the maximum damage if all attack groupings hit ({@code perHit * hits}) */
     public int total() {
         return hasDamage() ? perHit * hits : 0;
     }

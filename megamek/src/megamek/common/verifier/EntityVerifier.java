@@ -94,6 +94,9 @@ public class EntityVerifier implements MekSummaryCache.Listener {
     @XmlElement(name = "infantry")
     public TestXMLOption infOption = new TestXMLOption();
 
+    @XmlElement(name = "asset")
+    public TestXMLOption assetOption = new TestXMLOption();
+
     private boolean loadingVerbosity = false;
     private boolean failsOnly = false;
 
@@ -216,13 +219,15 @@ public class EntityVerifier implements MekSummaryCache.Listener {
                     Aero Options: {}
                     BattleArmor Options: {}
                     Infantry Options: {}
+                    Asset Options: {}
                     """,
               mekOption.printOptions(),
               protomekOption.printOptions(),
               tankOption.printOptions(),
               aeroOption.printOptions(),
               baOption.printOptions(),
-              infOption.printOptions());
+              infOption.printOptions(),
+              assetOption.printOptions());
 
         int failures = 0;
         Map<Integer, Integer> failedByType = new HashMap<>();
@@ -260,6 +265,7 @@ public class EntityVerifier implements MekSummaryCache.Listener {
                         Failed Space Stations: %d
                         Failed BA: %d
                         Failed Infantry: %d
+                        Failed Assets: %d
                     """,
               failures,
               failedByType.getOrDefault(UnitType.MEK, 0),
@@ -276,7 +282,8 @@ public class EntityVerifier implements MekSummaryCache.Listener {
               failedByType.getOrDefault(UnitType.WARSHIP, 0),
               failedByType.getOrDefault(UnitType.SPACE_STATION, 0),
               failedByType.getOrDefault(UnitType.BATTLE_ARMOR, 0),
-              failedByType.getOrDefault(UnitType.INFANTRY, 0));
+              failedByType.getOrDefault(UnitType.INFANTRY, 0),
+              failedByType.getOrDefault(UnitType.BATTLEFIELD_SUPPORT_ASSET, 0));
         logger.info(message);
     }
 

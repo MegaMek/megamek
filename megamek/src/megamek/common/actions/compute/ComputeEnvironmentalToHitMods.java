@@ -89,30 +89,32 @@ public class ComputeEnvironmentalToHitMods {
             }
 
             // wind mods, TO:AR p.59
-            if (conditions.getWind().isModerateGale()) {
-                if (isMissile) {
-                    weatherToHitMods.addModifier(1, conditions.getWind().toString());
-                }
-            } else if (conditions.getWind().isStrongGale()) {
-                if (isDirectFireBallistic) {
-                    weatherToHitMods.addModifier(1, conditions.getWind().toString());
-                } else if (isMissile) {
-                    weatherToHitMods.addModifier(2, conditions.getWind().toString());
-                }
-            } else if (conditions.getWind().isStorm()) {
-                if (isDirectFireBallistic) {
-                    weatherToHitMods.addModifier(2, conditions.getWind().toString());
-                } else if (isMissile) {
+            if (Game.rulesManager.getRulesEnvironment().usesStandardWindRules()) {
+                if (conditions.getWind().isModerateGale()) {
+                    if (isMissile) {
+                        weatherToHitMods.addModifier(1, conditions.getWind().toString());
+                    }
+                } else if (conditions.getWind().isStrongGale()) {
+                    if (isDirectFireBallistic) {
+                        weatherToHitMods.addModifier(1, conditions.getWind().toString());
+                    } else if (isMissile) {
+                        weatherToHitMods.addModifier(2, conditions.getWind().toString());
+                    }
+                } else if (conditions.getWind().isStorm()) {
+                    if (isDirectFireBallistic) {
+                        weatherToHitMods.addModifier(2, conditions.getWind().toString());
+                    } else if (isMissile) {
+                        weatherToHitMods.addModifier(3, conditions.getWind().toString());
+                    }
+                } else if (conditions.getWind().isTornadoF1ToF3()) {
+                    if (isEnergy) {
+                        weatherToHitMods.addModifier(2, conditions.getWind().toString());
+                    } else if (isDirectFireBallistic) {
+                        weatherToHitMods.addModifier(3, conditions.getWind().toString());
+                    }
+                } else if (conditions.getWind().isTornadoF4()) {
                     weatherToHitMods.addModifier(3, conditions.getWind().toString());
                 }
-            } else if (conditions.getWind().isTornadoF1ToF3()) {
-                if (isEnergy) {
-                    weatherToHitMods.addModifier(2, conditions.getWind().toString());
-                } else if (isDirectFireBallistic) {
-                    weatherToHitMods.addModifier(3, conditions.getWind().toString());
-                }
-            } else if (conditions.getWind().isTornadoF4()) {
-                weatherToHitMods.addModifier(3, conditions.getWind().toString());
             }
 
             // fog mods
@@ -123,7 +125,7 @@ public class ComputeEnvironmentalToHitMods {
 
             // blowing sand mods
             if (isEnergy && conditions.isBlowingSandActive()
-                  && (Game.rulesManager.getRulesEnvironment().usesStandardFogRules() || !conditions.isFog())) {
+                  && Game.rulesManager.getRulesEnvironment().usesStandardBlowingSandRules()) {
                 weatherToHitMods.addModifier(1, Messages.getString("WeaponAttackAction.BlowingSand"));
             }
         }
@@ -135,9 +137,10 @@ public class ComputeEnvironmentalToHitMods {
             toHit.append(weatherToHitMods);
         }
 
-        int fogModifier = Game.rulesManager.getRulesEnvironment().fogLowVisibilityModifier(conditions, attacker, target);
-        if (fogModifier != 0) {
-            toHit.addModifier(fogModifier, Messages.getString("WeaponAttackAction.LowVisibility"));
+        int visibilityModifier = Game.rulesManager.getRulesEnvironment()
+              .lowVisibilityModifier(conditions, attacker, target);
+        if (visibilityModifier != 0) {
+            toHit.addModifier(visibilityModifier, Messages.getString("WeaponAttackAction.LowVisibility"));
         }
 
         // gravity mods (not in space)

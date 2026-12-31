@@ -47,9 +47,9 @@ import megamek.common.rules.totalwarfare.TWRulesManager;
 import megamek.common.units.BipedMek;
 import megamek.common.units.Crew;
 import megamek.common.units.EntityMovementType;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 /**
  * Regression tests for Terrain Master [Nightwalker] movement in poor light (MegaMek issue #9168).

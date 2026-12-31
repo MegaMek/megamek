@@ -337,7 +337,7 @@ public class Terrain implements Serializable {
                 roll.addModifier(1, "Sand");
                 break;
             case SNOW:
-                if (level == 2) {
+                if ((level == 2) && Game.rulesManager.getRulesTerrain().usesStandardSnowTerrainRules()) {
                     roll.addModifier(1, "Deep Snow");
                 }
                 break;
@@ -502,19 +502,7 @@ public class Terrain implements Serializable {
                 }
                 return Math.max(0, mp);
             case SNOW:
-                if (level == 2) {
-                    if ((moveMode == EntityMovementMode.HOVER) || (moveMode == EntityMovementMode.WIGE)) {
-                        return 0;
-                    }
-                    return 1;
-                }
-                if ((moveMode == EntityMovementMode.WHEELED) || (e.isConventionalInfantry() &&
-                      ((moveMode == EntityMovementMode.INF_JUMP)
-                            || (moveMode == EntityMovementMode.INF_LEG)
-                            || (moveMode == EntityMovementMode.INF_MOTORIZED)))) {
-                    return 1;
-                }
-                return 0;
+                return Game.rulesManager.getRulesTerrain().snowMovementCost(e, level);
             case MUD:
                 return Game.rulesManager.getRulesTerrain().mudOrIceMovementCost(e, MUD);
             case SWAMP:

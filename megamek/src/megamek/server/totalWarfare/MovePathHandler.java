@@ -1880,6 +1880,11 @@ class MovePathHandler extends AbstractTWRuleHandler {
                                                            gameManager.getMainPhaseReport());
             }
 
+            rollTarget = entity.checkLandingInWind(overallMoveType);
+            if (rollTarget.getValue() != TargetRoll.CHECK_FALSE) {
+                gameManager.doSkillCheckInPlace(entity, rollTarget);
+                curPos = entity.getPosition();
+            }
         } // End entity-is-jumping
 
         // If converting to another mode, set the final movement mode and report it

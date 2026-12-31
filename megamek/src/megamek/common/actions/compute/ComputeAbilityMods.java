@@ -180,7 +180,8 @@ class ComputeAbilityMods {
                 }
 
                 // Rain Specialist
-                if (attacker.getCrew()
+                if (Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(conditions.getWeather())
+                      && attacker.getCrew()
                       .getOptions()
                       .stringOption(OptionsConstants.MISC_ENV_SPECIALIST)
                       .equals(Crew.ENVIRONMENT_SPECIALIST_RAIN)) {
@@ -194,7 +195,8 @@ class ComputeAbilityMods {
                 }
 
                 // Snow Specialist
-                if (attacker.getCrew()
+                if (Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(conditions.getWeather())
+                      && attacker.getCrew()
                       .getOptions()
                       .stringOption(OptionsConstants.MISC_ENV_SPECIALIST)
                       .equals(Crew.ENVIRONMENT_SPECIALIST_SNOW)) {
@@ -212,7 +214,7 @@ class ComputeAbilityMods {
                 }
 
                 // Wind Specialist
-                if (attacker.getCrew()
+                if (Game.rulesManager.getRulesEnvironment().usesStandardWindRules() && attacker.getCrew()
                       .getOptions()
                       .stringOption(OptionsConstants.MISC_ENV_SPECIALIST)
                       .equals(Crew.ENVIRONMENT_SPECIALIST_WIND)) {

@@ -19,8 +19,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import megamek.client.ui.SharedUtility;
 import megamek.common.GameBoardTestCase;
+import megamek.common.Messages;
 import megamek.common.battleArmor.BattleArmor;
 import megamek.common.battlefieldSupport.BattlefieldSupportAsset;
+import megamek.common.board.Coords;
 import megamek.common.enums.MoveStepType;
 import megamek.common.equipment.EquipmentType;
 import megamek.common.equipment.EquipmentTypeLookup;
@@ -30,11 +32,13 @@ import megamek.common.options.OptionsConstants;
 import megamek.common.planetaryConditions.Fog;
 import megamek.common.planetaryConditions.Light;
 import megamek.common.planetaryConditions.Wind;
+import megamek.common.rolls.TargetRoll;
 import megamek.common.rules.RulesManager;
 import megamek.common.rules.core.CoreRulesManager;
 import megamek.common.rules.totalwarfare.TWRulesManager;
 import megamek.common.units.BipedMek;
 import megamek.common.units.EntityMovementMode;
+import megamek.common.units.EntityMovementType;
 import megamek.common.units.Tank;
 import megamek.common.units.VTOL;
 import org.junit.jupiter.api.AfterEach;
@@ -171,6 +175,44 @@ class EnvironmentMovementRulesTest extends GameBoardTestCase {
     }
 
     /**
+     * Reckless movement must follow both the light override and the ruleset's fog effects.
+     *
+     * @param core whether to use Core rules
+     * @param override whether to use the standard light rules
+     * @param light the light condition
+     * @param fog the fog condition
+     * @param expected whether a reckless-movement check applies
+     */
+    @ParameterizedTest
+    @CsvSource({"true, false, MOONLESS, FOG_NONE, false",
+          "true, true, MOONLESS, FOG_NONE, true",
+          "false, false, MOONLESS, FOG_NONE, true",
+          "true, false, DAY, FOG_HEAVY, false",
+          "true, true, DAY, FOG_HEAVY, false",
+          "false, false, DAY, FOG_HEAVY, true",
+          "true, false, MOONLESS, FOG_HEAVY, false",
+          "true, true, MOONLESS, FOG_HEAVY, true"})
+    void recklessMovementFollowsLightAndFogRules(boolean core, boolean override, Light light, Fog fog,
+          boolean expected) {
+        Game.rulesManager = core ? new CoreRulesManager() : new TWRulesManager();
+        getGame().getOptions().getOption(OptionsConstants.RULES_CORE_LIGHT).setValue(override);
+        getGame().getPlanetaryConditions().setLight(light);
+        getGame().getPlanetaryConditions().setFog(fog);
+        BipedMek mek = new BipedMek();
+        MovePath path = getMovePathFor(mek);
+        path.setCareful(false);
+        path.addStep(MoveStepType.FORWARDS);
+        MoveStep step = path.getLastStep();
+        Coords start = mek.getPosition();
+        Coords destination = step.getPosition();
+        var roll = mek.checkRecklessMove(step, EntityMovementType.MOVE_WALK,
+              getGame().getBoard().getHex(destination), start, destination, getGame().getBoard().getHex(start));
+
+        assertEquals(expected, getGame().getPlanetaryConditions().isRecklessConditions(getGame()));
+        assertEquals(expected, roll.getValue() != TargetRoll.CHECK_FALSE);
+    }
+
+    /**
      * Checks each affected vehicle mode at and below the Core Wind threshold, and under Total Warfare.
      *
      * @param core whether to use Core rules
@@ -238,8 +280,36 @@ class EnvironmentMovementRulesTest extends GameBoardTestCase {
               MoveStepType.START_JUMP, MoveStepType.FORWARDS);
         assertTrue(path.getLastStep().isDanger());
         assertTrue(SharedUtility.getPSRList(path).stream()
-              .anyMatch(roll -> roll.getDesc().contains("jumping in nonstandard gravity")));
+              .anyMatch(roll -> roll.getDesc().contains(Messages.getString("PilotingRoll.nonstandardGravityJump"))));
         assertFalse(SharedUtility.getPSRList(path).stream()
               .anyMatch(roll -> roll.getDesc().contains("moved too fast")));
+    }
+
+    /**
+     * Wind creates a Core landing check and path warning, but does not add one in Total Warfare.
+     *
+     * @param core whether to use Core rules
+     * @param wind the wind strength
+     * @param expected whether the landing check applies
+     */
+    @ParameterizedTest
+    @CsvSource({"true, CALM, false", "true, LIGHT_GALE, false", "true, MOD_GALE, true",
+          "true, STORM, true", "false, MOD_GALE, false"})
+    void windJumpHasRulesetSpecificLandingWarning(boolean core, Wind wind, boolean expected)
+          throws LocationFullException {
+        Game.rulesManager = core ? new CoreRulesManager() : new TWRulesManager();
+        getGame().getPlanetaryConditions().setWind(wind);
+        BipedMek mek = new BipedMek();
+        mek.addEquipment(EquipmentType.get(EquipmentTypeLookup.JUMP_JET), BipedMek.LOC_CENTER_TORSO);
+        MovePath path = getMovePathFor(mek, EntityMovementMode.BIPED,
+              MoveStepType.START_JUMP, MoveStepType.FORWARDS);
+        assertEquals(expected, path.getLastStep().isDanger());
+        assertEquals(expected, SharedUtility.getPSRList(path).stream()
+              .anyMatch(roll -> roll.getDesc().contains(Messages.getString("PilotingRoll.windJump"))));
+        if (expected) {
+            var roll = mek.checkLandingInWind(EntityMovementType.MOVE_JUMP);
+            assertEquals(mek.getBasePilotingRoll(EntityMovementType.MOVE_JUMP).getValue(), roll.getValue());
+            assertEquals(1, roll.getAdditionalFallLevels());
+        }
     }
 }

@@ -35,12 +35,17 @@ package megamek.server.totalWarfare;
 
 import megamek.common.Player;
 import megamek.common.Report;
+import megamek.common.board.Board;
+import megamek.common.board.Coords;
 import megamek.common.enums.GamePhase;
 import megamek.common.event.GameVictoryEvent;
+import megamek.common.game.Game;
 import megamek.common.options.IOption;
 import megamek.common.options.OptionsConstants;
 import megamek.common.rules.core.CoreRulesManager;
 import megamek.common.units.Entity;
+import megamek.common.units.Mek;
+import megamek.common.units.Terrains;
 import megamek.logging.MMLogger;
 import megamek.server.ServerHelper;
 
@@ -80,6 +85,7 @@ record TWPhaseEndManager(TWGameManager gameManager) {
                 // scenario units placed with at: skip deployment, which is where a building is written into
                 // its hexes; without this the building fights as a unit on what the map shows as open ground
                 new ScenarioBuildingPlacementHandler(gameManager).placePreDeployedBuildings();
+                applyScenarioSnowfall();
                 gameManager.checkScenarioDeployments();
                 gameManager.placeLobbyObjectives();
                 // deliberately not cleared afterwards: nothing reports again until the first initiative
@@ -154,6 +160,7 @@ record TWPhaseEndManager(TWGameManager gameManager) {
                 gameManager.doAllAssaultDrops();
                 gameManager.addMovementHeat();
                 gameManager.applyBuildingDamage();
+                gameManager.resolveFireIgnitionAttacks(gameManager.getMainPhaseReport());
                 gameManager.checkForPSRFromDamage();
                 gameManager.resolveForcedObjectiveDrops();
                 gameManager.addReport(gameManager.resolvePilotingRolls()); // Skids cause damage in
@@ -163,6 +170,14 @@ record TWPhaseEndManager(TWGameManager gameManager) {
                 gameManager.cleanupDestroyedNarcPods();
                 gameManager.checkForFlawedCooling();
                 gameManager.resolveCallSupport();
+                if (!Game.rulesManager.getRulesTerrain().usesStandardSnowTerrainRules()) {
+                    for (Entity entity : gameManager.getGame().getEntitiesVector()) {
+                        if (entity instanceof Mek mek) {
+                            mek.recordSnowAtMovementEnd();
+                            gameManager.entityUpdate(mek.getId());
+                        }
+                    }
+                }
                 // check phase report
                 if (gameManager.getMainPhaseReport().size() > 1) {
                     gameManager.getGame().addReports(gameManager.getMainPhaseReport());
@@ -205,6 +220,7 @@ record TWPhaseEndManager(TWGameManager gameManager) {
                 gameManager.resolveScheduledNukes();
                 gameManager.resolveScheduledOrbitalBombardments();
                 gameManager.applyBuildingDamage();
+                gameManager.resolveFireIgnitionAttacks(gameManager.getMainPhaseReport());
                 gameManager.checkForPSRFromDamage();
                 gameManager.resolveForcedObjectiveDrops();
                 gameManager.resolveUnJams();
@@ -278,6 +294,7 @@ record TWPhaseEndManager(TWGameManager gameManager) {
                 gameManager.resolveAllButWeaponAttacks();
                 gameManager.resolveOnlyWeaponAttacks();
                 gameManager.handleAttacks();
+                gameManager.resolveFireIgnitionAttacks(gameManager.getMainPhaseReport());
                 // check reports
                 if (gameManager.getMainPhaseReport().size() > 1) {
                     gameManager.getGame().addReports(gameManager.getMainPhaseReport());
@@ -305,6 +322,7 @@ record TWPhaseEndManager(TWGameManager gameManager) {
                 gameManager.getGame().getPlayersList()
                       .forEach(player -> gameManager.send(player.getId(), gameManager.createArtilleryPacket(player)));
                 gameManager.applyBuildingDamage();
+                gameManager.resolveFireIgnitionAttacks(gameManager.getMainPhaseReport());
                 gameManager.checkForPSRFromDamage();
                 gameManager.resolveForcedObjectiveDrops();
                 gameManager.addReport(gameManager.resolvePilotingRolls());
@@ -418,6 +436,30 @@ record TWPhaseEndManager(TWGameManager gameManager) {
 
     private boolean isStandardGhostTargetMode() {
         return gameManager.getGame().usesStandardGhostTargetMode();
+    }
+
+    /** Applies Core Snowfall to scenario boards, which bypass normal lobby board creation. */
+    private void applyScenarioSnowfall() {
+        var conditions = gameManager.getGame().getPlanetaryConditions();
+        if (!conditions.isTerrainAffected() || Game.rulesManager.getRulesTerrain().usesStandardSnowTerrainRules()) {
+            return;
+        }
+        for (Board board : gameManager.getGame().getBoards().values()) {
+            if (!board.isGround()) {
+                continue;
+            }
+            for (int x = 0; x < board.getWidth(); x++) {
+                for (int y = 0; y < board.getHeight(); y++) {
+                    Coords coords = new Coords(x, y);
+                    var hex = board.getHex(coords);
+                    boolean hadSnow = hex.containsTerrain(Terrains.SNOW);
+                    Game.rulesManager.getRulesTerrain().applySnowfallTerrain(hex, conditions.getWeather());
+                    if (!hadSnow && hex.containsTerrain(Terrains.SNOW)) {
+                        gameManager.sendChangedHex(coords, board.getBoardId());
+                    }
+                }
+            }
+        }
     }
 
     /**

@@ -33,21 +33,50 @@ package megamek.common.rules.core;
  */
 
 
-import megamek.common.rules.RulesEnvironment;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+
+import megamek.common.battlefieldSupport.BFSAssetType;
+import megamek.common.battlefieldSupport.BattlefieldSupportAsset;
 import megamek.common.planetaryConditions.PlanetaryConditions;
 import megamek.common.planetaryConditions.Weather;
 import megamek.common.planetaryConditions.Wind;
-import megamek.common.battlefieldSupport.BFSAssetType;
-import megamek.common.battlefieldSupport.BattlefieldSupportAsset;
+import megamek.common.rules.RulesEnvironment;
 import megamek.common.units.Entity;
 import megamek.common.units.EntityMovementMode;
 import megamek.common.units.Mek;
 import megamek.common.units.Tank;
 import megamek.common.units.Targetable;
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 
 public class CoreRulesEnvironment extends RulesEnvironment {
+
+    /** {@inheritDoc} Core Rules p. 121 (Rain, Snowfall and Wind). */
+    @Override
+    public boolean usesStandardWeatherRules(Weather weather) {
+        return !weather.isGustingRain() && !weather.isHeavySnow() && !weather.isBlizzard();
+    }
+
+    /** {@inheritDoc} Core Rules p. 121 (Low Visibility, Snowfall and Wind). */
+    @Override
+    public boolean isBlizzard(PlanetaryConditions conditions) {
+        return conditions.getWeather().isBlizzard();
+    }
+
+    /** {@inheritDoc} Core Rules p. 121 (Rain and Snowfall). */
+    @Override
+    public boolean weatherDisablesFire(Weather weather) {
+        return weather.isHeavyRainOrDownpour() || weather.isGustingRain() || weather.isHeavySnow()
+              || weather.isBlizzard();
+    }
+
+    /** {@inheritDoc} Core Rules p. 121 (Rain and Snowfall). */
+    @Override
+    public boolean weatherAllowedAtTemperature(Weather weather, int temperature) {
+        if (weather.isHeavyRainOrDownpour() || weather.isGustingRain()) {
+            return (extremeColdLevel(temperature) == 0) && (extremeHeatLevel(temperature) == 0);
+        }
+        return !(weather.isHeavySnow() || weather.isBlizzard()) || (extremeHeatLevel(temperature) == 0);
+    }
 
     /**
      * {@inheritDoc}
@@ -69,11 +98,61 @@ public class CoreRulesEnvironment extends RulesEnvironment {
 
     /**
      * {@inheritDoc}
+     * Core Rules p. 121 (Low Visibility and Wind).
+     */
+    @Override
+    public boolean usesStandardBlowingSandRules() {
+        return false;
+    }
+
+    /**
+     * {@inheritDoc}
+     * Core Rules p. 121 (Wind).
+     */
+    @Override
+    public boolean usesStandardWindRules() {
+        return false;
+    }
+
+    /**
+     * {@inheritDoc}
+     * Core Rules p. 121 (Wind).
+     */
+    @Override
+    public int windPilotingModifier(PlanetaryConditions conditions, Entity entity) {
+        return hasWind(conditions) && (entity instanceof Mek) && !entity.isInBuilding() ? 1 : 0;
+    }
+
+    private boolean hasWind(PlanetaryConditions conditions) {
+        return conditions.isBlowingSand() || conditions.getWeather().isGustingRain() || isBlizzard(conditions)
+              || !conditions.getWind().isWeakerThan(Wind.MOD_GALE);
+    }
+
+    /**
+     * {@inheritDoc}
+     * Core Rules p. 121 (Wind, Jumping).
+     */
+    @Override
+    public boolean requiresWindJumpCheck(PlanetaryConditions conditions, Entity entity) {
+        return (entity instanceof Mek) && !entity.isSpaceborne() && hasWind(conditions);
+    }
+
+    /**
+     * {@inheritDoc}
+     * Core Rules p. 121 (Wind, DFA and Jumping).
+     */
+    @Override
+    public int windJumpFallLevels(PlanetaryConditions conditions, Entity entity) {
+        return requiresWindJumpCheck(conditions, entity) ? 1 : 0;
+    }
+
+    /**
+     * {@inheritDoc}
      * Core Rules p. 121 (Low Visibility).
      */
     @Override
-    public int fogLowVisibilityModifier(PlanetaryConditions conditions, Entity attacker, Targetable target) {
-        if (!conditions.isFog() || attacker.isSpaceborne()) {
+    public int lowVisibilityModifier(PlanetaryConditions conditions, Entity attacker, Targetable target) {
+        if ((!conditions.isFog() && !conditions.isBlowingSand() && !isBlizzard(conditions)) || attacker.isSpaceborne()) {
             return 0;
         }
         if ((attacker instanceof Mek) && (target != null) && (attacker.getPosition() != null)
@@ -93,8 +172,7 @@ public class CoreRulesEnvironment extends RulesEnvironment {
     public int windMovementCost(PlanetaryConditions conditions, Entity entity, EntityMovementMode movementMode) {
         boolean vehicle = (entity instanceof Tank) || ((entity instanceof BattlefieldSupportAsset asset)
               && (asset.getAssetType() == BFSAssetType.VEHICLE));
-        return vehicle && movementMode.isHoverVTOLOrWiGE()
-              && !conditions.getWind().isWeakerThan(Wind.MOD_GALE) ? 1 : 0;
+        return vehicle && movementMode.isHoverVTOLOrWiGE() && hasWind(conditions) ? 1 : 0;
     }
 
     public static final int EXTREME_COLD_LEVEL_ONE = -30;
@@ -195,7 +273,7 @@ public class CoreRulesEnvironment extends RulesEnvironment {
     @Override
     public int temperatureForWeather(Weather weather, int temperature) {
         return switch (weather) {
-            case LIGHT_SNOW, MOD_SNOW, HEAVY_SNOW, SNOW_FLURRIES -> temperature;
+            case LIGHT_SNOW, MOD_SNOW, HEAVY_SNOW, SNOW_FLURRIES, BLIZZARD -> temperature;
             default -> PlanetaryConditions.setTempFromWeather(weather, temperature);
         };
     }

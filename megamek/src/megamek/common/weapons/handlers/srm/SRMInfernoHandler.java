@@ -183,6 +183,14 @@ public class SRMInfernoHandler extends SRMHandler {
             return false;
         } // End missed-target
 
+        if (Game.rulesManager.getRulesTerrain().usesAccumulatedFireIgnition()
+              && ((target.getTargetType() == Targetable.TYPE_HEX_IGNITE)
+              || (target.getTargetType() == Targetable.TYPE_BLDG_IGNITE)
+              || (target.getTargetType() == Targetable.TYPE_BUILDING))) {
+            gameManager.addFireIgnitionAttack(target.getPosition(), target.getBoardId(), 0, hits);
+            return false;
+        }
+
         // light inferno missiles all at once, if not missed
         vPhaseReport.addAll(gameManager.deliverInfernoMissiles(attackingEntity,
               target,

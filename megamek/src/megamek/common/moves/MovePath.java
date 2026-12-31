@@ -39,7 +39,6 @@ import java.util.*;
 
 import jakarta.annotation.Nullable;
 import megamek.common.Hex;
-import megamek.common.rolls.TargetRoll;
 import megamek.common.ManeuverType;
 import megamek.common.board.Board;
 import megamek.common.board.BoardLocation;
@@ -55,6 +54,7 @@ import megamek.common.pathfinder.StopConditionTimeout;
 import megamek.common.pathfinder.comparators.MovePathGreedyComparator;
 import megamek.common.preference.PreferenceManager;
 import megamek.common.rolls.PilotingRollData;
+import megamek.common.rolls.TargetRoll;
 import megamek.common.rules.core.CoreRulesManager;
 import megamek.common.units.*;
 import megamek.logging.MMLogger;
@@ -506,6 +506,11 @@ public class MovePath implements Cloneable,
         }
         if ((getMpUsed() != 0) && step.isJumping()
               && Game.rulesManager.getRulesEnvironment().requiresGravityJumpCheck(entity, gravity)) {
+            step.setDanger(true);
+        }
+        if ((getMpUsed() != 0) && step.isJumping() && !entity.isMakingDfa() && !contains(MoveStepType.DFA)
+              && Game.rulesManager.getRulesEnvironment()
+                    .requiresWindJumpCheck(game.getPlanetaryConditions(), entity)) {
             step.setDanger(true);
         }
 

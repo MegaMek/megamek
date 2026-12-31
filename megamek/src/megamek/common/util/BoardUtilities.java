@@ -1379,9 +1379,11 @@ public class BoardUtilities {
                 Hex hex = board.getHex(c);
 
                 Game.rulesManager.getRulesTerrain().applyRainTerrain(hex, weatherCond);
+                Game.rulesManager.getRulesTerrain().applySnowfallTerrain(hex, weatherCond);
 
                 // check for rapids/torrents created by wind
-                if (windCond.isStrongerThan(Wind.MOD_GALE)
+                if (Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(weatherCond)
+                      && windCond.isStrongerThan(Wind.MOD_GALE)
                       && hex.containsTerrain(Terrains.WATER)
                       && (hex.depth() > 0)) {
                     if (windCond.isStorm()) {

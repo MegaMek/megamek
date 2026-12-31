@@ -33,14 +33,41 @@ package megamek.common.rules.totalwarfare;
  */
 
 
-import megamek.common.rules.RulesEnvironment;
 import megamek.common.planetaryConditions.PlanetaryConditions;
 import megamek.common.planetaryConditions.Weather;
+import megamek.common.planetaryConditions.Wind;
+import megamek.common.rules.RulesEnvironment;
 import megamek.common.units.Entity;
 import megamek.common.units.EntityMovementMode;
 import megamek.common.units.Targetable;
 
 public class TWRulesEnvironment extends RulesEnvironment {
+    /** {@inheritDoc} */
+    @Override
+    public boolean usesStandardWeatherRules(Weather weather) {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean isBlizzard(PlanetaryConditions conditions) {
+        Weather weather = conditions.getWeather();
+        return (weather.isLightSnow() || weather.isModerateSnow() || weather.isSnowFlurries() || weather.isHeavySnow())
+              && !conditions.getWind().isWeakerThan(Wind.MOD_GALE);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean weatherDisablesFire(Weather weather) {
+        return false;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean weatherAllowedAtTemperature(Weather weather, int temperature) {
+        return true;
+    }
+
     /** {@inheritDoc} */
     @Override
     public boolean usesStandardLightRules(boolean coreLightOption) {
@@ -55,7 +82,37 @@ public class TWRulesEnvironment extends RulesEnvironment {
 
     /** {@inheritDoc} */
     @Override
-    public int fogLowVisibilityModifier(PlanetaryConditions conditions, Entity attacker, Targetable target) {
+    public boolean usesStandardBlowingSandRules() {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean usesStandardWindRules() {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int windPilotingModifier(PlanetaryConditions conditions, Entity entity) {
+        return conditions.getWindPilotPenalty(entity);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean requiresWindJumpCheck(PlanetaryConditions conditions, Entity entity) {
+        return false;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int windJumpFallLevels(PlanetaryConditions conditions, Entity entity) {
+        return 0;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int lowVisibilityModifier(PlanetaryConditions conditions, Entity attacker, Targetable target) {
         return 0;
     }
 

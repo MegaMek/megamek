@@ -40,6 +40,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 import megamek.client.ui.Messages;
+import megamek.common.game.Game;
 import megamek.common.planetaryConditions.Atmosphere;
 import megamek.common.planetaryConditions.BlowingSand;
 import megamek.common.planetaryConditions.EMI;
@@ -115,6 +116,15 @@ public class ChangeWeatherCommand extends GamemasterServerCommand {
             return;
         }
         var planetaryConditions = getGameManager().getGame().getPlanetaryConditions();
+        Weather requestedWeather = planetaryConditions.getWeather();
+        if (args.hasArg(WEATHER) && ((OptionalEnumArgument<?>) args.get(WEATHER)).isPresent()) {
+            requestedWeather = (Weather) ((OptionalEnumArgument<?>) args.get(WEATHER)).getValue();
+        }
+        if (!Game.rulesManager.getRulesEnvironment()
+              .weatherAllowedAtTemperature(requestedWeather, planetaryConditions.getTemperature())) {
+            server.sendServerChat(connId, Messages.getString("PlanetaryConditionsDialog.invalid.coreWeatherTemperature"));
+            return;
+        }
         var conditions = getStringConditionMap(planetaryConditions);
         conditions.forEach(updatePlanetaryConditions(connId, args));
         getGameManager().getGame().setPlanetaryConditions(planetaryConditions);

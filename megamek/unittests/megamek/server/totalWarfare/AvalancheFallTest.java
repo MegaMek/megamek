@@ -14,6 +14,7 @@
 package megamek.server.totalWarfare;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -27,16 +28,21 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Method;
 import java.util.Vector;
 
 import megamek.common.Hex;
 import megamek.common.HitData;
+import megamek.common.PhysicalResult;
 import megamek.common.Player;
+import megamek.common.ToHitData;
+import megamek.common.actions.DfaAttackAction;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
 import megamek.common.enums.GamePhase;
 import megamek.common.equipment.EquipmentType;
 import megamek.common.game.Game;
+import megamek.common.planetaryConditions.Wind;
 import megamek.common.rolls.PilotingRollData;
 import megamek.common.rolls.Roll;
 import megamek.common.rolls.TargetRoll;
@@ -46,7 +52,9 @@ import megamek.common.rules.totalwarfare.TWRulesManager;
 import megamek.common.units.BipedMek;
 import megamek.common.units.Crew;
 import megamek.common.units.Entity;
+import megamek.common.units.EntityMovementType;
 import megamek.common.units.Mek;
+import megamek.common.units.Targetable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -150,6 +158,84 @@ class AvalancheFallTest {
 
         assertEquals(start, mek.getPosition());
         assertEquals(1, mek.getLevelsFallen());
+    }
+
+    /** A failed wind landing check causes one extra fall level. */
+    @Test
+    void windJumpLandingFailureAddsOneFallLevel() {
+        board.setHex(start, new Hex());
+        game.getPlanetaryConditions().setWind(Wind.MOD_GALE);
+        doReturn(dice(2)).when(crew).rollPilotingSkill();
+        doReturn(dice(12)).when(crew).rollPilotingSkill(anyInt());
+
+        assertFalse(manager.doSkillCheckInPlace(mek, mek.checkLandingInWind(EntityMovementType.MOVE_JUMP)));
+        assertTrue(mek.isProne());
+        assertEquals(2, mek.getLevelsFallen());
+    }
+
+    /** A successful wind landing check does not cause a fall. */
+    @Test
+    void successfulWindJumpLandingDoesNotFall() {
+        board.setHex(start, new Hex());
+        game.getPlanetaryConditions().setWind(Wind.MOD_GALE);
+        doReturn(dice(12)).when(crew).rollPilotingSkill();
+
+        assertTrue(manager.doSkillCheckInPlace(mek, mek.checkLandingInWind(EntityMovementType.MOVE_JUMP)));
+        assertFalse(mek.isProne());
+        assertEquals(0, mek.getLevelsFallen());
+    }
+
+    /** The extra level survives reconstruction of deferred DFA piloting rolls. */
+    @Test
+    void deferredDfaCheckPreservesWindFallLevel() {
+        board.setHex(start, new Hex());
+        game.getPlanetaryConditions().setWind(Wind.MOD_GALE);
+        game.setPhase(GamePhase.PHYSICAL);
+        doReturn(dice(2)).when(crew).rollPilotingSkill();
+        doReturn(dice(12)).when(crew).rollPilotingSkill(anyInt());
+        PilotingRollData dfa = new PilotingRollData(mek.getId(), 0, "executed death from above");
+        dfa.setAdditionalFallLevels(1);
+        game.addPSR(dfa);
+
+        manager.resolvePilotingRolls(mek);
+
+        assertTrue(mek.isProne());
+        assertEquals(2, mek.getLevelsFallen());
+    }
+
+    /**
+     * A DFA whose target moved falls through the ordinary displacement path with the extra wind level.
+     *
+     * @throws ReflectiveOperationException if the DFA resolver cannot be invoked
+     */
+    @Test
+    void dfaAgainstMovedTargetAddsWindFallLevel() throws ReflectiveOperationException {
+        board.setHex(start, new Hex());
+        board.setHex(first, new Hex());
+        board.setHex(second, new Hex());
+        game.setPhase(GamePhase.PHYSICAL);
+        game.getPlanetaryConditions().setWind(Wind.MOD_GALE);
+        mek.setElevation(1);
+        Mek target = new BipedMek();
+        target.setId(2);
+        target.setOwner(game.getPlayer(0));
+        target.setPosition(second);
+        target.setDeployed(true);
+        game.addEntity(target);
+        DfaAttackAction action = new DfaAttackAction(mek.getId(), Targetable.TYPE_ENTITY, target.getId(), first);
+        mek.setDisplacementAttack(action);
+        PhysicalResult result = new PhysicalResult();
+        result.aaa = action;
+        result.toHit = new ToHitData(7, "test");
+        result.roll = dice(7);
+        doReturn(dice(12)).when(crew).rollPilotingSkill(anyInt());
+
+        Method resolver = TWGameManager.class.getDeclaredMethod("resolveDfaAttack", PhysicalResult.class, int.class);
+        resolver.setAccessible(true);
+        resolver.invoke(manager, result, -1);
+
+        assertTrue(mek.isProne());
+        assertEquals(3, mek.getLevelsFallen());
     }
 
     /** An automatic fall uses innate piloting modifiers, not the automatic-failure marker. */

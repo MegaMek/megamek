@@ -85,6 +85,12 @@ public class InfantryHeatWeaponHandler extends InfantryWeaponHandler {
         return externalHeatReport(entityTarget, hit, heat, subjectId, heatWeapon);
     }
 
+    /** {@inheritDoc} Core Rules p. 123 (Starting a Fire). */
+    @Override
+    protected void recordCoreFireIgnition(int hits) {
+        gameManager.addFireIgnitionAttack(target.getPosition(), target.getBoardId(), nDamPerHit * hits, 0);
+    }
+
     @Override
     protected void handleEntityDamage(Entity entityTarget, Vector<Report> vPhaseReport, IBuilding bldg, int hits,
           int nCluster, int bldgAbsorbs) {

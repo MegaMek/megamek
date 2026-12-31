@@ -592,7 +592,7 @@ public class OptionsConstants {
     public static final String RULES_SYSTEM = "rules_system";
     public static final String RULES_CORE = "Core Rules";
     public static final String RULES_CORE_LIGHT = "core_planet_light";
-    
+
     /**
      * @deprecated The separate Manei Domini switch was folded into {@link #ADVANCED_NEURAL_INTERFACE_MODE}: any
      *       setting other than {@link #NEURAL_INTERFACE_MODE_OFF} allows Manei Domini implants. Read it through

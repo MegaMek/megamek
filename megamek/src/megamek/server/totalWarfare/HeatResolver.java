@@ -501,9 +501,13 @@ class HeatResolver extends AbstractTWRuleHandler {
             }
             // Record where the dissipation comes from for the heat-report "sinks" tooltip.
             entity.getHeatBreakdown().addDissipation(entity.getHeatCapacity(), Messages.getString("HeatBreakdown.heatSinks"));
-            int submergedDissipation = entity.getHeatCapacityWithWater() - entity.getHeatCapacity();
+            int snowDissipation = mek.getSnowHeatDissipation();
+            int submergedDissipation = entity.getHeatCapacityWithWater() - entity.getHeatCapacity() - snowDissipation;
             if (submergedDissipation > 0) {
                 entity.getHeatBreakdown().addDissipation(submergedDissipation, Messages.getString("HeatBreakdown.submerged"));
+            }
+            if (snowDissipation > 0) {
+                entity.getHeatBreakdown().addDissipation(snowDissipation, Messages.getString("HeatBreakdown.snow"));
             }
             if (radicalHSBonus > 0) {
                 entity.getHeatBreakdown().addDissipation(radicalHSBonus, Messages.getString("HeatBreakdown.radicalHeatSink"));

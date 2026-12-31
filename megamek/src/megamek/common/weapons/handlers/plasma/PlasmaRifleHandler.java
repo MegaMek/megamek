@@ -89,7 +89,7 @@ public class PlasmaRifleHandler extends AmmoWeaponHandler {
     }
 
     /** @return The heat a plasma weapon of the type deals to a target it strikes (Core p. 189) */
-    static int rollPlasmaHeat(WeaponType type) {
+    public static int rollPlasmaHeat(WeaponType type) {
         if (type instanceof ISLightPlasmaRifle) {
             return (int) Math.ceil(Compute.d6() / 2.0);
         }

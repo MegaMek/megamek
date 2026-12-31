@@ -3550,6 +3550,10 @@ public class MoveStep implements Serializable {
             if (destHex.containsTerrain(Terrains.ICE)) {
                 mp += destHex.getTerrain(Terrains.ICE).movementCost(getEntity());
             }
+            if (destHex.containsTerrain(Terrains.SNOW)
+                  && !Game.rulesManager.getRulesTerrain().usesStandardSnowTerrainRules()) {
+                mp += destHex.getTerrain(Terrains.SNOW).movementCost(getEntity());
+            }
         } // End not-along-road
 
         // non-WIGEs pay for elevation differences
@@ -4242,6 +4246,12 @@ public class MoveStep implements Serializable {
               game.getBoard(boardId).getHex(entity.getPosition()).getLevel() +
               getAvailableJumpMP(entity) +
               (type == MoveStepType.DFA ? 1 : 0)))) {
+            return false;
+        }
+
+        if (!src.equals(dest) && Game.rulesManager.getRulesTerrain().snowPreventsMovement(entity)
+              && (game.getBoard(boardId).getHex(src).containsTerrain(Terrains.SNOW)
+                    || game.getBoard(boardId).getHex(dest).containsTerrain(Terrains.SNOW))) {
             return false;
         }
 

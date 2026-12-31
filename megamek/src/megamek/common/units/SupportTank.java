@@ -45,6 +45,7 @@ import megamek.common.enums.TechBase;
 import megamek.common.enums.TechRating;
 import megamek.common.equipment.ArmorType;
 import megamek.common.equipment.MiscType;
+import megamek.common.game.Game;
 
 /**
  * This is a support vehicle
@@ -249,7 +250,8 @@ public class SupportTank extends Tank {
                   || (hex.containsTerrain(Terrains.RUBBLE) && !rubblePassable)
                   || hex.containsTerrain(Terrains.MAGMA)
                   || hex.containsTerrain(Terrains.JUNGLE)
-                  || (hex.terrainLevel(Terrains.SNOW) > 1)
+                  || ((hex.terrainLevel(Terrains.SNOW) > 1)
+                        && Game.rulesManager.getRulesTerrain().usesStandardSnowTerrainRules())
                   || (hex.terrainLevel(Terrains.GEYSER) == 2);
             case HOVER -> (hex.terrainLevel(Terrains.WOODS) > 1)
                   || ((hex.terrainLevel(Terrains.WOODS) == 1) && !isMonoCycleOrBicycle())

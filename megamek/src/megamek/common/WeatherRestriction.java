@@ -102,6 +102,7 @@ public record WeatherRestriction(Integer minAtmosphereLevel, Integer maxTemp) {
 
         WeatherRestriction weatherRestrictionHvySnow = new WeatherRestriction(Atmosphere.STANDARD.ordinal(), 30);
         weatherRestrictions.put(Weather.HEAVY_SNOW.ordinal(), weatherRestrictionHvySnow);
+        weatherRestrictions.put(Weather.BLIZZARD.ordinal(), weatherRestrictionHvySnow);
 
         WeatherRestriction weatherRestrictionIceStorm = new WeatherRestriction(Atmosphere.STANDARD.ordinal(), 30);
         weatherRestrictions.put(Weather.ICE_STORM.ordinal(), weatherRestrictionIceStorm);

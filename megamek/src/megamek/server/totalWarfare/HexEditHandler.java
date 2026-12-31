@@ -38,6 +38,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import jakarta.annotation.Nullable;
+import megamek.client.ui.Messages;
 import megamek.common.Hex;
 import megamek.common.Report;
 import megamek.common.board.Coords;
@@ -519,6 +521,7 @@ public class HexEditHandler extends AbstractTWRuleHandler {
      *
      * @return The reason to refuse the edit, or {@code null} when there is none
      */
+    @Nullable
     private String refusalFor(Hex original, Hex edited, Coords coords, int boardId, String gamemasterName) {
         String temperatureRefusal = temperatureRefusal(original, edited);
         if (temperatureRefusal != null) {
@@ -539,14 +542,17 @@ public class HexEditHandler extends AbstractTWRuleHandler {
      *
      * @param original the original hex
      * @param edited the proposed hex
-     * @return the reason for refusal, or null if the edit is compatible
+     * @return the reason for refusal, or {@code null} if the edit is compatible
      */
+    @Nullable
     private String temperatureRefusal(Hex original, Hex edited) {
         int temperature = getGame().getPlanetaryConditions().getTemperature();
         for (int terrainType : new int[] { Terrains.ICE, Terrains.MUD }) {
             if (!original.containsTerrain(terrainType) && edited.containsTerrain(terrainType)
                   && !Game.rulesManager.getRulesTerrain().isTerrainAllowedAtTemperature(terrainType, temperature)) {
-                return Terrains.getName(terrainType) + " is incompatible with temperature " + temperature + " C";
+                String key = (terrainType == Terrains.ICE) ? "HexEditDialog.incompatibleIceTemperature"
+                      : "HexEditDialog.incompatibleMudTemperature";
+                return Messages.getString(key, temperature);
             }
         }
         return null;

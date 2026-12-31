@@ -37,11 +37,69 @@ import java.util.List;
 import megamek.common.Hex;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
+import megamek.common.equipment.WeaponType;
 import megamek.common.planetaryConditions.Weather;
 import megamek.common.units.Entity;
 import megamek.common.units.EntityMovementType;
+import megamek.common.units.Mek;
 
 public abstract class RulesTerrain {
+
+    /**
+     * Determines whether the terrain in a hex permits ordinary weapon ignition.
+     *
+     * @param hex the target hex
+     * @return whether the terrain is flammable
+     */
+    public abstract boolean isFireIgnitable(Hex hex);
+
+    /**
+     * Determines whether an attack that did not deliberately target a hex can ignite it.
+     *
+     * @return whether accidental ignition is allowed
+     */
+    public abstract boolean allowsAccidentalFireIgnition();
+
+    /**
+     * Returns the heat required to ignite a hex, or zero when phase-accumulated ignition is not used.
+     *
+     * @param hex the target hex
+     * @return the heat threshold
+     */
+    public abstract int fireIgnitionHeatThreshold(Hex hex);
+
+    /**
+     * Determines whether the attacks accumulated during a phase ignite a hex.
+     *
+     * @param hex the target hex
+     * @param heat total heat dealt
+     * @param missiles total inferno missiles that hit
+     * @return whether the hex ignites
+     */
+    public abstract boolean fireIgnitionThresholdMet(Hex hex, int heat, int missiles);
+
+    /**
+     * Determines whether deliberate fire attacks accumulate during the phase.
+     *
+     * @return whether phase-accumulated ignition is used
+     */
+    public abstract boolean usesAccumulatedFireIgnition();
+
+    /**
+     * Determines the heat dealt to a hex by a successful ignition attack.
+     *
+     * @param weapon the weapon that struck
+     * @return heat contributed by one weapon hit
+     */
+    public abstract int fireIgnitionWeaponHeat(WeaponType weapon);
+
+    /**
+     * Determines whether the normal fire and smoke spread processing is enabled.
+     *
+     * @param tacOpsFireOption whether the TacOps fire option is enabled
+     * @return whether fire and smoke can spread
+     */
+    public abstract boolean fireAndSmokeSpread(boolean tacOpsFireOption);
 
     /**
      * Finds the eligible first destinations for an avalanche caused by a fall.
@@ -78,6 +136,47 @@ public abstract class RulesTerrain {
      * @param weather the selected weather
      */
     public abstract void applyRainTerrain(Hex hex, Weather weather);
+
+    /**
+     * Applies snowfall-related terrain changes during board creation.
+     *
+     * @param hex the hex to update
+     * @param weather the selected weather
+     */
+    public abstract void applySnowfallTerrain(Hex hex, Weather weather);
+
+    /**
+     * Returns the additional movement cost of snow.
+     *
+     * @param entity the moving unit
+     * @param level the snow terrain level
+     * @return the additional movement points
+     */
+    public abstract int snowMovementCost(Entity entity, int level);
+
+    /**
+     * Determines whether snow prevents a unit from moving into or out of a snow hex.
+     *
+     * @param entity the moving unit
+     * @return whether snow prevents movement
+     */
+    public abstract boolean snowPreventsMovement(Entity entity);
+
+    /**
+     * Determines whether the standard deep-snow restrictions and piloting modifiers apply.
+     *
+     * @return whether to use the standard deep-snow rules
+     */
+    public abstract boolean usesStandardSnowTerrainRules();
+
+    /**
+     * Calculates additional heat dissipation from snow.
+     *
+     * @param mek the Mek ending its movement in the hex
+     * @param endedMovementInSnow whether the Mek ended movement exposed to snow
+     * @return the additional heat dissipated
+     */
+    public abstract int snowHeatDissipation(Mek mek, boolean endedMovementInSnow);
 
     /**
      * Returns the additional movement cost of mud or ice.

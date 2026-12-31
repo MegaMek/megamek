@@ -34,15 +34,27 @@ package megamek.server.totalWarfare;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Vector;
 import java.util.concurrent.TimeUnit;
 
 import megamek.common.GameBoardTestCase;
 import megamek.common.Player;
 import megamek.common.Team;
 import megamek.common.board.Coords;
+import megamek.common.game.Game;
+import megamek.common.planetaryConditions.BlowingSand;
+import megamek.common.planetaryConditions.Wind;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.core.CoreRulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
 import megamek.common.units.Crew;
 import megamek.common.units.CrewType;
 import megamek.common.units.EntityMovementMode;
@@ -118,5 +130,25 @@ class BlowingSandTargetsTest extends GameBoardTestCase {
         List<Integer> targets = gameManager.getAirborneVTOLForSand(team);
 
         assertEquals(List.of(flying.getId()), targets);
+    }
+
+    /** Blowing-sand damage is a Total Warfare effect, not a Core sandstorm effect. */
+    @Test
+    void blowingSandDamageOnlyResolvesInTotalWarfare() {
+        RulesManager previous = Game.rulesManager;
+        try {
+            TWGameManager manager = spy(gameManager);
+            doReturn(new Vector<>()).when(manager).resolveBlowingSandDamage();
+            getGame().getPlanetaryConditions().setBlowingSand(BlowingSand.BLOWING_SAND);
+            getGame().getPlanetaryConditions().setWind(Wind.MOD_GALE);
+            Game.rulesManager = new CoreRulesManager();
+            manager.resolveWeather();
+            verify(manager, never()).resolveBlowingSandDamage();
+            Game.rulesManager = new TWRulesManager();
+            manager.resolveWeather();
+            verify(manager, times(1)).resolveBlowingSandDamage();
+        } finally {
+            Game.rulesManager = previous;
+        }
     }
 }

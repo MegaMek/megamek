@@ -37,15 +37,93 @@ import java.util.List;
 import megamek.common.Hex;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
+import megamek.common.equipment.WeaponType;
+import megamek.common.options.OptionsConstants;
 import megamek.common.planetaryConditions.Weather;
 import megamek.common.rules.RulesTerrain;
-import megamek.common.options.OptionsConstants;
 import megamek.common.units.Entity;
+import megamek.common.units.EntityMovementMode;
 import megamek.common.units.EntityMovementType;
+import megamek.common.units.Mek;
 import megamek.common.units.Terrain;
 import megamek.common.units.Terrains;
 
 public class TWRulesTerrain extends RulesTerrain {
+    /** {@inheritDoc} */
+    @Override
+    public boolean isFireIgnitable(Hex hex) {
+        return hex.isIgnitable();
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean allowsAccidentalFireIgnition() {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int fireIgnitionHeatThreshold(Hex hex) {
+        return 0;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean fireIgnitionThresholdMet(Hex hex, int heat, int missiles) {
+        return false;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean usesAccumulatedFireIgnition() {
+        return false;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int fireIgnitionWeaponHeat(WeaponType weapon) {
+        return 0;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean fireAndSmokeSpread(boolean tacOpsFireOption) {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public void applySnowfallTerrain(Hex hex, Weather weather) {}
+
+    /** {@inheritDoc} */
+    @Override
+    public int snowMovementCost(Entity entity, int level) {
+        EntityMovementMode mode = entity.getMovementMode();
+        if (level == 2) {
+            return mode.isHoverOrWiGE() ? 0 : 1;
+        }
+        return mode.isWheeled() || (entity.isConventionalInfantry()
+              && (mode.isJumpOrLegInfantry() || mode.isMotorizedInfantry())) ? 1 : 0;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean snowPreventsMovement(Entity entity) {
+        return false;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean usesStandardSnowTerrainRules() {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int snowHeatDissipation(Mek mek, boolean endedMovementInSnow) {
+        return 0;
+    }
+
 
     /** {@inheritDoc} */
     @Override
@@ -176,7 +254,7 @@ public class TWRulesTerrain extends RulesTerrain {
             }
         }
     }
-    
+
     /**
      * Do we change the road elevation cost? No
      *

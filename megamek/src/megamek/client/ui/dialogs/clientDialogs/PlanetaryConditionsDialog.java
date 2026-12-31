@@ -167,6 +167,9 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
     private boolean userResponse;
 
     private void setupDialog() {
+        if (Game.rulesManager.getRulesEnvironment().usesStandardWindRules()) {
+            comWeather.removeItem(Weather.BLIZZARD);
+        }
         JPanel mainPanel = new JPanel();
         add(mainPanel, BorderLayout.CENTER);
         add(buttonPanel(), BorderLayout.PAGE_END);
@@ -388,6 +391,10 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
         // The following temperature checks are not exactly what the rules demand, but see the comment above.
         boolean standardSnowTemperatures = Game.rulesManager.getRulesEnvironment()
               .usesStandardSnowTemperatureRestrictions();
+        if (!Game.rulesManager.getRulesEnvironment().weatherAllowedAtTemperature(weather, temp)) {
+            tempTip.append(Messages.getString("PlanetaryConditionsDialog.invalid.coreWeatherTemperature"));
+            weatherTip.append(Messages.getString("PlanetaryConditionsDialog.invalid.coreWeatherTemperature"));
+        }
         if (weather.isLightSnowOrSleetOrLightHailOrHeavyHail() && (temp > -40)
               && (standardSnowTemperatures || !weather.isLightSnow())) {
             tempTip.append(Messages.getString("PlanetaryConditionsDialog.invalid.lightSnowTemp"));
@@ -502,6 +509,11 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
     /** Sets the temperature to at most -40, -50 or -60 for snow conditions. */
     private void adaptTemperature() {
         Weather weather = comWeather.getItemAt(comWeather.getSelectedIndex());
+        if ((weather.isLightSnow() || weather.isModerateSnow() || weather.isSnowFlurries()
+              || weather.isHeavySnow() || weather.isBlizzard())
+              && !Game.rulesManager.getRulesEnvironment().usesStandardSnowTemperatureRestrictions()) {
+            return;
+        }
         int maxTemp = switch (weather) {
             case LIGHT_SNOW, SLEET, LIGHT_HAIL, HEAVY_HAIL -> -40;
             case HEAVY_SNOW, MOD_SNOW, SNOW_FLURRIES -> -50;
@@ -567,6 +579,9 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
                 if (e.getSource() == comWeather) {
                     adaptToWeatherAtmosphere();
                     adaptTemperature();
+                    if (comWeather.getSelectedItem() == Weather.BLIZZARD) {
+                        setMinimumWind();
+                    }
                 }
                 if (e.getSource() == chkShiftWindStr) {
                     refreshWindShift();

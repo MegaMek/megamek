@@ -41,6 +41,39 @@ import megamek.common.units.Targetable;
 
 public abstract class RulesEnvironment {
     /**
+     * Determines whether the standard weather-specific modifiers apply to the selected weather.
+     *
+     * @param weather the selected weather
+     * @return whether the standard modifiers apply
+     */
+    public abstract boolean usesStandardWeatherRules(Weather weather);
+
+    /**
+     * Determines whether the current conditions represent a blizzard.
+     *
+     * @param conditions the planetary conditions
+     * @return whether the conditions represent a blizzard
+     */
+    public abstract boolean isBlizzard(PlanetaryConditions conditions);
+
+    /**
+     * Determines whether the selected weather disables normal fire creation.
+     *
+     * @param weather the selected weather
+     * @return whether ordinary fire creation is disabled
+     */
+    public abstract boolean weatherDisablesFire(Weather weather);
+
+    /**
+     * Determines whether the selected weather is compatible with the temperature.
+     *
+     * @param weather the selected weather
+     * @param temperature the temperature in degrees Celsius
+     * @return whether the combination is permitted
+     */
+    public abstract boolean weatherAllowedAtTemperature(Weather weather, int temperature);
+
+    /**
      * Determines whether the existing light and searchlight rules are in force.
      *
      * @param coreLightOption whether the Core light override is enabled
@@ -57,7 +90,51 @@ public abstract class RulesEnvironment {
     public abstract boolean usesStandardFogRules();
 
     /**
-     * Calculates the low-visibility modifier caused by fog for a ranged attack.
+     * Determines whether the existing blowing-sand effects apply.
+     *
+     * @return whether to use the standard blowing-sand effects
+     */
+    public abstract boolean usesStandardBlowingSandRules();
+
+    /**
+     * Determines whether the existing wind combat and specialist modifiers apply.
+     *
+     * @return whether to use the standard wind modifiers
+     */
+    public abstract boolean usesStandardWindRules();
+
+    /**
+     * Calculates the wind modifier to a piloting check.
+     *
+     * @param conditions the planetary conditions
+     * @param entity the affected unit
+     *
+     * @return the wind piloting modifier
+     */
+    public abstract int windPilotingModifier(PlanetaryConditions conditions, Entity entity);
+
+    /**
+     * Determines whether a Mek jumping without a DFA must make a wind landing check.
+     *
+     * @param conditions the planetary conditions
+     * @param entity the jumping unit
+     *
+     * @return whether a wind landing check is required
+     */
+    public abstract boolean requiresWindJumpCheck(PlanetaryConditions conditions, Entity entity);
+
+    /**
+     * Determines the additional fall levels for a failed wind landing or DFA.
+     *
+     * @param conditions the planetary conditions
+     * @param entity the falling unit
+     *
+     * @return the additional fall levels
+     */
+    public abstract int windJumpFallLevels(PlanetaryConditions conditions, Entity entity);
+
+    /**
+     * Calculates the low-visibility modifier for a ranged attack.
      *
      * @param conditions the planetary conditions
      * @param attacker the attacking unit
@@ -65,7 +142,7 @@ public abstract class RulesEnvironment {
      *
      * @return the low-visibility target-number modifier
      */
-    public abstract int fogLowVisibilityModifier(PlanetaryConditions conditions, Entity attacker, Targetable target);
+    public abstract int lowVisibilityModifier(PlanetaryConditions conditions, Entity attacker, Targetable target);
 
     /**
      * Calculates the additional wind movement cost for entering a hex.

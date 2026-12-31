@@ -34,6 +34,10 @@
 
 package megamek.client.ui;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.ListIterator;
+
 import jakarta.annotation.Nullable;
 import megamek.client.Client;
 import megamek.common.Hex;
@@ -54,10 +58,6 @@ import megamek.common.units.*;
 import megamek.common.weapons.TeleMissile;
 import megamek.logging.MMLogger;
 import megamek.server.totalWarfare.TWGameManager;
-
-import java.util.ArrayList;
-import java.util.List;
-import java.util.ListIterator;
 
 
 public class SharedUtility {
@@ -628,6 +628,11 @@ public class SharedUtility {
 
         // but the danger isn't over yet! landing from a jump can be risky!
         if ((overallMoveType == EntityMovementType.MOVE_JUMP) && !entity.isMakingDfa()) {
+            if (!md.contains(MoveStepType.DFA)) {
+                rollTarget = entity.checkLandingInWind(overallMoveType);
+                entity.addIcePilotingModifierIfNeeded(rollTarget, game.getBoard(curBoardId).getHex(curPos), curElevation);
+                checkNag(rollTarget, nagReport, psrList);
+            }
             // check for damaged critical slots
             for (PilotingRollData landingRoll : entity.checkLandingWithDamage(overallMoveType)) {
                 entity.addIcePilotingModifierIfNeeded(landingRoll, game.getBoard(curBoardId).getHex(curPos), curElevation);

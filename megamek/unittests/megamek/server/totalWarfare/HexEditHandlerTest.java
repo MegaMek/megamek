@@ -44,6 +44,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import java.util.Arrays;
 import java.util.List;
 
+import megamek.client.ui.Messages;
 import megamek.common.Hex;
 import megamek.common.Player;
 import megamek.common.board.Board;
@@ -78,11 +79,13 @@ class HexEditHandlerTest {
         try {
             Game.rulesManager = new CoreRulesManager();
             game.getPlanetaryConditions().setTemperature(6);
-            assertNotNull(hexEditHandler.setTerrain(WATER_HEX, board.getBoardId(), Terrains.ICE, 1, GAMEMASTER));
+            assertEquals(Messages.getString("HexEditDialog.incompatibleIceTemperature", 6),
+                  hexEditHandler.setTerrain(WATER_HEX, board.getBoardId(), Terrains.ICE, 1, GAMEMASTER));
             assertFalse(board.getHex(WATER_HEX).containsTerrain(Terrains.ICE));
 
             game.getPlanetaryConditions().setTemperature(-11);
-            assertNotNull(hexEditHandler.setTerrain(BARE_HEX, board.getBoardId(), Terrains.MUD, 1, GAMEMASTER));
+            assertEquals(Messages.getString("HexEditDialog.incompatibleMudTemperature", -11),
+                  hexEditHandler.setTerrain(BARE_HEX, board.getBoardId(), Terrains.MUD, 1, GAMEMASTER));
             assertFalse(board.getHex(BARE_HEX).containsTerrain(Terrains.MUD));
 
             Game.rulesManager = new TWRulesManager();

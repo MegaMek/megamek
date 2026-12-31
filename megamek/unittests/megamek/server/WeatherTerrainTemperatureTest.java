@@ -95,5 +95,26 @@ class WeatherTerrainTemperatureTest {
         } finally {
             Game.rulesManager = originalRules;
         }
+
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, HEAVY_SNOW, true", "true, BLIZZARD, true", "true, MOD_SNOW, false",
+          "false, HEAVY_SNOW, false"})
+    void snowfallWeatherChangesApplyAtEndPhase(boolean core, Weather weather, boolean expected) {
+        RulesManager previous = Game.rulesManager;
+        try {
+            TWGameManager manager = mock(TWGameManager.class);
+            when(manager.getGame()).thenReturn(new Game());
+            when(manager.getHexUpdateSet()).thenReturn(new HashSet<>());
+            Game.rulesManager = core ? new CoreRulesManager() : new TWRulesManager();
+            Board board = Board.createEmptyBoard(1, 1);
+            manager.getGame().setBoard(board);
+            manager.getGame().getPlanetaryConditions().setWeather(weather);
+            new WeatherProcessor(manager).doEndPhaseChanges(new Vector<>());
+            assertEquals(expected, board.getHex(0, 0).containsTerrain(Terrains.SNOW));
+        } finally {
+            Game.rulesManager = previous;
+        }
     }
 }

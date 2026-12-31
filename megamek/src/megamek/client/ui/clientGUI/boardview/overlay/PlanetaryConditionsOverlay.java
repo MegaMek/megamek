@@ -42,7 +42,9 @@ import megamek.client.ui.Messages;
 import megamek.client.ui.clientGUI.GUIPreferences;
 import megamek.client.ui.clientGUI.boardview.BoardView;
 import megamek.client.ui.util.KeyCommandBind;
+import megamek.common.game.Game;
 import megamek.common.planetaryConditions.PlanetaryConditions;
+import megamek.common.planetaryConditions.Weather;
 import megamek.common.preference.PreferenceChangeEvent;
 
 /**
@@ -157,6 +159,10 @@ public class PlanetaryConditionsOverlay extends AbstractBoardViewOverlay {
                 tmpStr = tmpStr + (showValue ? conditions.getWeather().toString() + "  " : "");
                 tmpStr = tmpStr + (showIndicator ? conditions.getWeather().getIndicator() : "");
                 result.add(tmpStr);
+                if (!conditions.getWeather().isBlizzard()
+                      && Game.rulesManager.getRulesEnvironment().isBlizzard(conditions)) {
+                    result.add(Weather.BLIZZARD.toString());
+                }
             }
 
             if (showDefaultConditions || !conditions.getWind().isCalm()) {

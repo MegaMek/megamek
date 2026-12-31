@@ -340,6 +340,9 @@ public class PlanetaryConditions implements Serializable {
      * to-hit penalty for weather
      */
     public int getWeatherHitPenalty(Entity en) {
+        if (!Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(getWeather())) {
+            return 0;
+        }
         if (getWeather().isLightRainOrLightSnow() && en.isConventionalInfantry()) {
             return 1;
         } else if (getWeather().isModerateRainOrHeavyRainOrGustingRainOrModerateSnowOrSnowFlurriesOrHeavySnowOrSleetOrLightningStorm()) {
@@ -355,6 +358,9 @@ public class PlanetaryConditions implements Serializable {
      * piloting penalty for weather
      */
     public int getWeatherPilotPenalty() {
+        if (!Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(getWeather())) {
+            return 0;
+        }
         if (getWeather().isHeavyRainOrGustingRainOrHeavySnow()) {
             return 1;
         } else if (getWeather().isDownpour()) {
@@ -432,14 +438,18 @@ public class PlanetaryConditions implements Serializable {
                     if (wind.isStrongerThan(windMin)) {
                         wind = wind.lowerWind();
                         doSleetCheck();
-                        doSandStormCheck();
+                        if (Game.rulesManager.getRulesEnvironment().usesStandardBlowingSandRules()) {
+                            doSandStormCheck();
+                        }
                     }
                     break;
                 case 6: // stronger
                     if (wind.isWeakerThan(windMax)) {
                         wind = wind.raiseWind();
                         doSleetCheck();
-                        doSandStormCheck();
+                        if (Game.rulesManager.getRulesEnvironment().usesStandardBlowingSandRules()) {
+                            doSandStormCheck();
+                        }
                     }
                     break;
             }
@@ -465,19 +475,22 @@ public class PlanetaryConditions implements Serializable {
             mod += 1;
         }
 
-        if (getWeather().isHeavyRainOrGustingRainOrDownpourOrLightSnowOrModerateSnowOrSnowFlurries()) {
+        if (Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(getWeather())
+              && getWeather().isHeavyRainOrGustingRainOrDownpourOrLightSnowOrModerateSnowOrSnowFlurries()) {
             mod += 2;
         }
 
-        if (getWeather().isHeavySnowOrLightHailOrHeaveHail()) {
+        if (Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(getWeather())
+              && getWeather().isHeavySnowOrLightHailOrHeaveHail()) {
             mod += 3;
         }
 
-        if (getWind().isLightGaleOrModerateGale()) {
+        if (Game.rulesManager.getRulesEnvironment().usesStandardWindRules() && getWind().isLightGaleOrModerateGale()) {
             mod += 2;
         }
 
-        if (getWind().isStrongGaleOrStorm() || getWeather().isIceStorm()) {
+        if ((Game.rulesManager.getRulesEnvironment().usesStandardWindRules() && getWind().isStrongGaleOrStorm())
+              || getWeather().isIceStorm()) {
             mod += 4;
         }
 
@@ -498,6 +511,9 @@ public class PlanetaryConditions implements Serializable {
      * Do a roll for these weather conditions putting out fire return boolean
      */
     public boolean putOutFire() {
+        if (!Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(getWeather())) {
+            return false;
+        }
         int roll = Compute.d6(2);
         roll = switch (weather) {
             case LIGHT_HAIL, LIGHT_RAIN, LIGHT_SNOW -> roll + 1;
@@ -564,33 +580,35 @@ public class PlanetaryConditions implements Serializable {
         // weather mods are calculated based on conditional effects ie extreme temperatures, wind
 
         // wind mods
-        switch (wind) {
-            case LIGHT_GALE:
-                if (!(en instanceof BattleArmor) && en.getMovementMode().isJumpOrLegInfantry()) {
-                    mod -= 1;
-                }
-                break;
-            case MOD_GALE:
-                if (en.isConventionalInfantry()) {
-                    mod -= 1;
-                }
-                break;
-            case STRONG_GALE:
-            case STORM:
-                if (en instanceof BattleArmor) {
-                    mod -= 1;
-                } else if (en instanceof Infantry) {
-                    mod -= 2;
-                }
-                break;
-            case TORNADO_F1_TO_F3:
-                if (en.isAirborne()) {
-                    mod -= 1;
-                } else {
-                    mod -= 2;
-                }
-                break;
-            default:
+        if (Game.rulesManager.getRulesEnvironment().usesStandardWindRules()) {
+            switch (wind) {
+                case LIGHT_GALE:
+                    if (!(en instanceof BattleArmor) && en.getMovementMode().isJumpOrLegInfantry()) {
+                        mod -= 1;
+                    }
+                    break;
+                case MOD_GALE:
+                    if (en.isConventionalInfantry()) {
+                        mod -= 1;
+                    }
+                    break;
+                case STRONG_GALE:
+                case STORM:
+                    if (en instanceof BattleArmor) {
+                        mod -= 1;
+                    } else if (en instanceof Infantry) {
+                        mod -= 2;
+                    }
+                    break;
+                case TORNADO_F1_TO_F3:
+                    if (en.isAirborne()) {
+                        mod -= 1;
+                    } else {
+                        mod -= 2;
+                    }
+                    break;
+                default:
+            }
         }
 
         // atmospheric pressure mods
@@ -931,8 +949,9 @@ public class PlanetaryConditions implements Serializable {
             } else {
                 otherRange = 2;
             }
-        } else if (isBlowingSandActive() ||
-              getWeather().isGustingRainOrDownpourOrHeavySnowOrIceStormOrSleetOrHeavyHail()) {
+        } else if ((Game.rulesManager.getRulesEnvironment().usesStandardBlowingSandRules() && isBlowingSandActive()) ||
+              (Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(getWeather())
+                    && getWeather().isGustingRainOrDownpourOrHeavySnowOrIceStormOrSleetOrHeavyHail())) {
             if (isMekOrVee || isLowAltitudeAero) {
                 otherRange = 10;
             } else if (isAero) {
@@ -1048,15 +1067,24 @@ public class PlanetaryConditions implements Serializable {
         return terrainAffected;
     }
 
-    public boolean isRecklessConditions() {
+    /**
+     * Determines whether fog or light permits reckless movement under the active rules.
+     *
+     * @param game the game providing the Core light override
+     *
+     * @return whether the conditions permit reckless movement
+     */
+    public boolean isRecklessConditions(Game game) {
         return (Game.rulesManager.getRulesEnvironment().usesStandardFogRules() && !getFog().isFogNone())
-              || getLight().isFullMoonOrGlareOrMoonlessOrSolarFlareOrPitchBack();
+              || (Game.rulesManager.getRulesEnvironment()
+                    .usesStandardLightRules(game.getOptions().booleanOption(OptionsConstants.RULES_CORE_LIGHT))
+                    && getLight().isFullMoonOrGlareOrMoonlessOrSolarFlareOrPitchBack());
     }
 
     public static int setTempFromWeather(Weather weather, int temperature) {
         return switch (weather) {
             case SLEET, LIGHT_SNOW, LIGHT_HAIL, HEAVY_HAIL -> -40;
-            case MOD_SNOW, SNOW_FLURRIES, HEAVY_SNOW -> -50;
+            case MOD_SNOW, SNOW_FLURRIES, HEAVY_SNOW, BLIZZARD -> -50;
             case ICE_STORM -> -60;
             default -> temperature;
         };
@@ -1070,6 +1098,7 @@ public class PlanetaryConditions implements Serializable {
         return switch (weather) {
             case ICE_STORM, SNOW_FLURRIES, LIGHTNING_STORM -> Wind.MOD_GALE;
             case GUSTING_RAIN -> Wind.STRONG_GALE;
+            case BLIZZARD -> wind.isWeakerThan(Wind.MOD_GALE) ? Wind.MOD_GALE : wind;
             default -> wind;
         };
     }

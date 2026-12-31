@@ -24,8 +24,9 @@ import java.util.List;
 import megamek.client.ui.SharedUtility;
 import megamek.common.GameBoardTestCase;
 import megamek.common.Hex;
-import megamek.common.battlefieldSupport.BattlefieldSupportAsset;
+import megamek.common.Messages;
 import megamek.common.battlefieldSupport.BFSSpecial;
+import megamek.common.battlefieldSupport.BattlefieldSupportAsset;
 import megamek.common.enums.MoveStepType;
 import megamek.common.game.Game;
 import megamek.common.rolls.PilotingRollData;
@@ -163,7 +164,7 @@ class IceMudRulesTest extends GameBoardTestCase {
         assertEquals(EntityMovementType.MOVE_RUN, path.getLastStep().getMovementType(true));
         assertTrue(path.getLastStep().isDanger());
         assertTrue(SharedUtility.getPSRList(path).stream()
-              .anyMatch(roll -> roll.getDesc().contains("running turn in mud")));
+              .anyMatch(roll -> roll.getDesc().contains(Messages.getString("PilotingRoll.runningTurnInMud"))));
     }
 
     /** The ice modifier is applied only once to a Core Mek's piloting roll. */

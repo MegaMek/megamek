@@ -19,37 +19,38 @@
 package megamek.common.rules;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.doNothing;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
-import static org.mockito.ArgumentMatchers.any;
 
-import megamek.common.planetaryConditions.PlanetaryConditions;
-import megamek.common.planetaryConditions.Light;
-import megamek.common.planetaryConditions.Fog;
-import megamek.common.planetaryConditions.Weather;
-import megamek.common.planetaryConditions.Wind;
-import megamek.common.battlefieldSupport.BFSAssetType;
-import megamek.common.battlefieldSupport.BattlefieldSupportAsset;
 import megamek.common.ToHitData;
 import megamek.common.actions.compute.ComputeEnvironmentalToHitMods;
+import megamek.common.battlefieldSupport.BFSAssetType;
+import megamek.common.battlefieldSupport.BattlefieldSupportAsset;
 import megamek.common.board.Coords;
 import megamek.common.equipment.WeaponType;
 import megamek.common.game.Game;
 import megamek.common.options.OptionsConstants;
+import megamek.common.planetaryConditions.BlowingSand;
+import megamek.common.planetaryConditions.Fog;
+import megamek.common.planetaryConditions.Light;
+import megamek.common.planetaryConditions.PlanetaryConditions;
+import megamek.common.planetaryConditions.Weather;
+import megamek.common.planetaryConditions.Wind;
+import megamek.common.rolls.PilotingRollData;
+import megamek.common.rolls.TargetRoll;
 import megamek.common.rules.core.CoreRulesEnvironment;
 import megamek.common.rules.core.CoreRulesManager;
 import megamek.common.rules.totalwarfare.TWRulesEnvironment;
 import megamek.common.rules.totalwarfare.TWRulesManager;
-import megamek.common.rolls.PilotingRollData;
-import megamek.common.rolls.TargetRoll;
 import megamek.common.units.BipedMek;
 import megamek.common.units.Entity;
 import megamek.common.units.EntityMovementMode;
@@ -188,10 +189,10 @@ class RulesEnvironmentTest {
             game.getPlanetaryConditions().setFog(fog);
             Game.rulesManager = new CoreRulesManager();
             assertEquals(60, game.getPlanetaryConditions().getVisualRange(mek, false));
-            assertFalse(game.getPlanetaryConditions().isRecklessConditions());
+            assertFalse(game.getPlanetaryConditions().isRecklessConditions(game));
             Game.rulesManager = new TWRulesManager();
             assertEquals(totalWarfareRange, game.getPlanetaryConditions().getVisualRange(mek, false));
-            assertTrue(game.getPlanetaryConditions().isRecklessConditions());
+            assertTrue(game.getPlanetaryConditions().isRecklessConditions(game));
         } finally {
             Game.rulesManager = previous;
         }
@@ -240,12 +241,132 @@ class RulesEnvironmentTest {
         when(target.getPosition()).thenReturn(new Coords(0, 3));
         when(attacker.hasBAP()).thenReturn(true);
         when(attacker.getBAPRange()).thenReturn(4);
-        assertEquals(0, core.fogLowVisibilityModifier(conditions, attacker, target));
+        assertEquals(0, core.lowVisibilityModifier(conditions, attacker, target));
         when(attacker.getBAPRange()).thenReturn(2);
-        assertEquals(1, core.fogLowVisibilityModifier(conditions, attacker, target));
+        assertEquals(1, core.lowVisibilityModifier(conditions, attacker, target));
         when(attacker.getBAPRange()).thenReturn(4);
         when(attacker.hasBAP()).thenReturn(false);
-        assertEquals(1, core.fogLowVisibilityModifier(conditions, attacker, target));
+        assertEquals(1, core.lowVisibilityModifier(conditions, attacker, target));
+    }
+
+    /**
+     * Sandstorms use one Core low-visibility modifier instead of the standard energy-weapon sand penalty.
+     *
+     * @param core whether to use Core rules
+     * @param energy whether the attack uses an energy weapon
+     * @param fog whether fog is also present
+     * @param expected the ranged attack modifier
+     */
+    @ParameterizedTest
+    @CsvSource({"true, false, false, 1", "true, true, false, 1", "true, true, true, 1",
+          "false, false, false, 0", "false, true, false, 1", "false, true, true, 2"})
+    void sandstormRangedModifiersFollowRuleset(boolean core, boolean energy, boolean fog, int expected) {
+        RulesManager previous = Game.rulesManager;
+        try {
+            Game.rulesManager = core ? new CoreRulesManager() : new TWRulesManager();
+            Game game = new Game();
+            PlanetaryConditions conditions = game.getPlanetaryConditions();
+            conditions.setBlowingSand(BlowingSand.BLOWING_SAND);
+            conditions.setWind(Wind.MOD_GALE);
+            if (fog) {
+                conditions.setFog(Fog.FOG_HEAVY);
+            }
+            Mek attacker = mock(Mek.class);
+            WeaponType weapon = mock(WeaponType.class);
+            when(weapon.hasFlag(WeaponType.F_ENERGY)).thenReturn(energy);
+            ToHitData result = ComputeEnvironmentalToHitMods.compileEnvironmentalToHitMods(game, attacker,
+                  mock(Entity.class), weapon, null, new ToHitData(0, "base"), true);
+            assertEquals(expected, result.getValue());
+        } finally {
+            Game.rulesManager = previous;
+        }
+    }
+
+    /** Core sand uses the existing low-visibility probe and spaceborne exclusions. */
+    @Test
+    void sandstormLowVisibilityUsesProbeAndSpaceborneExclusions() {
+        RulesEnvironment core = new CoreRulesEnvironment();
+        PlanetaryConditions conditions = new PlanetaryConditions();
+        conditions.setBlowingSand(BlowingSand.BLOWING_SAND);
+        Mek attacker = mock(Mek.class);
+        Entity target = mock(Entity.class);
+        when(attacker.getPosition()).thenReturn(new Coords(0, 0));
+        when(target.getPosition()).thenReturn(new Coords(0, 3));
+        when(attacker.hasBAP()).thenReturn(true);
+        when(attacker.getBAPRange()).thenReturn(4);
+        assertEquals(0, core.lowVisibilityModifier(conditions, attacker, target));
+        when(attacker.getBAPRange()).thenReturn(2);
+        assertEquals(1, core.lowVisibilityModifier(conditions, attacker, target));
+        when(attacker.isSpaceborne()).thenReturn(true);
+        assertEquals(0, core.lowVisibilityModifier(conditions, attacker, target));
+    }
+
+    /** Core sand does not reduce visual range; Total Warfare retains its standard range limit. */
+    @Test
+    void sandstormVisibilityDependsOnRuleset() {
+        RulesManager previous = Game.rulesManager;
+        try {
+            Game game = new Game();
+            PlanetaryConditions conditions = game.getPlanetaryConditions();
+            conditions.setBlowingSand(BlowingSand.BLOWING_SAND);
+            conditions.setWind(Wind.MOD_GALE);
+            Mek mek = mock(Mek.class);
+            when(mek.getGame()).thenReturn(game);
+            Game.rulesManager = new CoreRulesManager();
+            assertEquals(60, conditions.getVisualRange(mek, false));
+            Game.rulesManager = new TWRulesManager();
+            assertEquals(10, conditions.getVisualRange(mek, false));
+        } finally {
+            Game.rulesManager = previous;
+        }
+    }
+
+    /** A selected Core sandstorm applies its Wind movement cost even before wind is normalized. */
+    @Test
+    void coreSandstormTriggersWindMovementCost() {
+        PlanetaryConditions conditions = new PlanetaryConditions();
+        conditions.setBlowingSand(BlowingSand.BLOWING_SAND);
+        conditions.setWind(Wind.CALM);
+        assertEquals(1, new CoreRulesEnvironment().windMovementCost(conditions, new Tank(), EntityMovementMode.HOVER));
+        assertEquals(0, new TWRulesEnvironment().windMovementCost(conditions, new Tank(), EntityMovementMode.HOVER));
+    }
+
+    /** A sandstorm applies the Core Wind piloting modifier to Meks outside buildings. */
+    @Test
+    void coreSandstormAppliesWindPilotingModifier() {
+        PlanetaryConditions conditions = new PlanetaryConditions();
+        conditions.setBlowingSand(BlowingSand.BLOWING_SAND);
+        Mek mek = mock(Mek.class);
+        assertEquals(1, new CoreRulesEnvironment().windPilotingModifier(conditions, mek));
+        when(mek.isInBuilding()).thenReturn(true);
+        assertEquals(0, new CoreRulesEnvironment().windPilotingModifier(conditions, mek));
+        assertEquals(0, new CoreRulesEnvironment().windPilotingModifier(conditions, new Tank()));
+        conditions.setBlowingSand(BlowingSand.BLOWING_SAND_NONE);
+        when(mek.isInBuilding()).thenReturn(false);
+        assertEquals(0, new CoreRulesEnvironment().windPilotingModifier(conditions, mek));
+    }
+
+    /** Core Wind adds no separate missile penalty on top of sandstorm low visibility. */
+    @Test
+    void coreSandstormDoesNotAddStandardWindMissilePenalty() {
+        RulesManager previous = Game.rulesManager;
+        try {
+            Game game = new Game();
+            game.getPlanetaryConditions().setBlowingSand(BlowingSand.BLOWING_SAND);
+            game.getPlanetaryConditions().setWind(Wind.MOD_GALE);
+            WeaponType missile = mock(WeaponType.class);
+            when(missile.hasFlag(WeaponType.F_MISSILE)).thenReturn(true);
+            Mek attacker = mock(Mek.class);
+            Entity target = mock(Entity.class);
+            Game.rulesManager = new CoreRulesManager();
+            assertEquals(1, ComputeEnvironmentalToHitMods.compileEnvironmentalToHitMods(game, attacker, target,
+                  missile, null, new ToHitData(0, "base"), true).getValue());
+            Game.rulesManager = new TWRulesManager();
+            assertEquals(1, ComputeEnvironmentalToHitMods.compileEnvironmentalToHitMods(game, attacker, target,
+                  missile, null, new ToHitData(0, "base"), true).getValue());
+        } finally {
+            Game.rulesManager = previous;
+        }
     }
 
     /** Core Wind applies to vehicles and vehicle Assets, not other units with similar movement modes. */

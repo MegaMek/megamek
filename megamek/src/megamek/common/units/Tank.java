@@ -409,7 +409,8 @@ public class Tank extends Entity implements Fortifiable, RubbleClearer {
             int weatherMod = conditions.getMovementMods(this);
             mp = Math.max(mp + weatherMod, 0);
 
-            if (getCrew().getOptions()
+            if (Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(conditions.getWeather())
+                  && getCrew().getOptions()
                   .stringOption(OptionsConstants.MISC_ENV_SPECIALIST)
                   .equals(Crew.ENVIRONMENT_SPECIALIST_SNOW)) {
                 if (conditions.getWeather().isIceStorm()) {
@@ -865,7 +866,8 @@ public class Tank extends Entity implements Fortifiable, RubbleClearer {
                           !hex.containsTerrain(Terrains.ICE) &&
                           !(hasFlotationHull || sealed || isAmphibious)) ||
                           hex.containsTerrain(Terrains.MAGMA) ||
-                          ((hex.terrainLevel(Terrains.SNOW) > 1) && !hexHasRoad) ||
+                          ((hex.terrainLevel(Terrains.SNOW) > 1) && !hexHasRoad
+                                && Game.rulesManager.getRulesTerrain().usesStandardSnowTerrainRules()) ||
                           (hex.terrainLevel(Terrains.GEYSER) == 2);
                 }
 
@@ -878,7 +880,8 @@ public class Tank extends Entity implements Fortifiable, RubbleClearer {
                           (hex.containsTerrain(Terrains.RUBBLE) && !hexHasRoad && !rubblePassable) ||
                           hex.containsTerrain(Terrains.MAGMA) ||
                           (hex.containsTerrain(Terrains.JUNGLE) && !hexHasRoad) ||
-                          ((hex.terrainLevel(Terrains.SNOW) > 1) && !hexHasRoad) ||
+                          ((hex.terrainLevel(Terrains.SNOW) > 1) && !hexHasRoad
+                                && Game.rulesManager.getRulesTerrain().usesStandardSnowTerrainRules()) ||
                           (hex.terrainLevel(Terrains.GEYSER) == 2);
                 } else {
                     return (hex.containsTerrain(Terrains.WOODS) && !hexHasRoad) ||

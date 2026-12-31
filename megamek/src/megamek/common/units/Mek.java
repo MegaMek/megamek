@@ -215,6 +215,8 @@ public abstract class Mek extends Entity implements Fortifiable, RubbleClearer, 
 
     private static final String ADV_FCS_MTF = " (Adv. FCS)";
 
+    private Boolean endedMovementInSnow;
+
     public static final String[] COCKPIT_STRING = { "Standard Cockpit", "Small Cockpit", "Command Console",
                                                     "Torso-Mounted Cockpit", "Dual Cockpit", "Industrial Cockpit",
                                                     "Primitive Cockpit", "Primitive Industrial Cockpit",
@@ -1159,6 +1161,7 @@ public abstract class Mek extends Entity implements Fortifiable, RubbleClearer, 
      */
     @Override
     public void newRound(int roundNumber) {
+        endedMovementInSnow = null;
         // Walk through the Mek's miscellaneous equipment before
         // we apply our parent class' newRound() functionality
         // because Mek Stealth is set by the Entity#newRound() method.
@@ -2428,7 +2431,27 @@ public abstract class Mek extends Entity implements Fortifiable, RubbleClearer, 
 
     @Override
     public int getHeatCapacityWithWater() {
-        return getHeatCapacity(true, false) + Math.min(sinksUnderwater(), 6);
+        return getHeatCapacity(true, false) + Math.min(sinksUnderwater(), 6) + getSnowHeatDissipation();
+    }
+
+    /** Records whether the Mek ended its movement exposed to snow. */
+    public void recordSnowAtMovementEnd() {
+        endedMovementInSnow = isExposedToSnow();
+    }
+
+    /** Returns the additional heat dissipation provided by snow at the end of movement. */
+    public int getSnowHeatDissipation() {
+        boolean inSnow = (endedMovementInSnow == null) ? isExposedToSnow() : endedMovementInSnow;
+        return Game.rulesManager.getRulesTerrain().snowHeatDissipation(this, inSnow);
+    }
+
+    /** Returns whether the Mek is currently exposed to snow on its board. */
+    private boolean isExposedToSnow() {
+        if ((game == null) || (getPosition() == null) || isOffBoard()
+              || !game.hasBoardLocation(getPosition(), getBoardId()) || isAirborne() || isInBuilding()) {
+            return false;
+        }
+        return game.getHex(getPosition(), getBoardId()).containsTerrain(Terrains.SNOW);
     }
 
     /**
@@ -5143,7 +5166,8 @@ public abstract class Mek extends Entity implements Fortifiable, RubbleClearer, 
                   || hex.containsTerrain(Terrains.RUBBLE)
                   || hex.containsTerrain(Terrains.MAGMA)
                   || hex.containsTerrain(Terrains.JUNGLE)
-                  || (hex.terrainLevel(Terrains.SNOW) > 1)
+                  || ((hex.terrainLevel(Terrains.SNOW) > 1)
+                        && Game.rulesManager.getRulesTerrain().usesStandardSnowTerrainRules())
                   || (hex.terrainLevel(Terrains.GEYSER) == 2)
                   || ((hex.terrainLevel(Terrains.WATER) > 0)
                   && !hex.containsTerrain(Terrains.ICE)

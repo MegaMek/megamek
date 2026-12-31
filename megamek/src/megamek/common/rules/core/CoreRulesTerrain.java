@@ -36,22 +36,93 @@ import java.util.ArrayList;
 import java.util.List;
 
 import megamek.common.Hex;
+import megamek.common.battlefieldSupport.BFSAssetType;
+import megamek.common.battlefieldSupport.BFSSpecialType;
+import megamek.common.battlefieldSupport.BattlefieldSupportAsset;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
-import megamek.common.battlefieldSupport.BFSAssetType;
-import megamek.common.battlefieldSupport.BattlefieldSupportAsset;
-import megamek.common.battlefieldSupport.BFSSpecialType;
+import megamek.common.equipment.WeaponType;
+import megamek.common.options.OptionsConstants;
 import megamek.common.planetaryConditions.Weather;
 import megamek.common.rules.RulesTerrain;
+import megamek.common.units.Crew;
 import megamek.common.units.Entity;
 import megamek.common.units.EntityMovementMode;
 import megamek.common.units.EntityMovementType;
 import megamek.common.units.Mek;
+import megamek.common.units.QuadVee;
 import megamek.common.units.Tank;
 import megamek.common.units.Terrain;
 import megamek.common.units.Terrains;
+import megamek.common.weapons.handlers.plasma.PlasmaRifleHandler;
 
 public class CoreRulesTerrain extends RulesTerrain {
+    /** {@inheritDoc} Core Rules p. 123 (Flammable Hexes). */
+    @Override
+    public boolean isFireIgnitable(Hex hex) {
+        if (hex.containsTerrain(Terrains.BUILDING)) {
+            return true;
+        }
+        return hex.containsAnyTerrainOf(Terrains.WOODS, Terrains.JUNGLE, Terrains.FOLIAGE_ELEV)
+              && !hex.containsAnyTerrainOf(Terrains.ICE, Terrains.MUD, Terrains.SNOW, Terrains.SWAMP);
+    }
+
+    /** {@inheritDoc} Core Rules p. 123 (Starting a Fire). */
+    @Override
+    public boolean allowsAccidentalFireIgnition() {
+        return false;
+    }
+
+    /** {@inheritDoc} Core Rules pp. 123 and 136 (Starting a Fire). */
+    @Override
+    public int fireIgnitionHeatThreshold(Hex hex) {
+        if (!isFireIgnitable(hex)) {
+            return 0;
+        }
+        if (hex.containsTerrain(Terrains.BUILDING)) {
+            int buildingType = hex.terrainLevel(Terrains.BUILDING);
+            int height = hex.terrainLevel(Terrains.BLDG_ELEV);
+            return ((buildingType >= 1) && (buildingType <= 4) && (height > 0)) ? buildingType * height : 0;
+        }
+        return 4;
+    }
+
+    /** {@inheritDoc} Core Rules pp. 123 and 136 (Starting a Fire). */
+    @Override
+    public boolean fireIgnitionThresholdMet(Hex hex, int heat, int missiles) {
+        int threshold = fireIgnitionHeatThreshold(hex);
+        return (threshold > 0) && (hex.containsTerrain(Terrains.BUILDING)
+              ? heat + (2 * missiles) >= threshold : (heat >= threshold) || (missiles >= 4));
+    }
+
+    /** {@inheritDoc} Core Rules p. 123 (Starting a Fire). */
+    @Override
+    public boolean usesAccumulatedFireIgnition() {
+        return true;
+    }
+
+    /** {@inheritDoc} Core Rules pp. 123, 184 and 189 (Starting a Fire). */
+    @Override
+    public int fireIgnitionWeaponHeat(WeaponType weapon) {
+        if (weapon.hasFlag(WeaponType.F_NO_FIRES)) {
+            return 0;
+        }
+        if (weapon.hasFlag(WeaponType.F_FLAMER)) {
+            int heat = weapon.getDamage();
+            return weapon.hasFlag(WeaponType.F_ER_FLAMER) ? Math.max(1, heat / 2) : Math.max(0, heat);
+        }
+        if (weapon.hasFlag(WeaponType.F_PLASMA)) {
+            return PlasmaRifleHandler.rollPlasmaHeat(weapon);
+        }
+        return weapon.hasFlag(WeaponType.F_PLASMA_MFUK) ? 5 : 0;
+    }
+
+    /** {@inheritDoc} Core Rules pp. 123-124 (Fire and Smoke). */
+    @Override
+    public boolean fireAndSmokeSpread(boolean tacOpsFireOption) {
+        return tacOpsFireOption;
+    }
+
 
     private static final int MAX_ICE_TEMPERATURE = 5;
     private static final int MIN_MUD_TEMPERATURE = -10;
@@ -202,13 +273,74 @@ public class CoreRulesTerrain extends RulesTerrain {
      */
     @Override
     public void applyRainTerrain(Hex hex, Weather weather) {
-        if (weather.isHeavyRainOrDownpour()
+        if ((weather.isHeavyRainOrDownpour() || weather.isGustingRain())
               && !(hex.containsTerrain(Terrains.WATER) && (hex.depth() > 0))
               && !hex.containsTerrain(Terrains.PAVEMENT)
               && !hex.containsTerrain(Terrains.ROAD)
               && !hex.containsTerrain(Terrains.BUILDING)) {
             hex.addTerrain(new Terrain(Terrains.MUD, 1));
         }
+    }
+
+    /** {@inheritDoc} Core Rules p. 121 (Snowfall). */
+    @Override
+    public void applySnowfallTerrain(Hex hex, Weather weather) {
+        if ((weather.isHeavySnow() || weather.isBlizzard())
+              && !(hex.containsTerrain(Terrains.WATER) && (hex.depth() > 0))
+              && !hex.containsTerrain(Terrains.SNOW)) {
+            hex.addTerrain(new Terrain(Terrains.SNOW, 2));
+        }
+    }
+
+    /** {@inheritDoc} Core Rules p. 125 (Snow). */
+    @Override
+    public int snowMovementCost(Entity entity, int level) {
+        boolean snowSpecial = (entity instanceof BattlefieldSupportAsset asset)
+              && asset.hasSpecial(BFSSpecialType.SNOW);
+        if (snowSpecial) {
+            return 0;
+        }
+        EntityMovementMode mode = entity.getMovementMode();
+        return ((entity instanceof Tank) || (entity instanceof QuadVee) || entity.isConventionalInfantry()
+              || (entity instanceof BattlefieldSupportAsset)) && mode.isTrackedOrWheeled() ? 1 : 0;
+    }
+
+    /** {@inheritDoc} Core Rules p. 125 (Snow). */
+    @Override
+    public boolean snowPreventsMovement(Entity entity) {
+        if (!entity.getMovementMode().isLegInfantry()) {
+            return false;
+        }
+        if (entity instanceof BattlefieldSupportAsset asset) {
+            return (asset.getAssetType() == BFSAssetType.CONV_INFANTRY) && !asset.hasSpecial(BFSSpecialType.SNOW);
+        }
+        return entity.isConventionalInfantry() && ((entity.getCrew() == null)
+              || !entity.getCrew().getOptions().stringOption(OptionsConstants.MISC_ENV_SPECIALIST)
+                    .equals(Crew.ENVIRONMENT_SPECIALIST_SNOW));
+    }
+
+    /** {@inheritDoc} Core Rules p. 125 (Snow). */
+    @Override
+    public boolean usesStandardSnowTerrainRules() {
+        return false;
+    }
+
+    /** {@inheritDoc} Core Rules pp. 121 and 125 (Snowfall and Snow). */
+    @Override
+    public int snowHeatDissipation(Mek mek, boolean endedMovementInSnow) {
+        if (!endedMovementInSnow) {
+            return 0;
+        }
+        if (mek.isProne()) {
+            return 4;
+        }
+        int legs = 0;
+        for (int location = 0; location < mek.locations(); location++) {
+            if (mek.locationIsLeg(location) && (mek.getInternal(location) > 0)) {
+                legs++;
+            }
+        }
+        return legs;
     }
 
     /**

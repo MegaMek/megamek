@@ -1538,6 +1538,14 @@ class ComputeToHitIsImpossible {
 
             // Causing Fires
 
+            if (Game.rulesManager.getRulesTerrain().usesAccumulatedFireIgnition()
+                  && ((target.getTargetType() == Targetable.TYPE_HEX_IGNITE)
+                  || (target.getTargetType() == Targetable.TYPE_BLDG_IGNITE))
+                  && (flamerInCoolMode || (!isInferno && (weaponType.hasFlag(WeaponType.F_NO_FIRES)
+                  || !weaponType.hasAnyFlag(WeaponType.F_FLAMER, WeaponType.F_PLASMA, WeaponType.F_PLASMA_MFUK))))) {
+                return Messages.getString("WeaponAttackAction.WeaponCantIgnite");
+            }
+
             // Some weapons can't cause fires, but Infernos always can.
             if ((flamerInCoolMode || (weaponType.hasFlag(WeaponType.F_NO_FIRES) && !isInferno)) &&
                   (Targetable.TYPE_HEX_IGNITE == target.getTargetType())) {

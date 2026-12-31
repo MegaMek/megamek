@@ -70,7 +70,8 @@ public enum Weather {
     ICE_STORM("WEATHER_ICE_STORM", "PlanetaryConditions.DisplayableName.Weather.IceStorm", "\u26C6 \u26C6"),
     LIGHT_HAIL("WEATHER_LIGHT_HAIL", "PlanetaryConditions.DisplayableName.Weather.LightHail", "\u2591 \u2022"),
     HEAVY_HAIL("WEATHER_HEAVY_HAIL", "PlanetaryConditions.DisplayableName.Weather.HeavyHail", "\u2591 \u2591"),
-    LIGHTNING_STORM("WEATHER_LIGHTNING_STORM", "PlanetaryConditions.DisplayableName.Weather.LightningStorm", "\u2608");
+    LIGHTNING_STORM("WEATHER_LIGHTNING_STORM", "PlanetaryConditions.DisplayableName.Weather.LightningStorm", "\u2608"),
+    BLIZZARD("WEATHER_BLIZZARD", "PlanetaryConditions.DisplayableName.Weather.Blizzard", "\u2744 \u21F6");
 
     private final String externalId;
     private final String name;
@@ -133,6 +134,11 @@ public enum Weather {
 
     public boolean isHeavySnow() {
         return this == HEAVY_SNOW;
+    }
+
+    /** @return whether the selected weather is a blizzard */
+    public boolean isBlizzard() {
+        return this == BLIZZARD;
     }
 
     public boolean isSleet() {

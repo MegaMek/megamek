@@ -32,6 +32,20 @@
  */
 package megamek.server.totalWarfare;
 
+import static megamek.common.game.Game.TEAM_HAS_COMBAT_PARALYSIS;
+import static megamek.common.game.Game.TEAM_HAS_COMBAT_SENSE;
+import static megamek.common.game.Game.TEAM_HAS_NO_INITIATIVE_APTITUDE;
+import static megamek.common.options.OptionsConstants.INIT_INITIATIVE_STREAK_COMPENSATION;
+import static megamek.common.options.OptionsConstants.RPG_INDIVIDUAL_INITIATIVE;
+import static megamek.common.weapons.handlers.AreaEffectHelper.calculateDamageFallOff;
+
+import java.io.File;
+import java.time.LocalDateTime;
+import java.util.*;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
+
 import jakarta.annotation.Nullable;
 import megamek.client.bot.AIType;
 import megamek.client.bot.princess.BehaviorSettings;
@@ -138,20 +152,6 @@ import megamek.server.commands.*;
 import megamek.server.props.OrbitalBombardment;
 import megamek.server.victory.VictoryResult;
 
-import java.io.File;
-import java.time.LocalDateTime;
-import java.util.*;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.function.Predicate;
-import java.util.stream.Collectors;
-
-import static megamek.common.game.Game.TEAM_HAS_COMBAT_PARALYSIS;
-import static megamek.common.game.Game.TEAM_HAS_COMBAT_SENSE;
-import static megamek.common.game.Game.TEAM_HAS_NO_INITIATIVE_APTITUDE;
-import static megamek.common.options.OptionsConstants.INIT_INITIATIVE_STREAK_COMPENSATION;
-import static megamek.common.options.OptionsConstants.RPG_INDIVIDUAL_INITIATIVE;
-import static megamek.common.weapons.handlers.AreaEffectHelper.calculateDamageFallOff;
-
 /**
  * Manages the Game and processes player actions.
  */
@@ -209,6 +209,8 @@ public class TWGameManager extends AbstractGameManager {
     private final Vector<PhysicalResult> physicalResults = new Vector<>();
 
     // Woods clearing tracker is stored on Game for serialization - access via game.getWoodsClearingTracker()
+
+    private final Map<BoardLocation, int[]> pendingFireIgnitions = new LinkedHashMap<>();
 
     private final List<DynamicTerrainProcessor> terrainProcessors = new ArrayList<>();
 
@@ -1379,6 +1381,13 @@ public class TWGameManager extends AbstractGameManager {
                 case SENDING_PLANETARY_CONDITIONS:
                     if (game.getPhase().isBefore(GamePhase.DEPLOYMENT)) {
                         PlanetaryConditions conditions = packet.getPlanetaryConditions(0);
+                        if (!Game.rulesManager.getRulesEnvironment()
+                              .weatherAllowedAtTemperature(conditions.getWeather(), conditions.getTemperature())) {
+                            sendServerChat(connectionId,
+                                  Messages.getString("PlanetaryConditionsDialog.invalid.coreWeatherTemperature"));
+                            send(connectionId, packetHelper.createPlanetaryConditionsPacket());
+                            break;
+                        }
                         sendServerChat(player + " changed planetary conditions");
                         game.setPlanetaryConditions(conditions);
                         resetPlayersDone();
@@ -9648,7 +9657,7 @@ public class TWGameManager extends AbstractGameManager {
         r = new Report(2205);
         r.subject = entity.getId();
         r.addDesc(entity);
-        r.add(fallElevation);
+        r.add(fallElevation + roll.getAdditionalFallLevels());
         r.add(dest.getBoardNum(), true);
         r.newlines = 0;
 
@@ -9675,19 +9684,21 @@ public class TWGameManager extends AbstractGameManager {
         vPhaseReport.add(r);
 
         // hmmm... somebody there... problems.
-        if ((fallElevation >= 2) && causeAffa) {
+        if (((fallElevation + roll.getAdditionalFallLevels()) >= 2) && causeAffa) {
             // accidental fall from above: havoc!
             r = new Report(2210);
             r.subject = entity.getId();
             r.addDesc(affaTarget);
             vPhaseReport.add(r);
 
-            if (resolveAccidentalFallFromAboveHit(entity, affaTarget, fallElevation, vPhaseReport)) {
+            if (resolveAccidentalFallFromAboveHit(entity, affaTarget,
+                  fallElevation + roll.getAdditionalFallLevels(), vPhaseReport)) {
                 // attacker falls as normal for a fall of that height, on his back (Core p.116)
                 // only given a modifier, so flesh out into a full piloting
                 // roll
                 PilotingRollData pilotRoll = entity.getBasePilotingRoll();
                 pilotRoll.append(roll);
+                pilotRoll.setAdditionalFallLevels(roll.getAdditionalFallLevels());
                 vPhaseReport.addAll(doEntityFall(entity, dest, fallElevation, 3, pilotRoll, false, false));
                 if (dest.equals(entity.getPosition())) {
                     vPhaseReport.addAll(doEntityDisplacementMinefieldCheck(entity, src, dest, entity.getElevation()));
@@ -9706,7 +9717,9 @@ public class TWGameManager extends AbstractGameManager {
                       entitySrcElevation,
                       src,
                       targetDest,
-                      new PilotingRollData(entity.getId(), TargetRoll.IMPOSSIBLE, "pushed off a cliff"),
+                      fallRollWithAdditionalLevels(
+                            new PilotingRollData(entity.getId(), TargetRoll.IMPOSSIBLE, "pushed off a cliff"),
+                            roll.getAdditionalFallLevels()),
                       false));
                 // Update the entity's position on the client.
                 entityUpdate(entity.getId());
@@ -12030,19 +12043,35 @@ public class TWGameManager extends AbstractGameManager {
                   ObjectiveDestructionHandler.FragileRisk.HEAT_WEAPON);
         }
 
+        // Core deliberate ignition is resolved from the accumulated attacks at phase end.
+        if (Game.rulesManager.getRulesTerrain().usesAccumulatedFireIgnition()) {
+            return false;
+        }
+
         // Ignore if fire is not enabled as a game option
         if (!game.getOptions().booleanOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_START_FIRE)) {
             return false;
         }
 
+        if (Game.rulesManager.getRulesEnvironment().weatherDisablesFire(game.getPlanetaryConditions().getWeather())) {
+            r = new Report(3007);
+            r.indent(2);
+            r.add(game.getPlanetaryConditions().getWeather().toString());
+            vPhaseReport.add(r);
+            return false;
+        }
+
         // is the hex ignitable (how are infernos handled?)
         // TODO: implement TO:AR modifiers and impossibility check (p. 42)
-        if (!hex.isIgnitable()) {
+        if (!Game.rulesManager.getRulesTerrain().isFireIgnitable(hex)) {
             return false;
         }
 
         // first for accidental ignitions, make the necessary roll
         if (accidentTarget > -1) {
+            if (!Game.rulesManager.getRulesTerrain().allowsAccidentalFireIgnition()) {
+                return false;
+            }
             // if this hex is in snow, then accidental ignitions are not
             // possible
             if (hex.containsTerrain(Terrains.SNOW)) {
@@ -12148,6 +12177,58 @@ public class TWGameManager extends AbstractGameManager {
           TargetRoll nTargetRoll,
           int accidentTarget, Vector<Report> vPhaseReport) {
         return tryIgniteHex(c, boardId, entityId, bHotGun, bInferno, nTargetRoll, false, accidentTarget, vPhaseReport);
+    }
+
+    /**
+     * Records heat or inferno missiles from a successful deliberate attack on a hex.
+     *
+     * @param coords target coordinates
+     * @param boardId target board
+     * @param heat heat inflicted on the hex
+     * @param missiles inferno missiles hitting the hex
+     */
+    public void addFireIgnitionAttack(Coords coords, int boardId, int heat, int missiles) {
+        if (!Game.rulesManager.getRulesTerrain().usesAccumulatedFireIgnition() || (heat < 0) || (missiles < 0)) {
+            return;
+        }
+        Hex hex = game.getHex(coords, boardId);
+        if ((hex == null) || (Game.rulesManager.getRulesTerrain().fireIgnitionHeatThreshold(hex) == 0)
+              || hex.containsTerrain(Terrains.FIRE)
+              || (game.getPlanetaryConditions().cannotStartFire() != null)
+              || Game.rulesManager.getRulesEnvironment().weatherDisablesFire(game.getPlanetaryConditions().getWeather())) {
+            return;
+        }
+        int[] totals = pendingFireIgnitions.computeIfAbsent(BoardLocation.of(coords, boardId), k -> new int[2]);
+        totals[0] += heat;
+        totals[1] += missiles;
+    }
+
+    /**
+     * Resolves and clears all deliberate ignition attacks accumulated during the current phase.
+     *
+     * @param reports phase reports
+     */
+    public void resolveFireIgnitionAttacks(Vector<Report> reports) {
+        for (var entry : pendingFireIgnitions.entrySet()) {
+            BoardLocation location = entry.getKey();
+            Hex hex = game.getHex(location.coords(), location.boardId());
+            if ((hex == null) || hex.containsTerrain(Terrains.FIRE)
+                  || (game.getPlanetaryConditions().cannotStartFire() != null)
+                  || Game.rulesManager.getRulesEnvironment().weatherDisablesFire(game.getPlanetaryConditions().getWeather())) {
+                continue;
+            }
+            int[] totals = entry.getValue();
+            if (Game.rulesManager.getRulesTerrain().fireIgnitionThresholdMet(hex, totals[0], totals[1])) {
+                ignite(location.coords(), location.boardId(), Terrains.FIRE_LVL_NORMAL, reports, true);
+                for (Entity entity : game.getEntitiesVector(location.coords(), location.boardId(), true)) {
+                    if (entity.isHidden()) {
+                        entity.setHidden(false);
+                        entityUpdate(entity.getId());
+                    }
+                }
+            }
+        }
+        pendingFireIgnitions.clear();
     }
 
     public Vector<Report> tryClearHex(Coords c, int nDamage, int entityId) {
@@ -17027,7 +17108,7 @@ public class TWGameManager extends AbstractGameManager {
                   ae.getElevation(),
                   ae.getPosition(),
                   daa.getTargetPos(),
-                  ae.getBasePilotingRoll(),
+                  dfaFallRoll(ae, ae.getBasePilotingRoll()),
                   true));
             return;
         }
@@ -17096,7 +17177,7 @@ public class TWGameManager extends AbstractGameManager {
                 addReport(r);
                 // entity isn't DFA-ing anymore
                 ae.setDisplacementAttack(null);
-                addReport(doEntityFall(ae, dest, 2, 3, ae.getBasePilotingRoll(), false, false), 1);
+                addReport(doEntityFall(ae, dest, 2, 3, dfaFallRoll(ae, ae.getBasePilotingRoll()), false, false), 1);
                 Entity violation = dest.equals(ae.getPosition())
                       ? Compute.stackingViolation(game, ae, dest, null, ae.climbMode(), false) : null;
                 if (violation != null) {
@@ -17262,26 +17343,34 @@ public class TWGameManager extends AbstractGameManager {
         // That's it for target buildings.
         if ((target.getTargetType() == Targetable.TYPE_BUILDING) ||
               (target.getTargetType() == Targetable.TYPE_FUEL_TANK)) {
+            if (Game.rulesManager.getRulesEnvironment().windJumpFallLevels(game.getPlanetaryConditions(), ae) > 0) {
+                ae.setDisplacementAttack(null);
+                game.addPSR(dfaFallRoll(ae, new PilotingRollData(ae.getId(),
+                      Game.rulesManager.getRulesPSR().getSuccessfulDFAModifier(), "executed death from above")));
+            }
             if (!ae.isProne() && Game.rulesManager.getRulesEnvironment()
                   .requiresGravityJumpCheck(ae, game.getPlanetaryConditions().getGravity())) {
-                game.addPSR(new PilotingRollData(ae.getId(), -1, "jumping in nonstandard gravity", false));
+                game.addPSR(new PilotingRollData(ae.getId(), -1,
+                      megamek.common.Messages.getString("PilotingRoll.nonstandardGravityJump"), false));
             }
             return;
         }
         ae.setElevation(ae.calcElevation(aeHex, teHex, 0, false));
+        if (Game.rulesManager.getRulesEnvironment().windJumpFallLevels(game.getPlanetaryConditions(), ae) > 0) {
+            ae.setDisplacementAttack(null);
+        }
         // HACK: to avoid automatic falls, displace from dest to dest
         addReport(doEntityDisplacement(ae,
               dest,
               dest,
-              new PilotingRollData(ae.getId(), Game.rulesManager.getRulesPSR().getSuccessfulDFAModifier(),
-                    "executed death from above")));
+              dfaFallRoll(ae, new PilotingRollData(ae.getId(), Game.rulesManager.getRulesPSR()
+                    .getSuccessfulDFAModifier(), "executed death from above"))));
 
-        // entity isn't DFA-ing anymore
         ae.setDisplacementAttack(null);
-
         if (!ae.isProne() && Game.rulesManager.getRulesEnvironment()
               .requiresGravityJumpCheck(ae, game.getPlanetaryConditions().getGravity())) {
-            game.addPSR(new PilotingRollData(ae.getId(), -1, "jumping in nonstandard gravity", false));
+            game.addPSR(new PilotingRollData(ae.getId(), -1,
+                  megamek.common.Messages.getString("PilotingRoll.nonstandardGravityJump"), false));
         }
 
         // if the target is an industrial mek, it needs to check for crits at the end of
@@ -17309,26 +17398,55 @@ public class TWGameManager extends AbstractGameManager {
         report.indent();
         addReport(report);
 
+        if (Game.rulesManager.getRulesEnvironment().windJumpFallLevels(game.getPlanetaryConditions(), attacker) > 0) {
+            attacker.setDisplacementAttack(null);
+        }
         if (attacker.isProne()) {
             // attacker prone during weapons phase
-            addReport(doEntityFall(attacker, dfaAttack.getTargetPos(), 2, 3, attacker.getBasePilotingRoll(), false,
-                  false));
+            addReport(doEntityFall(attacker, dfaAttack.getTargetPos(), 2, 3,
+                  dfaFallRoll(attacker, attacker.getBasePilotingRoll()), false, false));
         } else {
             // same effect as successful DFA
             attacker.setElevation(attacker.calcElevation(attackerHex, targetHex, 0, false));
             addReport(doEntityDisplacement(attacker,
                   attacker.getPosition(),
                   dfaAttack.getTargetPos(),
-                  new PilotingRollData(attacker.getId(),
+                  dfaFallRoll(attacker, new PilotingRollData(attacker.getId(),
                         Game.rulesManager.getRulesPSR().getSuccessfulDFAModifier(),
-                        "executed death from above")));
+                        "executed death from above"))));
         }
-        // entity isn't DFA-ing anymore
         attacker.setDisplacementAttack(null);
         if (!attacker.isProne() && Game.rulesManager.getRulesEnvironment()
               .requiresGravityJumpCheck(attacker, game.getPlanetaryConditions().getGravity())) {
-            game.addPSR(new PilotingRollData(attacker.getId(), -1, "jumping in nonstandard gravity", false));
+            game.addPSR(new PilotingRollData(attacker.getId(), -1,
+                  megamek.common.Messages.getString("PilotingRoll.nonstandardGravityJump"), false));
         }
+    }
+
+    /**
+     * Attaches the wind fall adjustment to a DFA roll.
+     *
+     * @param entity the DFA attacker
+     * @param roll the roll or automatic-fall context
+     *
+     * @return the supplied roll with its fall adjustment
+     */
+    private PilotingRollData dfaFallRoll(Entity entity, PilotingRollData roll) {
+        return fallRollWithAdditionalLevels(roll, Game.rulesManager.getRulesEnvironment()
+              .windJumpFallLevels(game.getPlanetaryConditions(), entity));
+    }
+
+    /**
+     * Attaches an additional fall distance to a roll.
+     *
+     * @param roll the roll to update
+     * @param levels additional fall levels
+     *
+     * @return the supplied roll
+     */
+    private static PilotingRollData fallRollWithAdditionalLevels(PilotingRollData roll, int levels) {
+        roll.setAdditionalFallLevels(levels);
+        return roll;
     }
 
     /**
@@ -17368,7 +17486,8 @@ public class TWGameManager extends AbstractGameManager {
 
     void resolveWeather() {
         PlanetaryConditions conditions = game.getPlanetaryConditions();
-        if (conditions.isBlowingSandActive()) {
+        if (Game.rulesManager.getRulesEnvironment().usesStandardBlowingSandRules()
+              && conditions.isBlowingSandActive()) {
             addReport(resolveBlowingSandDamage());
         }
         if (conditions.getWeather().isLightningStorm()) {
@@ -18396,6 +18515,20 @@ public class TWGameManager extends AbstractGameManager {
         StringBuilder reasons = new StringBuilder();
         PilotingRollData base = entity.getBasePilotingRoll();
         entity.addPilotingModifierForTerrain(base);
+        int additionalFallLevels = 0;
+        for (Enumeration<PilotingRollData> i = game.getPSRs(); i.hasMoreElements(); ) {
+            PilotingRollData pending = i.nextElement();
+            if (pending.getEntityId() == entity.getId()) {
+                additionalFallLevels = Math.max(additionalFallLevels, pending.getAdditionalFallLevels());
+            }
+        }
+        base.setAdditionalFallLevels(additionalFallLevels);
+        boolean missingDfaWindModifier = (additionalFallLevels > 0)
+              && ((Game.rulesManager.getRulesEnvironment().windPilotingModifier(game.getPlanetaryConditions(), entity)
+                    == 0) || entity.hasAbility(OptionsConstants.UNOFFICIAL_ALL_WEATHER));
+        if (missingDfaWindModifier) {
+            base.addModifier(1, megamek.common.Messages.getString("PilotingRoll.windDfa"));
+        }
         for (Enumeration<PilotingRollData> i = game.getPSRs(); i.hasMoreElements(); ) {
             PilotingRollData psr = i.nextElement();
             if (psr.getEntityId() != entity.getId()) {
@@ -18409,6 +18542,10 @@ public class TWGameManager extends AbstractGameManager {
             PilotingRollData toUse = entity.getBasePilotingRoll();
             entity.addPilotingModifierForTerrain(toUse);
             toUse.append(psr);
+            toUse.setAdditionalFallLevels(additionalFallLevels);
+            if (missingDfaWindModifier) {
+                toUse.addModifier(1, megamek.common.Messages.getString("PilotingRoll.windDfa"));
+            }
             // now, append all others roll's cumulative mods, not the
             // non-cumulative
             // ones
@@ -24693,8 +24830,9 @@ public class TWGameManager extends AbstractGameManager {
      * @param start the hex in which the initial fall occurs
      * @param initialRoll the roll that caused the fall, or an automatic-failure roll
      * @param reports reports to append as the unit moves
-     * @return the landing position and additional fall levels, or null when no avalanche occurs
+     * @return the landing position and additional fall levels, or {@code null} when no avalanche occurs
      */
+    @Nullable
     AvalancheFall resolveAvalanche(Entity entity, Coords start, PilotingRollData initialRoll,
           Vector<Report> reports) {
         Board board = game.getBoard(entity.getBoardId());
@@ -24902,6 +25040,7 @@ public class TWGameManager extends AbstractGameManager {
             return vPhaseReport;
         }
 
+        fallHeight += roll.getAdditionalFallLevels();
         boolean avalancheOccurred = false;
         if (!intoBasement) {
             AvalancheFall avalanche = resolveAvalanche(entity, fallPos, roll, vPhaseReport);
@@ -25618,6 +25757,17 @@ public class TWGameManager extends AbstractGameManager {
                 report.indent(2);
                 report.add(game.getPlanetaryConditions().cannotStartFire());
                 report.type = Report.PUBLIC;
+                reports.add(report);
+            }
+            return;
+        }
+
+        if (!ignoreStartFireOption
+              && Game.rulesManager.getRulesEnvironment().weatherDisablesFire(game.getPlanetaryConditions().getWeather())) {
+            if (reports != null) {
+                Report report = new Report(3007);
+                report.indent(2);
+                report.add(game.getPlanetaryConditions().getWeather().toString());
                 reports.add(report);
             }
             return;
@@ -30881,14 +31031,17 @@ public class TWGameManager extends AbstractGameManager {
         }
 
         // TO:AR 6th ed p165
-        if (conditions.getWeather().isDownpourOrHeavySnowOrIceStormOrLightningStorm() ||
-              conditions.getWind().isStrongGale()) {
+        if ((Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(conditions.getWeather())
+              && conditions.getWeather().isDownpourOrHeavySnowOrIceStormOrLightningStorm())
+              || (Game.rulesManager.getRulesEnvironment().usesStandardWindRules()
+                    && conditions.getWind().isStrongGale())) {
             rollTarget.addModifier(2, "Bad Weather");
         }
 
         // TO:AR 6th ed p165
-        if (conditions.getWind().isStrongerThan(Wind.STRONG_GALE) ||
-              (conditions.getWeather().isHeavySnow() && conditions.getWind().isStrongGale())) {
+        if (Game.rulesManager.getRulesEnvironment().usesStandardWindRules()
+              && (conditions.getWind().isStrongerThan(Wind.STRONG_GALE) ||
+                    (conditions.getWeather().isHeavySnow() && conditions.getWind().isStrongGale()))) {
             rollTarget.addModifier(3, "Really Bad Weather");
         }
         return rollTarget;

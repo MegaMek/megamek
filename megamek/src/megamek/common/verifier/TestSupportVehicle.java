@@ -318,6 +318,15 @@ public class TestSupportVehicle extends TestEntity {
         }
 
         /**
+         * Checks mod validity for vehicle type
+         * @param supportVehicle The support vehicle
+         * @return Mod validity for vehicle type
+         */
+        public boolean validType(Entity supportVehicle) {
+            return allowedTypes.contains(SVType.getVehicleType(supportVehicle));
+        }
+
+        /**
          * Checks for compatibility with a support vehicle type and weight class
          *
          * @param supportVehicle The support vehicle
@@ -325,7 +334,7 @@ public class TestSupportVehicle extends TestEntity {
          * @return Whether the mod is valid for the vehicle
          */
         public boolean validFor(Entity supportVehicle) {
-            return supportVehicle.isSupportVehicle() && allowedTypes.contains(SVType.getVehicleType(supportVehicle))
+            return supportVehicle.isSupportVehicle() && validType(supportVehicle)
                   && (!smallOnly || (isSmallSupportVehicle(supportVehicle)))
                   // Hydrofoil has a specific upper weight limit rather than a weight class.
                   && (!this.equals(HYDROFOIL) || supportVehicle.getWeight() <= 100.0)

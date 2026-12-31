@@ -35,8 +35,6 @@ package megamek.common.ui;
 
 import com.formdev.flatlaf.extras.components.FlatLabel;
 
-import javax.swing.border.EmptyBorder;
-
 /**
  * This JLabel is a specialized small-text label for use as a help/info text to be shown directly in a GUI, e.g. under
  * an input field. It is useful only for short texts but much easier to notice than a tooltip.
@@ -90,6 +88,5 @@ public class SmallFontHelpTextLabel extends FlatLabel {
     private void initialize() {
         setLabelType(LabelType.mini);
         setEnabled(false);
-        setBorder(new EmptyBorder(0, 0, 4, 0));
     }
 }

@@ -47,6 +47,8 @@ import megamek.common.equipment.EquipmentType;
 import megamek.common.equipment.EquipmentTypeLookup;
 import megamek.common.equipment.Mounted;
 import megamek.common.game.Game;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -120,6 +122,10 @@ class MekJumpMPTest {
 
     @Test
     void frankenMekJumpHeatCountsTheJetsALowGravityJumpFires() throws Exception {
+        // Not applicable to Core rules: Core does not change jump MP or jump heat for planetary gravity.
+        RulesManager previous = Game.rulesManager;
+        try {
+            Game.rulesManager = new TWRulesManager();
         // At 0.5 G six half-ton jets carry a 60-ton FrankenMek six hexes (TO:AR p. 53), one jet each (CO p. 213)
         Mek mek = createFrankenMek(60, 240);
         mek.setFrankenMekStructureTonnage(Mek.LOC_RIGHT_TORSO, 25);
@@ -138,6 +144,9 @@ class MekJumpMPTest {
         // At 1.6 G the 3 MP carry it 1.875 hexes, rounded to 2: a two-hex jump fires all six jets, five reaching 1
         game.getPlanetaryConditions().setGravity(1.6f);
         assertEquals(6, mek.getJumpHeatForDistance(2));
+        } finally {
+            Game.rulesManager = previous;
+        }
     }
 
     @Test

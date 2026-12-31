@@ -6482,6 +6482,7 @@ public abstract class Mek extends Entity implements Fortifiable, RubbleClearer, 
         bUsedCoolantSystem = false;
         jumpTakeoffThrust = null;
         jumpTakeoffWingBonus = null;
+        endedMovementInSnow = null;
         // Fortifying and rubble clearing in progress refer to hexes of the last game's map
         cancelFortify();
         cancelClearingRubble();

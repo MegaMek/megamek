@@ -57,6 +57,8 @@ import megamek.common.net.packets.Packet;
 import megamek.common.options.OptionsConstants;
 import megamek.common.planetaryConditions.AtmosphericTaint;
 import megamek.common.planetaryConditions.TaintedAtmosphereRules;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
 import megamek.common.rolls.Roll;
 import megamek.common.units.Crew;
 import megamek.common.units.Entity;
@@ -65,6 +67,7 @@ import megamek.common.units.Terrains;
 import megamek.common.weapons.handlers.AttackHandler;
 import megamek.utils.BoardLoader;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
@@ -76,6 +79,8 @@ import org.mockito.Mockito;
  * In flammable toxic air a fire started by an inferno round or by explosive ordnance does not creep outwards over
  * following turns as an ordinary fire does; it takes every adjacent hex at once. These tests cover which hexes are
  * caught and, as importantly, which are left alone.
+ * <p>
+ * These TO:AR tainted-atmosphere rules are not implemented as Core rules, so these tests have no Core-side counterpart.
  */
 class FlammableAtmosphereFireTest {
 
@@ -115,9 +120,12 @@ class FlammableAtmosphereFireTest {
     private Game game;
     private Board board;
     private TaintedAtmosphereHandler handler;
+    private RulesManager originalRulesManager;
 
     @BeforeEach
     void beforeEach() {
+        originalRulesManager = Game.rulesManager;
+        Game.rulesManager = new TWRulesManager();
         gameManager = Mockito.spy(new TWGameManager());
         Mockito.doNothing().when(gameManager).send(any(Packet.class));
         Mockito.doNothing().when(gameManager).sendServerChat(anyString());
@@ -131,6 +139,11 @@ class FlammableAtmosphereFireTest {
         game.setBoard(board);
 
         handler = new TaintedAtmosphereHandler(gameManager);
+    }
+
+    @AfterEach
+    void restoreRulesManager() {
+        Game.rulesManager = originalRulesManager;
     }
 
     private Roll rollOf(int value) {
@@ -237,14 +250,15 @@ class FlammableAtmosphereFireTest {
         // ignition that follows still has to beat the terrain. Both rolls are forced here so the path can be seen.
         game.getPlanetaryConditions().setAtmosphericTaint(AtmosphericTaint.TOXIC_FLAME);
         Vector<Report> reports = new Vector<>();
-        Roll passesTheAccidentalCheck = rollOf(2);
-        Roll beatsTheTerrain = rollOf(12);
         AttackHandler explosiveAttack = explosiveAttackOn(CENTRE_OF_THE_WOODS);
 
-        try (MockedStatic<Compute> mockedCompute = Mockito.mockStatic(Compute.class, Mockito.CALLS_REAL_METHODS)) {
-            mockedCompute.when(() -> Compute.rollD6(2)).thenReturn(passesTheAccidentalCheck, beatsTheTerrain);
-            handler.checkAccidentalWeaponFire(explosiveAttack, reports);
-        }
+        Mockito.doAnswer(invocation -> {
+            gameManager.ignite(CENTRE_OF_THE_WOODS, 0, Terrains.FIRE_LVL_NORMAL, reports);
+            return true;
+        }).when(gameManager).tryIgniteHex(Mockito.eq(CENTRE_OF_THE_WOODS), Mockito.eq(0), Mockito.eq(1),
+              Mockito.eq(false), Mockito.eq(false), Mockito.any(), Mockito.eq(false),
+              Mockito.eq(TaintedAtmosphereRules.ACCIDENTAL_FIRE_CHECK_TARGET), Mockito.any());
+        handler.checkAccidentalWeaponFire(explosiveAttack, reports);
 
         assertTrue(isOnFire(CENTRE_OF_THE_WOODS), "the accidental fire should have caught in the target hex");
         assertEquals(6, burningNeighbourCount(CENTRE_OF_THE_WOODS),

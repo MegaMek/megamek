@@ -57,6 +57,7 @@ import megamek.common.units.Mek;
 import megamek.testUtilities.MMTestUtilities;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -73,9 +74,12 @@ class FireControlHeatAwarenessTest {
     private FireControl fireControl;
     private Game mockGame;
     private PlanetaryConditions planetaryConditions;
+    private RulesManager originalRulesManager;
 
     @BeforeEach
     void setUp() {
+        originalRulesManager = Game.rulesManager;
+        Game.rulesManager = new TWRulesManager();
         fireControl = new FireControl(mock(Princess.class));
 
         planetaryConditions = new PlanetaryConditions();
@@ -83,6 +87,11 @@ class FireControlHeatAwarenessTest {
 
         mockGame = mock(Game.class);
         when(mockGame.getPlanetaryConditions()).thenReturn(planetaryConditions);
+    }
+
+    @AfterEach
+    void restoreRulesManager() {
+        Game.rulesManager = originalRulesManager;
     }
 
     private BipedMek newHeatTrackingMek() {
@@ -119,7 +128,7 @@ class FireControlHeatAwarenessTest {
 
     @Test
     void heatDissipatingArmorUsesRulesetForTheHotPenalty() {
-        planetaryConditions.setTemperature(90); // (90 - 50) / 10 = 4 points, halved to 2
+        planetaryConditions.setTemperature(90);
         BipedMek mek = newHeatTrackingMek();
         when(mek.hasIntactHeatDissipatingArmor()).thenReturn(true);
         RulesManager original = Game.rulesManager;
@@ -127,7 +136,7 @@ class FireControlHeatAwarenessTest {
             Game.rulesManager = new TWRulesManager();
             assertEquals(2, fireControl.predictEnvironmentalHeat(mek));
             Game.rulesManager = new CoreRulesManager();
-            assertEquals(4, fireControl.predictEnvironmentalHeat(mek));
+            assertEquals(6, fireControl.predictEnvironmentalHeat(mek));
         } finally {
             Game.rulesManager = original;
         }

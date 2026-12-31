@@ -65,6 +65,8 @@ import megamek.common.enums.MoveStepType;
 import megamek.common.game.Game;
 import megamek.common.moves.MovePath;
 import megamek.common.pathfinder.BoardClusterTracker;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
 import megamek.common.units.BipedMek;
 import org.junit.jupiter.api.Test;
 
@@ -176,9 +178,15 @@ class PathEnumeratorTest {
     /**
      * Issue #9265: at 0.04 g a 4 walk MP Mek has 100 walk MP. The backwards search used that figure and never finished,
      * so the bot never took its movement turn. Both searches are now capped at the gravity-free MP.
+     * <p>
+     * This regression applies only to Total Warfare, whose rules apply gravity to movement MP. Core rules do not apply
+     * this gravity multiplier and therefore have no Core-side equivalent of this failure.
      */
     @Test
     void lowGravityDoesNotBlowUpThePathSearch() {
+        RulesManager previous = Game.rulesManager;
+        try {
+            Game.rulesManager = new TWRulesManager();
         Hex[] hexes = new Hex[12 * 12];
         for (int index = 0; index < hexes.length; index++) {
             hexes[index] = new Hex();
@@ -227,6 +235,9 @@ class PathEnumeratorTest {
         for (MovePath path : paths) {
             assertTrue(path.getMpUsed() <= gravityFreeRunMP,
                   "no path may spend more than the gravity-free run MP, but one spent " + path.getMpUsed());
+        }
+        } finally {
+            Game.rulesManager = previous;
         }
     }
 

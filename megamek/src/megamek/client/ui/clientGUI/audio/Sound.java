@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2023-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2023-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -41,7 +41,7 @@ import jakarta.annotation.Nullable;
 /**
  * Contains a sound Clip to allow for managing playback
  */
-public record Sound(Clip clip) {
+public record Sound(Clip clip) implements AutoCloseable {
     public Sound(@Nullable final Clip clip) {
         this.clip = clip;
     }
@@ -66,9 +66,16 @@ public record Sound(Clip clip) {
             throw new IllegalArgumentException("Invalid volume: " + volume);
         }
 
-        if (clip != null) {
+        if ((clip != null) && clip.isControlSupported(FloatControl.Type.MASTER_GAIN)) {
             FloatControl gainControl = (FloatControl) clip.getControl(FloatControl.Type.MASTER_GAIN);
             gainControl.setValue(20f * (float) Math.log10(volume));
+        }
+    }
+
+    @Override
+    public void close() {
+        if (clip != null) {
+            clip.close();
         }
     }
 }

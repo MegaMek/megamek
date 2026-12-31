@@ -98,9 +98,10 @@ public class CommanderGUI implements IClientGUI, ILocalBots {
         this.controller = controller;
         this.localBots = new HashMap<>();
         this.isLoading = true;
-        this.audioService = new SoundManager();
-        this.audioService.loadSoundFiles();
         frame = new JFrame(Messages.getString("ClientGUI.mini.title"));
+        this.audioService = new SoundManager();
+        client.addCloseClientListener(audioService::close);
+        this.audioService.loadSoundFiles();
     }
 
     /**
@@ -315,6 +316,7 @@ public class CommanderGUI implements IClientGUI, ILocalBots {
 
     @Override
     public void die() {
+        audioService.close();
         frame.dispose();
     }
 

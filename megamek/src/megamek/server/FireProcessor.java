@@ -100,13 +100,15 @@ public class FireProcessor extends DynamicTerrainProcessor {
         int height = board.getHeight();
         WindDirection windDirection = game.getPlanetaryConditions().getWindDirection();
         Wind windStrength = game.getPlanetaryConditions().getWind();
+        boolean spreadEnabled = Game.rulesManager.getRulesTerrain().fireAndSmokeSpread(
+              game.getOptions().booleanOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_START_FIRE));
 
         // Get the position map of all entities in the game.
         Map<BoardLocation, List<Entity>> positionMap = game.getPositionMapMulti();
 
         // process smoke FIRST, before any fires spread or
         // smoke is produced.
-        resolveSmoke(boardId);
+        resolveSmoke(boardId, spreadEnabled);
 
         // Cycle through all buildings, checking for fire.
         // ASSUMPTION: buildings don't lose 2 CF on the turn a fire starts.
@@ -186,7 +188,9 @@ public class FireProcessor extends DynamicTerrainProcessor {
                         if (burnReports != null) {
                             vPhaseReport.addAll(burnReports);
                         }
-                        spreadFire(board, currentXCoord, currentYCoord, windDirection, windStrength);
+                        if (spreadEnabled) {
+                            spreadFire(board, currentXCoord, currentYCoord, windDirection, windStrength);
+                        }
                     }
                 }
             }
@@ -221,7 +225,7 @@ public class FireProcessor extends DynamicTerrainProcessor {
                           || currentHex.containsTerrain(Terrains.JUNGLE));
                     boolean bInferno = currentHex.terrainLevel(Terrains.FIRE) == 2;
                     PlanetaryConditions conditions = game.getPlanetaryConditions();
-                    if (conditions.getWind().isWeakerThan(Wind.TORNADO_F1_TO_F3)
+                    if (spreadEnabled && conditions.getWind().isWeakerThan(Wind.TORNADO_F1_TO_F3)
                           && !(game.getOptions().booleanOption(OptionsConstants.ADVANCED_COMBAT_FOREST_FIRES_NO_SMOKE)
                           && containsForest
                           && (bldg == null))) {
@@ -335,7 +339,7 @@ public class FireProcessor extends DynamicTerrainProcessor {
     }
 
     /** Processes smoke drift and dissipation. */
-    private void resolveSmoke(int boardId) {
+    private void resolveSmoke(int boardId, boolean spreadEnabled) {
         final Board board = game.getBoard(boardId);
         final WindDirection windDir = game.getPlanetaryConditions().getWindDirection();
         PlanetaryConditions conditions = game.getPlanetaryConditions();
@@ -356,7 +360,8 @@ public class FireProcessor extends DynamicTerrainProcessor {
 
             final ArrayList<Coords> replacementHexes = new ArrayList<>();
             for (Coords currentCoords : cloud.getCoordsList()) {
-                Coords smokeCoords = driftAddSmoke(currentCoords, board, windDir, windStr);
+                Coords smokeCoords = spreadEnabled ? driftAddSmoke(currentCoords, board, windDir, windStr)
+                      : currentCoords;
                 if (smokeCoords == null) {
                     // Smoke has Dissipated by moving into a hex with a greater than 4 elevation
                     // drop.

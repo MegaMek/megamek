@@ -39,11 +39,16 @@ import java.util.Arrays;
 
 import megamek.common.GameBoardTestCase;
 import megamek.common.enums.MoveStepType;
+import megamek.common.game.Game;
 import megamek.common.options.OptionsConstants;
 import megamek.common.planetaryConditions.Light;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
 import megamek.common.units.BipedMek;
 import megamek.common.units.Crew;
 import megamek.common.units.EntityMovementType;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -60,6 +65,21 @@ class NightwalkerMovementTest extends GameBoardTestCase {
     private static final int WALK_MP = 8;
 
     private static final int BOARD_LENGTH = 16;
+
+    private RulesManager previousRules;
+
+    /** Selects the Total Warfare rules tested by this class. */
+    @BeforeEach
+    void selectTotalWarfare() {
+        previousRules = Game.rulesManager;
+        Game.rulesManager = new TWRulesManager();
+    }
+
+    /** Restores the previously selected ruleset. */
+    @AfterEach
+    void restoreRules() {
+        Game.rulesManager = previousRules;
+    }
 
     static {
         StringBuilder board = new StringBuilder("size 1 " + BOARD_LENGTH + "\n");

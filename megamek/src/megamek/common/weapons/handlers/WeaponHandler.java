@@ -1236,7 +1236,17 @@ public class WeaponHandler implements AttackHandler, Serializable {
                         // targeting a hex for igniting
                     } else if ((target.getTargetType() == Targetable.TYPE_HEX_IGNITE)
                           || (target.getTargetType() == Targetable.TYPE_BLDG_IGNITE)) {
-                        handleIgnitionDamage(vPhaseReport, bldg, hits);
+                        if (Game.rulesManager.getRulesTerrain().usesAccumulatedFireIgnition()) {
+                            recordCoreFireIgnition(hits);
+                            if (bldg != null) {
+                                int damage = nDamPerHit * hits;
+                                if (damage > 0) {
+                                    handleBuildingDamage(vPhaseReport, bldg, damage, target.getPosition());
+                                }
+                            }
+                        } else {
+                            handleIgnitionDamage(vPhaseReport, bldg, hits);
+                        }
                         hits = 0;
                         // targeting a hex for clearing
                     } else if (target.getTargetType() == Targetable.TYPE_HEX_CLEAR) {
@@ -1245,6 +1255,9 @@ public class WeaponHandler implements AttackHandler, Serializable {
                         hits = 0;
                         // Targeting a building.
                     } else if (target.getTargetType() == Targetable.TYPE_BUILDING) {
+                        if (Game.rulesManager.getRulesTerrain().usesAccumulatedFireIgnition()) {
+                            recordCoreFireIgnition(hits);
+                        }
                         // The building takes the full brunt of the attack, all its hits as one attack (TW p. 171)
                         nDamage = nDamPerHit * hits;
                         handleBuildingDamage(vPhaseReport, bldg, nDamage, target.getPosition());
@@ -1929,12 +1942,29 @@ public class WeaponHandler implements AttackHandler, Serializable {
             r.newlines = 0;
             vPhaseReport.addElement(r);
         }
+
         TargetRoll tn = getFireTNRoll();
         if (tn.getValue() != TargetRoll.IMPOSSIBLE) {
             Report.addNewline(vPhaseReport);
             gameManager.tryIgniteHex(target.getPosition(), target.getBoardId(), subjectId, false, false,
                   tn, true, -1, vPhaseReport);
         }
+    }
+
+    /**
+     * Records heat from a successful deliberate attack for Core Rules p. 123.
+     *
+     * @param hits the number of hits in the attack
+     */
+    protected void recordCoreFireIgnition(int hits) {
+        int heat = 0;
+        int weaponHits = ((attackingEntity instanceof BattleArmor)
+              && (weapon.getLocation() == BattleArmor.LOC_SQUAD)
+              && !weapon.isSquadSupportWeapon()) ? hits : numWeaponsHit;
+        for (int i = 0; i < weaponHits; i++) {
+            heat += Game.rulesManager.getRulesTerrain().fireIgnitionWeaponHeat(weaponType);
+        }
+        gameManager.addFireIgnitionAttack(target.getPosition(), target.getBoardId(), heat, 0);
     }
 
     protected void handleClearDamage(Vector<Report> vPhaseReport, IBuilding bldg, int nDamage) {

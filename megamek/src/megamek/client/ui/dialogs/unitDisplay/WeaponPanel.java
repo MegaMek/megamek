@@ -954,26 +954,28 @@ public class WeaponPanel extends PicMap implements ListSelectionListener, Action
             max_ext_heat = 15; // Standard value specified in TW p.159
         }
 
-        int currentHeatBuildup = (en.heat // heat from last round
-              + en.getEngineCritHeat() // heat engine crits will add
-              + Math.min(max_ext_heat, en.heatFromExternal) // heat from external sources
-              + en.heatBuildup) // heat we're building up this round
-              - Math.min(9, en.coolFromExternal); // cooling from external
-
-        // sources
+        int externalHeat = en.heatFromExternal;
+        int extraDissipation = 0;
         if (en instanceof Mek) {
             if (en.infernos.isStillBurning()) { // hit with inferno ammo
-                currentHeatBuildup += en.infernos.getHeat();
+                externalHeat += en.infernos.getHeat();
             }
 
             // extreme temperatures.
-            if ((game != null) && (game.getPlanetaryConditions().getTemperature() > 0)) {
-                int buildup = game.getPlanetaryConditions().getTemperatureDifference(50, -30);
-                currentHeatBuildup += Game.rulesManager.getRulesArmor().reduceExtremeHeat(en, buildup);
-            } else if (game != null) {
-                currentHeatBuildup -= game.getPlanetaryConditions().getTemperatureDifference(50, -30);
+            if (game != null) {
+                int heatChange = Game.rulesManager.getRulesEnvironment()
+                      .temperatureHeatChange(en, game.getPlanetaryConditions());
+                if (heatChange > 0) {
+                    externalHeat += Game.rulesManager.getRulesArmor().reduceExtremeHeat(en, heatChange);
+                } else if (Game.rulesManager.getRulesEnvironment().temperatureColdIsDissipation()) {
+                    extraDissipation = -heatChange;
+                } else {
+                    externalHeat += heatChange;
+                }
             }
         }
+        int currentHeatBuildup = en.heat + en.getEngineCritHeat() + en.heatBuildup
+              + Math.min(max_ext_heat, externalHeat) - Math.min(9, en.coolFromExternal) - extraDissipation;
         Coords position = entity.getPosition();
         if ((game != null) && !en.isOffBoard() && game.hasBoardLocation(position, entity.getBoardId())) {
             Hex hex = game.getBoard(entity.getBoardId()).getHex(position);

@@ -52,6 +52,10 @@ import megamek.common.enums.BuildingType;
 import megamek.common.enums.GamePhase;
 import megamek.common.game.Game;
 import megamek.common.net.packets.Packet;
+import megamek.common.planetaryConditions.Weather;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.core.CoreRulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
 import megamek.common.units.BuildingEntity;
 import megamek.common.units.BuildingTarget;
 import megamek.common.units.IBuilding;
@@ -139,6 +143,36 @@ class ScenarioBuildingPlacementHandlerTest extends GameBoardTestCase {
 
         assertTrue(board.getHex(TOWER_HEX).containsTerrain(Terrains.BUILDING));
         assertNotNull(board.getBuildingAt(TOWER_HEX));
+    }
+
+    @Test
+    void coreScenarioAppliesSnowfallAfterPlacingBuildings() {
+        RulesManager previous = Game.rulesManager;
+        try {
+            Game.rulesManager = new CoreRulesManager();
+            game.getPlanetaryConditions().setWeather(Weather.HEAVY_SNOW);
+            towerPlacedByScenario();
+            game.setPhase(GamePhase.STARTING_SCENARIO);
+            new TWPhaseEndManager(gameManager).managePhase();
+            assertTrue(board.getHex(TOWER_HEX).containsTerrain(Terrains.SNOW));
+            assertTrue(board.getHex(0, 0).containsTerrain(Terrains.SNOW));
+        } finally {
+            Game.rulesManager = previous;
+        }
+    }
+
+    @Test
+    void totalWarfareScenarioDoesNotAddSnowAtStartup() {
+        RulesManager previous = Game.rulesManager;
+        try {
+            Game.rulesManager = new TWRulesManager();
+            game.getPlanetaryConditions().setWeather(Weather.HEAVY_SNOW);
+            game.setPhase(GamePhase.STARTING_SCENARIO);
+            new TWPhaseEndManager(gameManager).managePhase();
+            assertFalse(board.getHex(0, 0).containsTerrain(Terrains.SNOW));
+        } finally {
+            Game.rulesManager = previous;
+        }
     }
 
     @Test

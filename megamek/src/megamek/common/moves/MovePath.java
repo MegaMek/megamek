@@ -54,6 +54,7 @@ import megamek.common.pathfinder.StopConditionTimeout;
 import megamek.common.pathfinder.comparators.MovePathGreedyComparator;
 import megamek.common.preference.PreferenceManager;
 import megamek.common.rolls.PilotingRollData;
+import megamek.common.rolls.TargetRoll;
 import megamek.common.rules.core.CoreRulesManager;
 import megamek.common.units.*;
 import megamek.logging.MMLogger;
@@ -132,7 +133,8 @@ public class MovePath implements Cloneable,
         this.waypoint = waypoint;
         // Do we care about gravity when adding steps?
         gravity = game.getPlanetaryConditions().getGravity();
-        gravityConcern = ((gravity > 1.0F && cachedEntityState.getJumpMPNoGravity() > 0 ||
+        gravityConcern = (Game.rulesManager.getRulesEnvironment().usesGravityMovementEffects()
+                          && (gravity > 1.0F && cachedEntityState.getJumpMPNoGravity() > 0 ||
                            (gravity < 1.0F &&
                             cachedEntityState.getRunMP() > cachedEntityState.getRunMPNoGravity())) &&
                           game.getBoard(entity.getBoardId()).isGround() &&
@@ -445,6 +447,33 @@ public class MovePath implements Cloneable,
             }
         }
 
+        if (!steps.isEmpty()) {
+            EntityMovementType overallMove = steps.getLast().getMovementType(true);
+            MoveStep previousStep = null;
+            int previousFacing = entity.getFacing();
+            boolean pastDanger = false;
+            for (MoveStep currentStep : steps) {
+                if (currentStep.getMovementType(false) == EntityMovementType.MOVE_ILLEGAL) {
+                    break;
+                }
+                if (currentStep.getType() == MoveStepType.CHANGE_BOARD) {
+                    previousStep = currentStep;
+                    previousFacing = currentStep.getFacing();
+                    continue;
+                }
+                Hex turnHex = game.getBoard(currentStep.getBoardId()).getHex(currentStep.getPosition());
+                if ((turnHex != null) && (entity.checkMudTurn(currentStep, previousStep, previousFacing,
+                      overallMove, turnHex).getValue() != TargetRoll.CHECK_FALSE)) {
+                    currentStep.setDanger(true);
+                    currentStep.setPastDanger(true);
+                }
+                currentStep.setPastDanger(currentStep.isPastDanger() || pastDanger);
+                pastDanger = currentStep.isPastDanger() || currentStep.isDanger();
+                previousStep = currentStep;
+                previousFacing = currentStep.getFacing();
+            }
+        }
+
         if (steps.size() > 1 && entity instanceof Mek && ((Mek) entity).countBadLegs() > 0 && Game.rulesManager instanceof CoreRulesManager) {
             MoveStep lastStep = steps.getLast();
             MoveStep prevStep = steps.getFirst();
@@ -465,11 +494,24 @@ public class MovePath implements Cloneable,
             int jumpMP = cachedEntityState.getJumpMPNoGravity();
             if (gravity < 1.0) {
                 // Only dangerous if we move too far
-                step.setDanger(step.isDanger() || (usedMP > runMP || (step.isJumping() && usedMP > jumpMP)));
+                step.setDanger(step.isDanger() || (!step.isJumping() && usedMP > runMP)
+                      || (step.isJumping() && (usedMP > runMP || usedMP > jumpMP)
+                            && Game.rulesManager.getRulesEnvironment().usesTacticalGravityJumpChecks(entity)));
             } else {
                 // Dangerous if we jump _at all_
-                step.setDanger(step.isDanger() || (step.isJumping()));
+                step.setDanger(step.isDanger() || (step.isJumping()
+                      && Game.rulesManager.getRulesEnvironment().usesTacticalGravityJumpChecks(entity)));
             }
+
+        }
+        if ((getMpUsed() != 0) && step.isJumping()
+              && Game.rulesManager.getRulesEnvironment().requiresGravityJumpCheck(entity, gravity)) {
+            step.setDanger(true);
+        }
+        if ((getMpUsed() != 0) && step.isJumping() && !entity.isMakingDfa() && !contains(MoveStepType.DFA)
+              && Game.rulesManager.getRulesEnvironment()
+                    .requiresWindJumpCheck(game.getPlanetaryConditions(), entity)) {
+            step.setDanger(true);
         }
 
         // if we're an aerospace unit on a ground map and have passed over a hostile

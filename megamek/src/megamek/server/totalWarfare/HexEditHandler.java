@@ -38,11 +38,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import jakarta.annotation.Nullable;
+import megamek.client.ui.Messages;
 import megamek.common.Hex;
 import megamek.common.Report;
 import megamek.common.board.Coords;
 import megamek.common.board.HexEditSpec;
 import megamek.common.board.HexEditValidator;
+import megamek.common.game.Game;
 import megamek.common.units.Terrain;
 import megamek.common.units.Terrains;
 import megamek.logging.MMLogger;
@@ -219,6 +222,14 @@ public class HexEditHandler extends AbstractTWRuleHandler {
         if (hexesBeforeLastEdit.isEmpty()) {
             LOGGER.debug("[GMTerrain] {}: nothing to undo", gamemasterName);
             return "there is no terrain change to undo";
+        }
+
+        for (Map.Entry<Coords, Hex> before : hexesBeforeLastEdit.entrySet()) {
+            Hex current = getGame().getHex(before.getKey(), boardOfLastEdit);
+            String refusal = temperatureRefusal(current, before.getValue());
+            if (refusal != null) {
+                return "hex " + before.getKey().getBoardNum() + ": " + refusal;
+            }
         }
 
         List<String> hexNumbers = new ArrayList<>();
@@ -510,13 +521,39 @@ public class HexEditHandler extends AbstractTWRuleHandler {
      *
      * @return The reason to refuse the edit, or {@code null} when there is none
      */
+    @Nullable
     private String refusalFor(Hex original, Hex edited, Coords coords, int boardId, String gamemasterName) {
+        String temperatureRefusal = temperatureRefusal(original, edited);
+        if (temperatureRefusal != null) {
+            return temperatureRefusal;
+        }
         boolean isOccupied = !getGame().getEntitiesVector(coords, boardId).isEmpty();
         List<String> hexProblems = HexEditValidator.problemsWithChange(original, edited, isOccupied);
         if (!hexProblems.isEmpty()) {
             LOGGER.debug("[GMTerrain] {}: refused editing hex {} - {}",
                   gamemasterName, coords.getBoardNum(), hexProblems);
             return String.join(" ", hexProblems);
+        }
+        return null;
+    }
+
+    /**
+     * Checks whether an edit introduces terrain incompatible with the current temperature.
+     *
+     * @param original the original hex
+     * @param edited the proposed hex
+     * @return the reason for refusal, or {@code null} if the edit is compatible
+     */
+    @Nullable
+    private String temperatureRefusal(Hex original, Hex edited) {
+        int temperature = getGame().getPlanetaryConditions().getTemperature();
+        for (int terrainType : new int[] { Terrains.ICE, Terrains.MUD }) {
+            if (!original.containsTerrain(terrainType) && edited.containsTerrain(terrainType)
+                  && !Game.rulesManager.getRulesTerrain().isTerrainAllowedAtTemperature(terrainType, temperature)) {
+                String key = (terrainType == Terrains.ICE) ? "HexEditDialog.incompatibleIceTemperature"
+                      : "HexEditDialog.incompatibleMudTemperature";
+                return Messages.getString(key, temperature);
+            }
         }
         return null;
     }

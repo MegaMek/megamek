@@ -46,6 +46,7 @@ import megamek.common.Report;
 import megamek.common.board.Coords;
 import megamek.common.compute.ComputeArc;
 import megamek.common.game.Game;
+import megamek.common.options.OptionsConstants;
 import megamek.common.units.Entity;
 import megamek.common.units.Tank;
 import megamek.common.units.Targetable;
@@ -78,6 +79,10 @@ public class SearchlightAttackAction extends AbstractAttackAction {
     }
 
     public static boolean isPossible(Game game, int attackerId, Targetable target, SearchlightAttackAction exempt) {
+        if (!Game.rulesManager.getRulesEnvironment().usesStandardLightRules(
+              game.getOptions().booleanOption(OptionsConstants.RULES_CORE_LIGHT))) {
+            return false;
+        }
         final Entity attacker = game.getEntity(attackerId);
 
         // can't light up if either you or the target don't exist, or you don't have your light on
@@ -177,6 +182,10 @@ public class SearchlightAttackAction extends AbstractAttackAction {
      * @return True if new hexes were added, else false.
      */
     public boolean setHexesIlluminated(Game game) {
+        if (!Game.rulesManager.getRulesEnvironment().usesStandardLightRules(
+              game.getOptions().booleanOption(OptionsConstants.RULES_CORE_LIGHT))) {
+            return false;
+        }
         boolean hexesAdded = false;
 
         final Entity attacker = getEntity(game);

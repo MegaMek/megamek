@@ -763,6 +763,8 @@ public class MoveStep implements Serializable {
             }
         } else {
             calcMovementCostFor(game, prev, cachedEntityState);
+            setMp(getMp() + Game.rulesManager.getRulesEnvironment()
+                  .windMovementCost(game.getPlanetaryConditions(), entity, getMovementMode()));
             addNightwalkerLightCost(game, cachedEntityState);
         }
         // check for water
@@ -3334,7 +3336,9 @@ public class MoveStep implements Serializable {
                      + "Nightwalker cost {}", movingEntity.getDisplayName(), getPosition(),
               game.getPlanetaryConditions().getLight(), paysCarefulPenalties, movingEntity.isNightwalker(), getMp());
         // A step that costs nothing (e.g. 0 MP infantry's free hex) never pays light penalties
-        if (!movingEntity.isNightwalker() || (getMp() == 0) || !paysCarefulPenalties) {
+        if (!movingEntity.isNightwalker() || (getMp() == 0) || !paysCarefulPenalties
+              || !Game.rulesManager.getRulesEnvironment().usesStandardLightRules(
+                    game.getOptions().booleanOption(OptionsConstants.RULES_CORE_LIGHT))) {
             return;
         }
         Light light = game.getPlanetaryConditions().getLight();
@@ -3415,25 +3419,28 @@ public class MoveStep implements Serializable {
         // Apply careful movement MP penalties for fog and light (TO pg 63)
         if (paysCarefulMovementPenalties(game)) {
             // Fog
-            switch (conditions.getFog()) {
-                case FOG_LIGHT:
-                    if (!isFogSpecialist) {
-                        mp += 1;
-                    }
-                    break;
-                case FOG_HEAVY:
-                    if (!isFogSpecialist) {
-                        mp += 2;
-                    } else {
-                        mp += 1;
-                    }
-                    break;
-                default:
+            if (Game.rulesManager.getRulesEnvironment().usesStandardFogRules()) {
+                switch (conditions.getFog()) {
+                    case FOG_LIGHT:
+                        if (!isFogSpecialist) {
+                            mp += 1;
+                        }
+                        break;
+                    case FOG_HEAVY:
+                        if (!isFogSpecialist) {
+                            mp += 2;
+                        } else {
+                            mp += 1;
+                        }
+                        break;
+                    default:
+                }
             }
 
             // Light TO:AR 6th ed. p. 34. A Nightwalker's light cost depends on whether the step ends past walk MP,
             // which is only known once the whole step is priced, so addNightwalkerLightCost adds it afterwards.
-            if (!entity.isNightwalker()) {
+            if (!entity.isNightwalker() && Game.rulesManager.getRulesEnvironment().usesStandardLightRules(
+                  game.getOptions().booleanOption(OptionsConstants.RULES_CORE_LIGHT))) {
                 mp += lightMovementPenalty(conditions.getLight(), isLightSpecialist, en.isUsingSearchlight());
             }
         }
@@ -3529,10 +3536,23 @@ public class MoveStep implements Serializable {
                     }
                 }
                 // if using non-careful movement on ice then reduce cost
-                if (destHex.containsTerrain(Terrains.ICE) && !isCareful() && (nDestEl == destHex.getLevel())) {
+                if (Game.rulesManager.getRulesTerrain().nonCarefulIceMovementDiscount()
+                      && destHex.containsTerrain(Terrains.ICE) && !isCareful() && (nDestEl == destHex.getLevel())) {
                     mp--;
                 }
 
+            }
+        } else if (Game.rulesManager.getRulesTerrain().mudAndIceCostsApplyOnRoads()
+              && (getClearance() == 0) && (nDestEl == destHex.getLevel())) {
+            if (destHex.containsTerrain(Terrains.MUD)) {
+                mp += destHex.getTerrain(Terrains.MUD).movementCost(getEntity());
+            }
+            if (destHex.containsTerrain(Terrains.ICE)) {
+                mp += destHex.getTerrain(Terrains.ICE).movementCost(getEntity());
+            }
+            if (destHex.containsTerrain(Terrains.SNOW)
+                  && !Game.rulesManager.getRulesTerrain().usesStandardSnowTerrainRules()) {
+                mp += destHex.getTerrain(Terrains.SNOW).movementCost(getEntity());
             }
         } // End not-along-road
 
@@ -3761,6 +3781,10 @@ public class MoveStep implements Serializable {
             var ex = new IllegalArgumentException("Coordinates " + src + " and " + dest + " are not adjacent.");
             LOGGER.error("", ex);
             throw ex;
+        }
+
+        if (!Game.rulesManager.getRulesTerrain().canCrossIceSurface(srcHex, destHex, srcEl, elevation)) {
+            return false;
         }
 
         if ((type == MoveStepType.CLIMB_MODE_ON) || (type == MoveStepType.CLIMB_MODE_OFF)) {
@@ -4222,6 +4246,12 @@ public class MoveStep implements Serializable {
               game.getBoard(boardId).getHex(entity.getPosition()).getLevel() +
               getAvailableJumpMP(entity) +
               (type == MoveStepType.DFA ? 1 : 0)))) {
+            return false;
+        }
+
+        if (!src.equals(dest) && Game.rulesManager.getRulesTerrain().snowPreventsMovement(entity)
+              && (game.getBoard(boardId).getHex(src).containsTerrain(Terrains.SNOW)
+                    || game.getBoard(boardId).getHex(dest).containsTerrain(Terrains.SNOW))) {
             return false;
         }
 

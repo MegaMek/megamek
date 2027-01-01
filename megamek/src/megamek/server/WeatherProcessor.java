@@ -104,7 +104,8 @@ public class WeatherProcessor extends DynamicTerrainProcessor {
                 ice = true;
             }
         }
-        if (conditions.getWeather().isHeavySnow() && board.isGround()) {
+        if (conditions.getWeather().isHeavySnow() && board.isGround()
+              && Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(conditions.getWeather())) {
             heavySnowTurn = heavySnowTurn + 1;
             if (heavySnowTurn == 4) {
                 lightSnow = true;
@@ -129,6 +130,11 @@ public class WeatherProcessor extends DynamicTerrainProcessor {
             }
         }
 
+        ice &= Game.rulesManager.getRulesTerrain()
+              .isTerrainAllowedAtTemperature(Terrains.ICE, conditions.getTemperature());
+        boolean mudAllowed = Game.rulesManager.getRulesTerrain()
+              .isTerrainAllowedAtTemperature(Terrains.MUD, conditions.getTemperature());
+
         if (lightSnow) {
             Report r = new Report(5505, Report.PUBLIC);
             vPhaseReport.addElement(r);
@@ -147,6 +153,14 @@ public class WeatherProcessor extends DynamicTerrainProcessor {
             for (int currentYCoord = 0; currentYCoord < height; currentYCoord++) {
                 Coords currentCoords = new Coords(currentXCoord, currentYCoord);
                 Hex currentHex = board.getHex(currentXCoord, currentYCoord);
+
+                if (!Game.rulesManager.getRulesTerrain().usesStandardSnowTerrainRules()
+                      && !currentHex.containsTerrain(Terrains.SNOW)) {
+                    Game.rulesManager.getRulesTerrain().applySnowfallTerrain(currentHex, conditions.getWeather());
+                    if (currentHex.containsTerrain(Terrains.SNOW)) {
+                        markHexUpdate(currentCoords, board);
+                    }
+                }
 
                 // check for fires and potentially put them out
                 if (currentHex.containsTerrain(Terrains.FIRE)) {
@@ -204,7 +218,7 @@ public class WeatherProcessor extends DynamicTerrainProcessor {
                       && currentHex.getFireTurn() == 3) {
                     currentHex.removeTerrain(Terrains.SNOW);
                     markHexUpdate(currentCoords, board);
-                    if (!currentHex.containsTerrain(Terrains.MUD)
+                    if (mudAllowed && !currentHex.containsTerrain(Terrains.MUD)
                           && !currentHex.containsTerrain(Terrains.WATER)) {
                         currentHex.addTerrain(new Terrain(Terrains.MUD, 1));
                         markHexUpdate(currentCoords, board);
@@ -216,19 +230,20 @@ public class WeatherProcessor extends DynamicTerrainProcessor {
                       && currentHex.getFireTurn() == 1) {
                     currentHex.removeTerrain(Terrains.SNOW);
                     markHexUpdate(currentCoords, board);
-                    if (!currentHex.containsTerrain(Terrains.MUD)
+                    if (mudAllowed && !currentHex.containsTerrain(Terrains.MUD)
                           && !currentHex.containsTerrain(Terrains.WATER)) {
                         currentHex.addTerrain(new Terrain(Terrains.MUD, 1));
                         markHexUpdate(currentCoords, board);
                     }
                 }
 
-                if (currentHex.containsTerrain(Terrains.ICE)
+                if (Game.rulesManager.getRulesTerrain().iceCanBeDestroyed()
+                      && currentHex.containsTerrain(Terrains.ICE)
                       && currentHex.containsTerrain(Terrains.FIRE)
                       && currentHex.getFireTurn() == 2) {
                     currentHex.removeTerrain(Terrains.ICE);
                     markHexUpdate(currentCoords, board);
-                    if (!currentHex.containsTerrain(Terrains.MUD)
+                    if (mudAllowed && !currentHex.containsTerrain(Terrains.MUD)
                           && !currentHex.containsTerrain(Terrains.WATER)) {
                         currentHex.addTerrain(new Terrain(Terrains.MUD, 1));
                         markHexUpdate(currentCoords, board);
@@ -243,7 +258,8 @@ public class WeatherProcessor extends DynamicTerrainProcessor {
                 }
 
                 // check for rapids/torrents created by wind
-                if (currentHex.terrainLevel(Terrains.WATER) > 0) {
+                if (currentHex.terrainLevel(Terrains.WATER) > 0
+                      && Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(conditions.getWeather())) {
                     if (conditions.getWind().isStrongerThan(Wind.STORM)) {
                         if (!(currentHex.terrainLevel(Terrains.RAPIDS) > 1)) {
                             currentHex.addTerrain(new Terrain(Terrains.RAPIDS, 2));

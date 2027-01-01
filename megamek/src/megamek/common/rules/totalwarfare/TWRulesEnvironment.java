@@ -33,7 +33,169 @@ package megamek.common.rules.totalwarfare;
  */
 
 
+import megamek.common.planetaryConditions.PlanetaryConditions;
+import megamek.common.planetaryConditions.Weather;
+import megamek.common.planetaryConditions.Wind;
 import megamek.common.rules.RulesEnvironment;
+import megamek.common.units.Entity;
+import megamek.common.units.EntityMovementMode;
+import megamek.common.units.Targetable;
 
 public class TWRulesEnvironment extends RulesEnvironment {
+    /** {@inheritDoc} */
+    @Override
+    public boolean usesStandardWeatherRules(Weather weather) {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean isBlizzard(PlanetaryConditions conditions) {
+        Weather weather = conditions.getWeather();
+        return (weather.isLightSnow() || weather.isModerateSnow() || weather.isSnowFlurries() || weather.isHeavySnow())
+              && !conditions.getWind().isWeakerThan(Wind.MOD_GALE);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean weatherDisablesFire(Weather weather) {
+        return false;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean weatherAllowedAtTemperature(Weather weather, int temperature) {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean usesStandardLightRules(boolean coreLightOption) {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean usesStandardFogRules() {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean usesStandardBlowingSandRules() {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean usesStandardWindRules() {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int windPilotingModifier(PlanetaryConditions conditions, Entity entity) {
+        return conditions.getWindPilotPenalty(entity);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean requiresWindJumpCheck(PlanetaryConditions conditions, Entity entity) {
+        return false;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int windJumpFallLevels(PlanetaryConditions conditions, Entity entity) {
+        return 0;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int lowVisibilityModifier(PlanetaryConditions conditions, Entity attacker, Targetable target) {
+        return 0;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int windMovementCost(PlanetaryConditions conditions, Entity entity, EntityMovementMode movementMode) {
+        return 0;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int temperatureHeatChange(Entity entity, PlanetaryConditions conditions) {
+        if (entity.isSpaceborne()) {
+            return 0;
+        }
+        int difference = conditions.getTemperatureDifference(50, -30);
+        return (conditions.getTemperature() > 50) ? difference : -difference;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean temperatureColdIsDissipation() {
+        return false;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int temperatureAvoidModifier(Entity entity, PlanetaryConditions conditions) {
+        return 0;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int lifeSupportDamage(int normalDamage, int heat, boolean torsoCockpit,
+          PlanetaryConditions conditions) {
+        return normalDamage;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int temperatureForWeather(Weather weather, int temperature) {
+        return PlanetaryConditions.setTempFromWeather(weather, temperature);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean usesStandardSnowTemperatureRestrictions() {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public float groundGravity(float gravity) {
+        return gravity;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int gravityFallDamage(Entity entity, int damage, float gravity) {
+        return Math.round(damage * gravity);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int gravityCollapseDamage(Entity entity, int damage, float gravity) {
+        return damage;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean usesGravityMovementEffects() {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean usesTacticalGravityJumpChecks(Entity entity) {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean requiresGravityJumpCheck(Entity entity, float gravity) {
+        return false;
+    }
 }

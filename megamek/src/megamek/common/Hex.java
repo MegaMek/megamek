@@ -666,9 +666,9 @@ public class Hex implements Serializable {
     /**
      * Adds terrain modifiers to PSRs made in this hex
      */
-    public void applyTerrainPilotingModifiers(EntityMovementMode moveMode, PilotingRollData roll,
+    public void applyTerrainPilotingModifiers(Entity entity, PilotingRollData roll,
           boolean enteringRubble) {
-        terrains.values().forEach(t -> t.applyPilotingModifier(moveMode, roll, enteringRubble));
+        terrains.values().forEach(t -> t.applyPilotingModifier(entity, roll, enteringRubble));
     }
 
     /**

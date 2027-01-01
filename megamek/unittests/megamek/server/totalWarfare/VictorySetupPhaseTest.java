@@ -49,6 +49,7 @@ import megamek.common.game.Game;
 import megamek.common.game.GameTurn;
 import megamek.common.options.GameOptions;
 import megamek.common.options.OptionsConstants;
+import megamek.common.planetaryConditions.PlanetaryConditions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -74,6 +75,7 @@ class VictorySetupPhaseTest {
 
         gameOptions = new GameOptions();
         when(game.getOptions()).thenReturn(gameOptions);
+        when(game.getPlanetaryConditions()).thenReturn(new PlanetaryConditions());
         Board groundBoard = mock(Board.class);
         when(groundBoard.isGround()).thenReturn(true);
         when(game.getBoard()).thenReturn(groundBoard);

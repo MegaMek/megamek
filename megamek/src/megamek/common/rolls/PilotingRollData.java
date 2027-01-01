@@ -42,6 +42,7 @@ public class PilotingRollData extends TargetRoll {
     private static final long serialVersionUID = -8965684775619336323L;
     private final int entityId;
     private int location = 0;
+    private int additionalFallLevels;
 
     public PilotingRollData(int entityId) {
         this.entityId = entityId;
@@ -51,7 +52,7 @@ public class PilotingRollData extends TargetRoll {
         super(value, desc);
         this.entityId = entityId;
     }
-    
+
     public PilotingRollData(int entityId, int value, String desc, int location) {
         super(value, desc);
         this.entityId = entityId;
@@ -76,7 +77,21 @@ public class PilotingRollData extends TargetRoll {
     public int getEntityId() {
         return entityId;
     }
-    
+
+    /** @return additional levels applied if this roll causes a fall */
+    public int getAdditionalFallLevels() {
+        return additionalFallLevels;
+    }
+
+    /**
+     * Sets additional levels applied if this roll causes a fall.
+     *
+     * @param additionalFallLevels the additional fall levels
+     */
+    public void setAdditionalFallLevels(int additionalFallLevels) {
+        this.additionalFallLevels = additionalFallLevels;
+    }
+
     // Return the location
     public int getLocation() { return location; }
 

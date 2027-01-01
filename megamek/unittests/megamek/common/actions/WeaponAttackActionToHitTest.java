@@ -79,9 +79,12 @@ import megamek.common.options.OptionsConstants;
 import megamek.common.options.PilotOptions;
 import megamek.common.planetaryConditions.Light;
 import megamek.common.planetaryConditions.PlanetaryConditions;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
 import megamek.common.units.*;
 import megamek.common.weapons.handlers.AttackHandler;
 import megamek.server.totalWarfare.TWGameManager;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
@@ -112,6 +115,7 @@ public class WeaponAttackActionToHitTest {
     PilotOptions mockPilotOptions;
 
     Crew mockCrew;
+    private RulesManager originalRulesManager;
 
     @BeforeAll
     static void setup() {
@@ -120,6 +124,8 @@ public class WeaponAttackActionToHitTest {
 
     @BeforeEach
     void initialize() {
+        originalRulesManager = Game.rulesManager;
+        Game.rulesManager = new TWRulesManager();
         // Mock Players
         mockPlayer = mock(Player.class);
         when(mockPlayer.getTeam()).thenReturn(0);
@@ -156,7 +162,6 @@ public class WeaponAttackActionToHitTest {
         when(mockGame.onConnectedBoards(any(Targetable.class), any(Targetable.class))).thenReturn(true);
         when(mockGame.onTheSameBoard(any(Targetable.class), any(Targetable.class))).thenReturn(true);
         when(mockGame.isOnGroundMap(any(Targetable.class))).thenReturn(true);
-        new Game().initializeRulesManager(OptionsConstants.RULES_CORE);
         // Mock LosEffects
         mockLos = mock(LosEffects.class);
         when(mockGame.getBoard()).thenReturn(mockBoard);
@@ -210,6 +215,10 @@ public class WeaponAttackActionToHitTest {
         when(mockCrew.getOptions()).thenReturn(mockPilotOptions);
     }
 
+    @AfterEach
+    void restoreRulesManager() {
+        Game.rulesManager = originalRulesManager;
+    }
 
     @Test
     void initialTest() {

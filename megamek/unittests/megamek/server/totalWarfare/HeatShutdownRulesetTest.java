@@ -135,4 +135,15 @@ class HeatShutdownRulesetTest {
 
         assertEquals(-1, shutdownTarget());
     }
+
+    @Test
+    void extremeTemperaturesModifyOnlyCoreShutdownAvoidNumbers() {
+        Game.rulesManager = new CoreRulesManager();
+        game.getPlanetaryConditions().setTemperature(65);
+        assertEquals(7, shutdownTarget());
+        game.getPlanetaryConditions().setTemperature(-71);
+        assertEquals(1, shutdownTarget());
+        Game.rulesManager = new TWRulesManager();
+        assertEquals(4, shutdownTarget());
+    }
 }

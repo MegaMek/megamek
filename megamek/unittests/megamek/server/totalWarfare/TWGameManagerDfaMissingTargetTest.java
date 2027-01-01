@@ -32,6 +32,7 @@
  */
 package megamek.server.totalWarfare;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
@@ -52,13 +53,20 @@ import megamek.common.board.Coords;
 import megamek.common.enums.GamePhase;
 import megamek.common.equipment.EquipmentType;
 import megamek.common.game.Game;
+import megamek.common.planetaryConditions.Wind;
 import megamek.common.rolls.PilotingRollData;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.core.CoreRulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
 import megamek.common.units.Entity;
 import megamek.common.units.Targetable;
 import megamek.testUtilities.MMTestUtilities;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 
 /**
  * Regression tests for a death from above whose target is gone by the time the physical phase resolves it.
@@ -180,5 +188,32 @@ class TWGameManagerDfaMissingTargetTest {
         gameManager.resolvePhysicalAttacks();
 
         assertAttackerLanded();
+    }
+
+    /**
+     * The queued DFA landing roll retains the wind fall adjustment for later resolution.
+     *
+     * @param core whether to use Core rules
+     * @param wind the wind strength
+     * @param levels the expected additional fall levels
+     */
+    @ParameterizedTest
+    @CsvSource({"true, CALM, 0", "true, MOD_GALE, 1", "false, MOD_GALE, 0"})
+    void missingTargetDfaCarriesWindFallAdjustment(boolean core, Wind wind, int levels) {
+        RulesManager previous = Game.rulesManager;
+        try {
+            Game.rulesManager = core ? new CoreRulesManager() : new TWRulesManager();
+            game.getPlanetaryConditions().setWind(wind);
+            declareDeathFromAbove(MISSING_TARGET_ID);
+
+            gameManager.resolvePhysicalAttacks();
+
+            ArgumentCaptor<PilotingRollData> roll = ArgumentCaptor.forClass(PilotingRollData.class);
+            verify(gameManager).doEntityDisplacement(eq(attacker), eq(ATTACKER_POSITION), eq(TARGET_POSITION),
+                  roll.capture());
+            assertEquals(levels, roll.getValue().getAdditionalFallLevels());
+        } finally {
+            Game.rulesManager = previous;
+        }
     }
 }

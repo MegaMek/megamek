@@ -157,4 +157,24 @@ class HeatPhaseOutsideHeatTest {
         mek.addOutsideHeat(6);
         assertEquals(6, outsideHeatInTheHeatPhase());
     }
+
+    @Test
+    void coreExtremeHeatCountsTowardTheOutsideHeatCap() {
+        Game.rulesManager = new CoreRulesManager();
+        manager.getGame().getPlanetaryConditions().setTemperature(65);
+        mek.heatFromExternal = 12;
+
+        assertEquals(15, outsideHeatInTheHeatPhase());
+    }
+
+    @Test
+    void coreExtremeColdDissipatesExistingHeat() {
+        Game.rulesManager = new CoreRulesManager();
+        manager.getGame().getPlanetaryConditions().setTemperature(-51);
+        mek.heat = 8;
+        mek.heatFromExternal = 2;
+
+        new HeatResolver(manager).resolveHeat();
+        assertEquals(6, mek.heat);
+    }
 }

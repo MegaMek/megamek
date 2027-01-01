@@ -471,6 +471,7 @@ public class BattleArmor extends Infantry {
             mp = Math.max(mp + weatherMod, 0);
 
             if (conditions.getWeather().isGustingRain()
+                  && Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(conditions.getWeather())
                   && getCrew().getOptions().stringOption(OptionsConstants.MISC_ENV_SPECIALIST)
                   .equals(Crew.ENVIRONMENT_SPECIALIST_RAIN)) {
                 mp += 1;

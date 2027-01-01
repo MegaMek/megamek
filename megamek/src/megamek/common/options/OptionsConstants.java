@@ -586,6 +586,13 @@ public class OptionsConstants {
     public static final String INIT_FRONT_LOAD_INITIATIVE = "front_load_initiative";
     public static final String INIT_INITIATIVE_STREAK_COMPENSATION = "initiative_streak_compensation";
     public static final String RPG_PILOT_ADVANTAGES = "pilot_advantages";
+
+    public static final String SEARCHLIGHTS_ON = "searchlights_on";
+    public static final String RULES_TW = "Total Warfare";
+    public static final String RULES_SYSTEM = "rules_system";
+    public static final String RULES_CORE = "Core Rules";
+    public static final String RULES_CORE_LIGHT = "core_planet_light";
+
     /**
      * @deprecated The separate Manei Domini switch was folded into {@link #ADVANCED_NEURAL_INTERFACE_MODE}: any
      *       setting other than {@link #NEURAL_INTERFACE_MODE_OFF} allows Manei Domini implants. Read it through
@@ -602,10 +609,6 @@ public class OptionsConstants {
     public static final String RPG_CONDITIONAL_EJECTION = "conditional_ejection";
     public static final String RPG_COMBAT_SUITS = "combat_suits";
     public static final String RPG_BEGIN_SHUTDOWN = "begin_shutdown";
-    public static final String SEARCHLIGHTS_ON = "searchlights_on";
-    public static final String RULES_TW = "Total Warfare";
-    public static final String RULES_SYSTEM = "rules_system";
-    public static final String RULES_CORE = "Core Rules";
 
     private OptionsConstants() {
     }

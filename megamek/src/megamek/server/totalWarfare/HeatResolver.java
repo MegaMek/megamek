@@ -493,11 +493,21 @@ class HeatResolver extends AbstractTWRuleHandler {
 
             // how much heat can we sink?
             int toSink = entity.getHeatCapacityWithWater() + radicalHSBonus;
+            int ambientHeat = Game.rulesManager.getRulesEnvironment()
+                  .temperatureHeatChange(entity, getGame().getPlanetaryConditions());
+            if (Game.rulesManager.getRulesEnvironment().temperatureColdIsDissipation() && (ambientHeat < 0)) {
+                toSink -= ambientHeat;
+                entity.getHeatBreakdown().addDissipation(-ambientHeat, Messages.getString("HeatBreakdown.extremeCold"));
+            }
             // Record where the dissipation comes from for the heat-report "sinks" tooltip.
             entity.getHeatBreakdown().addDissipation(entity.getHeatCapacity(), Messages.getString("HeatBreakdown.heatSinks"));
-            int submergedDissipation = entity.getHeatCapacityWithWater() - entity.getHeatCapacity();
+            int snowDissipation = mek.getSnowHeatDissipation();
+            int submergedDissipation = entity.getHeatCapacityWithWater() - entity.getHeatCapacity() - snowDissipation;
             if (submergedDissipation > 0) {
                 entity.getHeatBreakdown().addDissipation(submergedDissipation, Messages.getString("HeatBreakdown.submerged"));
+            }
+            if (snowDissipation > 0) {
+                entity.getHeatBreakdown().addDissipation(snowDissipation, Messages.getString("HeatBreakdown.snow"));
             }
             if (radicalHSBonus > 0) {
                 entity.getHeatBreakdown().addDissipation(radicalHSBonus, Messages.getString("HeatBreakdown.radicalHeatSink"));
@@ -537,7 +547,9 @@ class HeatResolver extends AbstractTWRuleHandler {
                           (entity.heat >= 14 ? 2 : 0) +
                           (entity.heat >= 19 ? 2 : 0) +
                           (entity.heat >= 23 ? 2 : 0) +
-                          (entity.heat >= 28 ? 2 : 0)) - hotDogMod;
+                          (entity.heat >= 28 ? 2 : 0)) - hotDogMod
+                          + Game.rulesManager.getRulesEnvironment()
+                                .temperatureAvoidModifier(entity, getGame().getPlanetaryConditions());
                     Roll diceRoll = Compute.rollD6(2);
                     int rollValue = diceRoll.getIntValue();
                     report = new Report(5040);
@@ -594,7 +606,9 @@ class HeatResolver extends AbstractTWRuleHandler {
                         } else {
                             // roll for startup
                             // always the plain Avoid number; the Avoiding Shutdown rule covers only avoiding one
-                            int startup = HeatShutdownTargets.restart(entity.heat, hotDogMod).getValue();
+                            int startup = HeatShutdownTargets.restart(entity.heat, hotDogMod).getValue()
+                                  + Game.rulesManager.getRulesEnvironment()
+                                        .temperatureAvoidModifier(entity, getGame().getPlanetaryConditions());
                             Roll diceRoll = Compute.rollD6(2);
                             report = new Report(5050);
                             report.subject = entity.getId();
@@ -754,7 +768,9 @@ class HeatResolver extends AbstractTWRuleHandler {
 
             // heat effects: ammo explosion!
             if (entity.heat >= 19) {
-                int boom = (4 + (entity.heat >= 23 ? 2 : 0) + (entity.heat >= 28 ? 2 : 0)) - hotDogMod;
+                int boom = (4 + (entity.heat >= 23 ? 2 : 0) + (entity.heat >= 28 ? 2 : 0)) - hotDogMod
+                      + Game.rulesManager.getRulesEnvironment()
+                            .temperatureAvoidModifier(entity, getGame().getPlanetaryConditions());
                 if (mtHeat) {
                     boom += (entity.heat >= 35 ? 2 : 0) + (entity.heat >= 40 ? 2 : 0) + (entity.heat >= 45 ? 2 : 0);
                     // Last line is a crutch; 45 heat should be no roll
@@ -835,10 +851,21 @@ class HeatResolver extends AbstractTWRuleHandler {
                 if (lifeSupportHeat != null) {
                     heatLimitDesc = lifeSupportHeat.heatLevel();
                     damageToCrew = lifeSupportHeat.damageAmount();
-                    report = new Report(5070);
+                }
+                if (!entity.isSpaceborne()) {
+                    damageToCrew = Game.rulesManager.getRulesEnvironment()
+                          .lifeSupportDamage(damageToCrew, entity.heat, torsoMountedCockpit,
+                                getGame().getPlanetaryConditions());
+                }
+                if (damageToCrew > 0) {
+                    boolean temperatureChangedDamage = (lifeSupportHeat == null)
+                          || (damageToCrew != lifeSupportHeat.damageAmount());
+                    report = new Report(temperatureChangedDamage ? 5071 : 5070);
                     report.subject = entity.getId();
                     report.addDesc(entity);
-                    report.add(heatLimitDesc);
+                    if (!temperatureChangedDamage) {
+                        report.add(heatLimitDesc);
+                    }
                     report.add(damageToCrew);
                     addReport(report);
                     addReport(gameManager.damageCrew(entity, damageToCrew));
@@ -1319,26 +1346,29 @@ class HeatResolver extends AbstractTWRuleHandler {
 
     void adjustHeatExtremeTemp(Entity entity, Vector<Report> vPhaseReport) {
         Report report;
-        int tempDiff = getGame().getPlanetaryConditions().getTemperatureDifference(50, -30);
-        if (entity.isSpaceborne() || (tempDiff == 0)) {
+        int heatChange = Game.rulesManager.getRulesEnvironment()
+              .temperatureHeatChange(entity, getGame().getPlanetaryConditions());
+        if (heatChange == 0) {
             return;
         } else {
-            if (getGame().getPlanetaryConditions().getTemperature() > 50) {
-                int heatToAdd = Game.rulesManager.getRulesArmor().reduceExtremeHeat(entity, tempDiff);
+            if (heatChange > 0) {
+                int heatToAdd = Game.rulesManager.getRulesArmor().reduceExtremeHeat(entity, heatChange);
                 entity.heatFromExternal += heatToAdd;
                 report = new Report(5020);
                 report.subject = entity.getId();
                 report.add(heatToAdd);
                 vPhaseReport.add(report);
-                if (heatToAdd < tempDiff) {
+                if (heatToAdd < heatChange) {
                     report = new Report(5550);
                     vPhaseReport.add(report);
                 }
             } else {
-                entity.heatFromExternal -= tempDiff;
+                if (!Game.rulesManager.getRulesEnvironment().temperatureColdIsDissipation()) {
+                    entity.heatFromExternal += heatChange;
+                }
                 report = new Report(5025);
                 report.subject = entity.getId();
-                report.add(tempDiff);
+                report.add(-heatChange);
                 vPhaseReport.add(report);
             }
         }
@@ -1359,6 +1389,11 @@ class HeatResolver extends AbstractTWRuleHandler {
         boolean usesAvoidingShutdown = Game.rulesManager.getRulesHeat().usesAvoidingShutdown(isAvoidingShutdownOptionOn);
         TargetRoll target = HeatShutdownTargets.shutdownAvoidance(entity.heat, entity.getCrew().getPiloting(),
               hotDogModifier, usesAvoidingShutdown);
+        int temperatureModifier = Game.rulesManager.getRulesEnvironment()
+              .temperatureAvoidModifier(entity, getGame().getPlanetaryConditions());
+        if (temperatureModifier != 0) {
+            target.addModifier(temperatureModifier, Messages.getString("HeatBreakdown.extremeTemperature"));
+        }
         LOGGER.debug("[HeatShutdown] {} at heat {}: avoid on {} ({}); Avoiding Shutdown option {}, in play {}",
               entity.getDisplayName(), entity.heat, target.getValue(), target.getDesc(), isAvoidingShutdownOptionOn,
               usesAvoidingShutdown);

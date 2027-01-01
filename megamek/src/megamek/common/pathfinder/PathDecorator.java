@@ -43,6 +43,7 @@ import megamek.common.Hex;
 import megamek.common.board.Board;
 import megamek.common.board.Coords;
 import megamek.common.enums.MoveStepType;
+import megamek.common.game.Game;
 import megamek.common.moves.MovePath;
 import megamek.common.pathfinder.LongestPathFinder.MovePathMinefieldAvoidanceMinMPMaxDistanceComparator;
 import megamek.common.units.Entity;
@@ -163,17 +164,18 @@ public class PathDecorator {
 
     /**
      * Low gravity multiplies MP: a Mek with 6 walk MP has 150 at 0.04 g, and a path search that size never finishes
-     * (issue #9265). Below 1 g the bot plans only up to the gravity-free limit, as the base path search already does;
-     * at 1 g and above the MP is returned unchanged.
+     * (issue #9265). When gravity affects movement, below 1 g the bot plans only up to the gravity-free limit, as the
+     * base path search already does; otherwise the MP is returned unchanged.
      *
      * @param source the path whose game sets the gravity
      * @param mp     the MP the unit has in this gravity
      * @param limit  the most MP the unit has without the low gravity bonus
      *
-     * @return {@code mp}, or {@code limit} when the gravity is low and {@code mp} is larger
+     * @return {@code mp}, or {@code limit} when low gravity affects movement and {@code mp} is larger
      */
     static int capForLowGravity(MovePath source, int mp, int limit) {
-        if (source.getGame().getPlanetaryConditions().getGravity() >= 1.0f) {
+        if (!Game.rulesManager.getRulesEnvironment().usesGravityMovementEffects()
+              || (source.getGame().getPlanetaryConditions().getGravity() >= 1.0f)) {
             return mp;
         }
         return Math.min(mp, limit);

@@ -46,6 +46,11 @@ import megamek.common.board.Coords;
 import megamek.common.game.Game;
 import megamek.common.options.OptionsConstants;
 import megamek.common.planetaryConditions.Atmosphere;
+import megamek.common.planetaryConditions.Weather;
+import megamek.common.rolls.TargetRoll;
+import megamek.common.rules.RulesManager;
+import megamek.common.rules.core.CoreRulesManager;
+import megamek.common.rules.totalwarfare.TWRulesManager;
 import megamek.common.units.Terrains;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -99,5 +104,51 @@ class GameMasterIgniteTest {
         gameManager.igniteByGameMaster(HEX, Terrains.FIRE_LVL_NORMAL, new Vector<Report>());
 
         assertFalse(hexIsOnFire(), "the planetary conditions make fire impossible, which no order can change");
+    }
+
+    @Test
+    void coreGustingRainPreventsOrdinaryFireButNotMissionOverride() {
+        RulesManager previous = Game.rulesManager;
+        try {
+            Game.rulesManager = new CoreRulesManager();
+            game.getPlanetaryConditions().setWeather(Weather.GUSTING_RAIN);
+            game.getOptions().getOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_START_FIRE).setValue(true);
+            gameManager.ignite(HEX, Terrains.FIRE_LVL_NORMAL, new Vector<>());
+            assertFalse(hexIsOnFire());
+            gameManager.igniteByGameMaster(HEX, Terrains.FIRE_LVL_NORMAL, new Vector<>());
+            assertTrue(hexIsOnFire());
+        } finally {
+            Game.rulesManager = previous;
+        }
+    }
+
+    @Test
+    void totalWarfareGustingRainDoesNotDisableOrdinaryFire() {
+        RulesManager previous = Game.rulesManager;
+        try {
+            Game.rulesManager = new TWRulesManager();
+            game.getPlanetaryConditions().setWeather(Weather.GUSTING_RAIN);
+            game.getOptions().getOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_START_FIRE).setValue(true);
+            gameManager.ignite(HEX, Terrains.FIRE_LVL_NORMAL, new Vector<>());
+            assertTrue(hexIsOnFire());
+        } finally {
+            Game.rulesManager = previous;
+        }
+
+    }
+
+    @Test
+    void coreRejectsAccidentalIgnition() {
+        RulesManager previous = Game.rulesManager;
+        try {
+            Game.rulesManager = new CoreRulesManager();
+            game.getBoard().setHex(0, 0, new Hex(0, "woods:1", null));
+            game.getOptions().getOption(OptionsConstants.ADVANCED_COMBAT_TAC_OPS_START_FIRE).setValue(true);
+            assertFalse(gameManager.tryIgniteHex(HEX, 0, 1, true, false,
+                  new TargetRoll(0, "test"), 12, new Vector<>()));
+            assertFalse(hexIsOnFire());
+        } finally {
+            Game.rulesManager = previous;
+        }
     }
 }

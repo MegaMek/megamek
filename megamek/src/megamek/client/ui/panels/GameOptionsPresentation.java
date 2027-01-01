@@ -150,6 +150,7 @@ final class GameOptionsPresentation {
 
     private static void registerBasicOptions() {
         register(BASIC, LANDING, "landing.rulesSystem", OptionsConstants.RULES_SYSTEM);
+        register(BASIC, LANDING, "landing.rulesSystem", OptionsConstants.RULES_CORE_LIGHT);
         register(BASIC, GENERAL_MATCH_SETUP, "general.matchSetup.teams",
               OptionsConstants.BASE_TEAM_INITIATIVE,
               OptionsConstants.BASE_SET_DEFAULT_TEAM_1,

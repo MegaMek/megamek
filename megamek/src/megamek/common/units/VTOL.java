@@ -652,7 +652,8 @@ public class VTOL extends Tank implements IBomber {
             int weatherMod = conditions.getMovementMods(this);
             mp = Math.max(mp + weatherMod, 0);
 
-            if (getCrew().getOptions()
+            if (Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(conditions.getWeather())
+                  && getCrew().getOptions()
                   .stringOption(OptionsConstants.MISC_ENV_SPECIALIST)
                   .equals(Crew.ENVIRONMENT_SPECIALIST_SNOW)) {
                 if (conditions.getWeather().isIceStorm()) {

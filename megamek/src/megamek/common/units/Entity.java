@@ -9007,12 +9007,13 @@ public abstract class Entity extends TurnOrdered
         }
 
         // check wind conditions for all entities
-        int windMod = conditions.getWindPilotPenalty(this);
+        int windMod = Game.rulesManager.getRulesEnvironment().windPilotingModifier(conditions, this);
         if ((windMod != 0) && !isSpaceborne() && hasAllWeather) {
             roll.addModifier(windMod, conditions.getWind().toString());
         }
 
-        if (!hasAbility(OptionsConstants.UNOFFICIAL_ALL_WEATHER) &&
+        if (Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(conditions.getWeather()) &&
+            !hasAbility(OptionsConstants.UNOFFICIAL_ALL_WEATHER) &&
             getCrew().getOptions()
                      .stringOption(OptionsConstants.MISC_ENV_SPECIALIST)
                      .equals(Crew.ENVIRONMENT_SPECIALIST_RAIN)) {
@@ -9031,7 +9032,8 @@ public abstract class Entity extends TurnOrdered
             }
         }
 
-        if (!hasAbility(OptionsConstants.UNOFFICIAL_ALL_WEATHER) &&
+        if (Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(conditions.getWeather()) &&
+            !hasAbility(OptionsConstants.UNOFFICIAL_ALL_WEATHER) &&
             getCrew().getOptions()
                      .stringOption(OptionsConstants.MISC_ENV_SPECIALIST)
                      .equals(Crew.ENVIRONMENT_SPECIALIST_SNOW)) {
@@ -9045,7 +9047,8 @@ public abstract class Entity extends TurnOrdered
             }
         }
 
-        if (!hasAbility(OptionsConstants.UNOFFICIAL_ALL_WEATHER) &&
+        if (Game.rulesManager.getRulesEnvironment().usesStandardWindRules() &&
+            !hasAbility(OptionsConstants.UNOFFICIAL_ALL_WEATHER) &&
             conditions.getWeather().isClear() &&
             getCrew().getOptions()
                      .stringOption(OptionsConstants.MISC_ENV_SPECIALIST)
@@ -9284,16 +9287,17 @@ public abstract class Entity extends TurnOrdered
         // we need to make this check on the first move forward and anytime the hex is not clear or is a level change
         boolean levelChange = (prevHex != null) && (prevHex.getLevel() != curHex.getLevel());
         boolean moved = (curHex.movementCost(this) > 0) || levelChange;
-        if (conditions.isRecklessConditions() &&
+        if (conditions.isRecklessConditions(game) &&
             !lastPos.equals(curPos) &&
             lastPos.equals(step.getEntity().getPosition())) {
             roll.append(new PilotingRollData(getId(), 0, "moving recklessly"));
         }
         // FIXME: no perfect solution in the current code to determine if hex is clear. I will use movement costs
-        else if (conditions.isRecklessConditions() && !lastPos.equals(curPos) && moved) {
+        else if (conditions.isRecklessConditions(game) && !lastPos.equals(curPos) && moved) {
             roll.append(new PilotingRollData(getId(), 0, "moving recklessly"));
             // ice conditions
-        } else if (curHex.containsTerrain(Terrains.ICE)) {
+        } else if (Game.rulesManager.getRulesTerrain().iceRequiresRecklessChecks()
+              && curHex.containsTerrain(Terrains.ICE)) {
             roll.append(new PilotingRollData(getId(), 0, "moving recklessly"));
         } else if (curHex.containsTerrain(Terrains.BLACK_ICE)) {
             roll.append(new PilotingRollData(getId(), 0, "moving recklessly"));
@@ -9323,6 +9327,51 @@ public abstract class Entity extends TurnOrdered
             return (badLegs >= 3) ? true : false;
         }
         return (badLegs >= 1) ? true : false;
+    }
+
+    /**
+     * Builds the landing check for a jump in nonstandard gravity.
+     *
+     * @param overallMoveType the movement type of the completed path
+     *
+     * @return the landing check, or a check marked as not applicable
+     */
+    public PilotingRollData checkLandingInGravity(EntityMovementType overallMoveType) {
+        PilotingRollData roll = getBasePilotingRoll(overallMoveType);
+        if ((game != null) && (overallMoveType == EntityMovementType.MOVE_JUMP)
+              && Game.rulesManager.getRulesEnvironment()
+                    .requiresGravityJumpCheck(this, game.getPlanetaryConditions().getGravity())) {
+            roll.addModifier(-1, Messages.getString("PilotingRoll.nonstandardGravityJump"));
+            addPilotingModifierForTerrain(roll);
+        } else {
+            roll.addModifier(TargetRoll.CHECK_FALSE, "no gravity jump check required");
+        }
+        return roll;
+    }
+
+    /**
+     * Builds the landing check for a jump in wind.
+     *
+     * @param overallMoveType the movement type of the completed path
+     *
+     * @return the landing check, or a check marked as not applicable
+     */
+    public PilotingRollData checkLandingInWind(EntityMovementType overallMoveType) {
+        PilotingRollData roll = getBasePilotingRoll(overallMoveType);
+        if ((game != null) && (overallMoveType == EntityMovementType.MOVE_JUMP)
+              && Game.rulesManager.getRulesEnvironment().requiresWindJumpCheck(game.getPlanetaryConditions(), this)) {
+            int existingWind = Game.rulesManager.getRulesEnvironment()
+                  .windPilotingModifier(game.getPlanetaryConditions(), this);
+            if (hasAbility(OptionsConstants.UNOFFICIAL_ALL_WEATHER)) {
+                existingWind = 0;
+            }
+            roll.addModifier(1 - existingWind, Messages.getString("PilotingRoll.windJump"));
+            roll.setAdditionalFallLevels(Game.rulesManager.getRulesEnvironment()
+                  .windJumpFallLevels(game.getPlanetaryConditions(), this));
+        } else {
+            roll.addModifier(TargetRoll.CHECK_FALSE, "no wind jump check required");
+        }
+        return roll;
     }
 
     /**
@@ -9465,6 +9514,29 @@ public abstract class Entity extends TurnOrdered
             roll.addModifier(TargetRoll.CHECK_FALSE,
                              "Check false: Entity did not use more MPs walking/running than possible at 1G");
         }
+        return roll;
+    }
+
+    /**
+     * Checks a running facing change in mud.
+     *
+     * @param step the current movement step
+     * @param previousStep the preceding movement step, if any
+     * @param previousFacing the facing before the step
+     * @param movementType the overall movement type
+     * @param hex the hex where the facing change occurs
+     * @return the required piloting roll, or a check-false roll
+     */
+    public PilotingRollData checkMudTurn(MoveStep step, MoveStep previousStep, int previousFacing,
+          EntityMovementType movementType, Hex hex) {
+        if ((step.getFacing() == previousFacing) || (step.getElevation() != 0)
+              || (previousStep != null && previousStep.isHasJustStood())
+              || !Game.rulesManager.getRulesTerrain().requiresMudTurnCheck(this, hex, movementType)) {
+            return new PilotingRollData(id, TargetRoll.CHECK_FALSE, "no running turn in mud");
+        }
+        PilotingRollData roll = getBasePilotingRoll(movementType);
+        addPilotingModifierForTerrain(roll, step);
+        roll.addModifier(-1, Messages.getString("PilotingRoll.runningTurnInMud"));
         return roll;
     }
 
@@ -9957,11 +10029,14 @@ public abstract class Entity extends TurnOrdered
                 roll.addModifier(movementMode == EntityMovementMode.TRACKED ? 1 : 2, "ice");
             }
             if (conditions.isSleeting() ||
-                conditions.getFog().isFogHeavy() ||
-                conditions.getWeather().isHeavyRainOrGustingRainOrDownpour()) {
+                (Game.rulesManager.getRulesEnvironment().usesStandardFogRules()
+                      && conditions.getFog().isFogHeavy()) ||
+                (Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(conditions.getWeather())
+                      && conditions.getWeather().isHeavyRainOrGustingRainOrDownpour())) {
                 roll.addModifier(+1, "fog/rain");
             }
-            if (conditions.getWeather().isHeavySnow()) {
+            if (conditions.getWeather().isHeavySnow()
+                  && Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(conditions.getWeather())) {
                 roll.addModifier(movementMode == EntityMovementMode.TRACKED ? 1 : 2, "snow");
             }
         }
@@ -11780,7 +11855,7 @@ public abstract class Entity extends TurnOrdered
 
     protected int applyGravityEffectsOnMP(int MP) {
         int result = MP;
-        if (game != null) {
+        if ((game != null) && Game.rulesManager.getRulesEnvironment().usesGravityMovementEffects()) {
             float fMP = MP / game.getPlanetaryConditions().getGravity();
             // the rule requires rounding down on .5
             fMP = (Math.abs((Math.round(fMP) - fMP)) == 0.5) ? (float) Math.floor(fMP) : Math.round(fMP);
@@ -12620,7 +12695,7 @@ public abstract class Entity extends TurnOrdered
     public void setSearchlightState(boolean arg) {
         if (hasSearchlight()) {
             searchlightIsActive = arg;
-            if (arg) {
+            if (arg && isUsingSearchlight()) {
                 illuminated = true;
             }
         } else {
@@ -12630,15 +12705,17 @@ public abstract class Entity extends TurnOrdered
 
     public boolean isIlluminated() {
         // Regardless of illuminated state, if we have a searchlight active we are illuminated
-        return illuminated || searchlightIsActive;
+        return illuminated || isUsingSearchlight();
     }
 
     public void setIlluminated(boolean arg) {
-        illuminated = searchlightIsActive || arg;
+        illuminated = isUsingSearchlight() || arg;
     }
 
     public boolean isUsingSearchlight() {
-        return hasSearchlight() && searchlightIsActive;
+        return hasSearchlight() && searchlightIsActive && ((game == null)
+              || Game.rulesManager.getRulesEnvironment().usesStandardLightRules(
+                    game.getOptions().booleanOption(OptionsConstants.RULES_CORE_LIGHT)));
     }
 
     public void setUsedSearchlight(boolean arg) {
@@ -13629,7 +13706,7 @@ public abstract class Entity extends TurnOrdered
             return;
         }
 
-        hex.applyTerrainPilotingModifiers(getMovementMode(), roll, enteringRubble);
+        hex.applyTerrainPilotingModifiers(this, roll, enteringRubble);
         if (hex.containsTerrain(Terrains.JUNGLE) && hasAbility(OptionsConstants.PILOT_TM_FOREST_RANGER)) {
             roll.addModifier(-1, "Forest Ranger");
         }
@@ -13656,6 +13733,22 @@ public abstract class Entity extends TurnOrdered
     public void addPilotingModifierForTerrain(PilotingRollData roll) {
         if (getElevation() <= 0) {
             addPilotingModifierForTerrain(roll, getPosition(), getBoardId());
+        }
+    }
+
+    /**
+     * Adds the Core ice modifier to a piloting check if it was not already applied.
+     *
+     * @param roll the piloting check
+     * @param hex the hex where the check is made
+     * @param elevation the unit's elevation in that hex
+     */
+    public void addIcePilotingModifierIfNeeded(PilotingRollData roll, Hex hex, int elevation) {
+        if ((hex != null) && (elevation == 0) && hex.containsTerrain(Terrains.ICE)
+              && Game.rulesManager.getRulesTerrain().iceAffectsAllMekPilotingChecks()
+              && (this instanceof Mek)
+              && roll.getModifiers().stream().noneMatch(modifier -> modifier.description().equals("Ice"))) {
+            roll.addModifier(Game.rulesManager.getRulesTerrain().mudOrIcePilotingModifier(this, Terrains.ICE), "Ice");
         }
     }
 

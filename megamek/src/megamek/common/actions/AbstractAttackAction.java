@@ -128,6 +128,10 @@ public abstract class AbstractAttackAction extends AbstractEntityAction implemen
         ToHitData toHit = new ToHitData();
 
         PlanetaryConditions conditions = game.getPlanetaryConditions();
+        if (!Game.rulesManager.getRulesEnvironment().usesStandardLightRules(
+              game.getOptions().booleanOption(OptionsConstants.RULES_CORE_LIGHT))) {
+            return toHit;
+        }
         if (conditions.getLight().isDay()) {
             // It's the day, so just return
             return toHit;

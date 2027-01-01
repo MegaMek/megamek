@@ -1169,7 +1169,9 @@ public class ConvInfantry extends Infantry {
             int weatherMod = conditions.getMovementMods(this);
             mp = Math.max(mp + weatherMod, 0);
 
-            if (conditions.getWeather().isGustingRain() && getCrew().getOptions()
+            if (conditions.getWeather().isGustingRain()
+                  && Game.rulesManager.getRulesEnvironment().usesStandardWeatherRules(conditions.getWeather())
+                  && getCrew().getOptions()
                   .stringOption(OptionsConstants.MISC_ENV_SPECIALIST)
                   .equals(Crew.ENVIRONMENT_SPECIALIST_RAIN)) {
                 if ((mp != 0) || getMovementMode().isMotorizedInfantry()) {
@@ -1771,9 +1773,11 @@ public class ConvInfantry extends Infantry {
 
         if (!mpCalculationSetting.ignoreWeather() && (game != null)) {
             PlanetaryConditions conditions = game.getPlanetaryConditions();
-            if (conditions.getWind().isStrongerThan(Wind.MOD_GALE)) {
+            if (Game.rulesManager.getRulesEnvironment().usesStandardWindRules()
+                  && conditions.getWind().isStrongerThan(Wind.MOD_GALE)) {
                 return 0;
-            } else if (conditions.getWind().isModerateGale() &&
+            } else if (Game.rulesManager.getRulesEnvironment().usesStandardWindRules()
+                  && conditions.getWind().isModerateGale() &&
                   !getCrew().getOptions()
                         .stringOption(OptionsConstants.MISC_ENV_SPECIALIST)
                         .equals(Crew.ENVIRONMENT_SPECIALIST_WIND)) {
@@ -1900,7 +1904,8 @@ public class ConvInfantry extends Infantry {
                   hex.containsTerrain(Terrains.ROUGH) ||
                   hex.containsTerrain(Terrains.RUBBLE) ||
                   hex.containsTerrain(Terrains.JUNGLE) ||
-                  (hex.terrainLevel(Terrains.SNOW) > 1) ||
+                  ((hex.terrainLevel(Terrains.SNOW) > 1)
+                        && Game.rulesManager.getRulesTerrain().usesStandardSnowTerrainRules()) ||
                   (hex.terrainLevel(Terrains.GEYSER) == 2)) {
                 return true;
             }

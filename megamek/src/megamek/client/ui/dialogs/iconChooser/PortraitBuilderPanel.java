@@ -515,7 +515,7 @@ class PortraitBuilderPanel extends JPanel {
         if (isFemale != isFemale()) {
             Set<PortraitSection> kept = EnumSet.of(PortraitSection.HAT, PortraitSection.IMPLANT,
                   PortraitSection.UNIFORM, PortraitSection.BACKGROUND);
-            recipe = randomizer.reroll(new PortraitSubject(isFemale, shownAge(), null, null)
+            recipe = randomizer.reroll(new PortraitSubject(isFemale, shownAge(), null, subject.ancestry())
                   .withParents(subject.parents()).withHeadsInFamily(subject.headsInFamily()), recipe, kept);
             showRecipe();
         }
@@ -559,7 +559,7 @@ class PortraitBuilderPanel extends JPanel {
     private void randomize() {
         PortraitRole role = (uniformRole() == null) ? subject.role() : uniformRole();
         Integer age = isAgeFixed ? subject.age() : null;
-        recipe = randomizer.reroll(new PortraitSubject(isFemale(), age, role, null, subject.implants(),
+        recipe = randomizer.reroll(new PortraitSubject(isFemale(), age, role, subject.ancestry(), subject.implants(),
               subject.parents(), subject.headsInFamily()), recipe,
               keptSections());
         showRecipe();

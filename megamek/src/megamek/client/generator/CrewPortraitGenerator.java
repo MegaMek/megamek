@@ -97,9 +97,6 @@ public final class CrewPortraitGenerator {
                     keptPortraits++;
                     continue;
                 }
-                if (crew.getGender(slot) == Gender.RANDOMIZE) {
-                    crew.setGender(RandomGenderGenerator.generate(), slot);
-                }
                 if (giveNewPortrait(entity, crew, slot)) {
                     builtPortraits++;
                 }
@@ -110,6 +107,25 @@ public final class CrewPortraitGenerator {
     }
 
     /**
+     * Builds a new random portrait for every member of a crew. A gender that was never set is rolled and kept, so that
+     * it goes with the portrait from then on.
+     *
+     * @param entity the unit whose crew gets new portraits; its owner must be set
+     *
+     * @return how many portraits were built; 0 if the portrait parts are not installed
+     */
+    public static int replaceAll(Entity entity) {
+        Crew crew = entity.getCrew();
+        int builtPortraits = 0;
+        for (int slot = 0; slot < crew.getSlotCount(); slot++) {
+            if (giveNewPortrait(entity, crew, slot)) {
+                builtPortraits++;
+            }
+        }
+        return builtPortraits;
+    }
+
+    /**
      * Replaces the built portraits that no longer match the gender of the crew member, if the player's client settings
      * ask for generated portraits. Random names bring a random gender with them. Pictures from files are left alone,
      * because nothing says who they show.
@@ -117,22 +133,51 @@ public final class CrewPortraitGenerator {
      * @param entity the unit whose crew got new names
      */
     public static void replaceMismatched(Entity entity) {
-        if (!PreferenceManager.getClientPreferences().generatePortraits()) {
-            return;
-        }
         Crew crew = entity.getCrew();
         for (int slot = 0; slot < crew.getSlotCount(); slot++) {
             Portrait portrait = crew.getPortrait(slot);
-            PortraitRecipe recipe = BuiltPortraits.getRecipe(portrait.getCategory(), portrait.getFilename());
-            Head head = (recipe == null) ? null : BuiltPortraits.getCatalog().findHead(recipe.head());
-            if ((head != null) && (head.isFemale() != crew.getGender(slot).isFemale())
-                  && giveNewPortrait(entity, crew, slot)) {
-                LOGGER.debug("[PortraitBuilder] New portrait for {}, whose gender changed", crew.getName(slot));
+            Portrait matching = matchGender(entity, portrait, crew.getName(slot), crew.getGender(slot));
+            if (matching != portrait) {
+                crew.setPortrait(matching, slot);
             }
         }
     }
 
+    /**
+     * Finds the portrait for one crew member whose gender may have changed, by the rules of
+     * {@link #replaceMismatched(Entity)}.
+     *
+     * @param entity   the unit they crew
+     * @param portrait the portrait they have now
+     * @param name     their full name
+     * @param gender   their gender
+     *
+     * @return a new portrait if the one they have no longer matches their gender, otherwise the one they have
+     */
+    public static Portrait matchGender(Entity entity, Portrait portrait, String name, Gender gender) {
+        if (!PreferenceManager.getClientPreferences().generatePortraits()) {
+            return portrait;
+        }
+        PortraitRecipe recipe = BuiltPortraits.getRecipe(portrait.getCategory(), portrait.getFilename());
+        Head head = (recipe == null) ? null : BuiltPortraits.getCatalog().findHead(recipe.head());
+        if ((head == null) || (head.isFemale() == gender.isFemale())) {
+            return portrait;
+        }
+        Portrait newPortrait = generate(entity, name, gender);
+        if (newPortrait == null) {
+            return portrait;
+        }
+        LOGGER.debug("[PortraitBuilder] New portrait for {}, whose gender changed", name);
+        return newPortrait;
+    }
+
     private static boolean giveNewPortrait(Entity entity, Crew crew, int slot) {
+        if (!BuiltPortraits.isAvailable()) {
+            return false;
+        }
+        if (crew.getGender(slot) == Gender.RANDOMIZE) {
+            crew.setGender(RandomGenderGenerator.generate(), slot);
+        }
         Portrait portrait = generate(entity, crew.getName(slot), crew.getGender(slot));
         if (portrait == null) {
             return false;

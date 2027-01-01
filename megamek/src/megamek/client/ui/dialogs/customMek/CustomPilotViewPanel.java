@@ -489,7 +489,7 @@ public class CustomPilotViewPanel extends JPanel implements Scrollable {
             portraitButton.addActionListener(event -> {
                 final PortraitChooserDialog portraitDialog = new PortraitChooserDialog(
                       parent.getFrame(), portrait,
-                      CrewPortraitGenerator.describe(entity, fldName.getText(), shownGender(slot)), false, false);
+                      CrewPortraitGenerator.describe(entity, fldName.getText(), genderForPortrait(slot)), false, false);
                 if (portraitDialog.showDialog().isConfirmed()) {
                     portrait = portraitDialog.getSelectedItem();
                     portraitButton.setIcon(portraitDialog.getSelectedItem().getImageIcon());
@@ -509,6 +509,9 @@ public class CustomPilotViewPanel extends JPanel implements Scrollable {
                 gender = RandomGenderGenerator.generate();
                 fldName.setText(RandomNameGenerator.getInstance()
                       .generate(gender, isClanPilot(), entity.getOwner().getName()));
+                // a built portrait of the other sex no longer goes with the new name; one chosen after this stays
+                portrait = CrewPortraitGenerator.matchGender(entity, portrait, fldName.getText(), gender);
+                portraitButton.setIcon(portrait.getImageIcon());
             });
             identitySection.add(randomNameButton,
                   GBC.std().fill(GridBagConstraints.HORIZONTAL).weightX(0).insets(0, 0, columnGap, 2));
@@ -553,9 +556,21 @@ public class CustomPilotViewPanel extends JPanel implements Scrollable {
         return identitySection;
     }
 
-    /** @return the crew member's gender; this panel only has one of its own after a random name has been rolled */
-    private Gender shownGender(int slot) {
-        return (gender == Gender.RANDOMIZE) ? entity.getCrew().getGender(slot) : gender;
+    /**
+     * Finds the gender for a new portrait. One that was never set is rolled and kept, so that it is saved together
+     * with the portrait.
+     *
+     * @return the crew member's gender; this panel has one of its own once it was rolled, here or for a random name
+     */
+    private Gender genderForPortrait(int slot) {
+        if (gender == Gender.RANDOMIZE) {
+            Gender crewGender = entity.getCrew().getGender(slot);
+            if (crewGender != Gender.RANDOMIZE) {
+                return crewGender;
+            }
+            gender = RandomGenderGenerator.generate();
+        }
+        return gender;
     }
 
     /** Creates the button that builds a random portrait to suit the name, gender and unit shown in this panel. */
@@ -564,7 +579,7 @@ public class CustomPilotViewPanel extends JPanel implements Scrollable {
         randomPortraitButton.setToolTipText(Messages.getString("CustomMekDialog.RandomPortrait.tooltip"));
         randomPortraitButton.setEnabled(BuiltPortraits.isAvailable());
         randomPortraitButton.addActionListener(event -> {
-            Portrait randomPortrait = CrewPortraitGenerator.generate(entity, fldName.getText(), shownGender(slot));
+            Portrait randomPortrait = CrewPortraitGenerator.generate(entity, fldName.getText(), genderForPortrait(slot));
             if (randomPortrait != null) {
                 portrait = randomPortrait;
                 portraitButton.setIcon(randomPortrait.getImageIcon());

@@ -76,7 +76,6 @@ import megamek.common.force.Force;
 import megamek.common.force.Forces;
 import megamek.common.game.Game;
 import megamek.common.icons.Camouflage;
-import megamek.common.icons.Portrait;
 import megamek.common.interfaces.ForceAssignable;
 import megamek.common.net.packets.InvalidPacketDataException;
 import megamek.common.strategicBattleSystems.SBFFormationConverter;
@@ -652,14 +651,7 @@ public class LobbyActions {
         }
         int builtPortraits = 0;
         for (Entity entity : entities) {
-            Crew crew = entity.getCrew();
-            for (int slot = 0; slot < crew.getSlotCount(); slot++) {
-                Portrait portrait = CrewPortraitGenerator.generate(entity, crew.getName(slot), crew.getGender(slot));
-                if (portrait != null) {
-                    crew.setPortrait(portrait, slot);
-                    builtPortraits++;
-                }
-            }
+            builtPortraits += CrewPortraitGenerator.replaceAll(entity);
         }
         logger.info("[PortraitBuilder] Built {} random portraits for {} units", builtPortraits, entities.size());
         sendUpdates(entities);

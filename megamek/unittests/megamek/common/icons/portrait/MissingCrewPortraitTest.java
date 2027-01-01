@@ -33,6 +33,7 @@
 package megamek.common.icons.portrait;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -156,5 +157,49 @@ class MissingCrewPortraitTest {
         crew.setGender(Gender.MALE, 0);
         CrewPortraitGenerator.replaceMismatched(unit);
         assertEquals(false, showsFemale(crew, 0));
+    }
+
+    @Test
+    void newPortraitsForAWholeCrewKeepTheRolledGender() {
+        // works with the client setting off too, because the player asked for these portraits
+        PreferenceManager.getClientPreferences().setGeneratePortraits(false);
+        for (int attempt = 0; attempt < 20; attempt++) {
+            Entity unit = unitWithCrew(CrewType.DUAL);
+            Crew crew = unit.getCrew();
+            crew.setGender(Gender.RANDOMIZE, 0);
+            crew.setGender(Gender.OTHER_FEMALE, 1);
+            assertEquals(2, CrewPortraitGenerator.replaceAll(unit));
+            assertNotEquals(Gender.RANDOMIZE, crew.getGender(0));
+            assertEquals(Gender.OTHER_FEMALE, crew.getGender(1));
+            assertEquals(crew.getGender(0).isFemale(), showsFemale(crew, 0));
+            assertTrue(showsFemale(crew, 1));
+        }
+    }
+
+    @Test
+    void withoutThePartsNothingIsRolled() {
+        BuiltPortraits.useParts(directory.resolve("missing").toFile());
+        Entity unit = unitWithCrew(CrewType.SINGLE);
+        unit.getCrew().setGender(Gender.RANDOMIZE, 0);
+        assertEquals(0, CrewPortraitGenerator.replaceAll(unit));
+        assertEquals(Gender.RANDOMIZE, unit.getCrew().getGender(0));
+        assertTrue(unit.getCrew().getPortrait(0).hasDefaultFilename());
+    }
+
+    @Test
+    void aRandomNameOfTheOtherGenderBringsANewPortrait() {
+        Entity unit = unitWithCrew(CrewType.SINGLE);
+        Crew crew = unit.getCrew();
+        crew.setGender(Gender.FEMALE, 0);
+        CrewPortraitGenerator.fillInMissing(List.of(unit));
+        Portrait first = crew.getPortrait(0);
+        assertSame(first, CrewPortraitGenerator.matchGender(unit, first, "Anna", Gender.FEMALE));
+
+        crew.setPortrait(CrewPortraitGenerator.matchGender(unit, first, "John", Gender.MALE), 0);
+        assertFalse(showsFemale(crew, 0));
+
+        PreferenceManager.getClientPreferences().setGeneratePortraits(false);
+        Portrait second = crew.getPortrait(0);
+        assertSame(second, CrewPortraitGenerator.matchGender(unit, second, "Anna", Gender.FEMALE));
     }
 }

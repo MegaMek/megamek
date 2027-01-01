@@ -396,6 +396,7 @@ public abstract class Entity extends TurnOrdered
 
     // Variable for manually shutdown Meks.
     protected boolean manualShutdown = false;
+    private boolean manualShutdownThisRound = false;
     protected boolean startupThisPhase = false;
 
     protected boolean shutDown = false;
@@ -1956,6 +1957,9 @@ public abstract class Entity extends TurnOrdered
         }
         setShutDown(true);
         setManualShutdown(true);
+        if ((game != null) && (game.getPhase() != null) && !game.getPhase().isLounge()) {
+            manualShutdownThisRound = true;
+        }
     }
 
     public void performManualStartup() {
@@ -8102,6 +8106,7 @@ public abstract class Entity extends TurnOrdered
      */
     @Override
     public void newRound(int roundNumber) {
+        manualShutdownThisRound = false;
         fell = false;
         struck = false;
         unloadedThisTurn = false;
@@ -12276,12 +12281,11 @@ public abstract class Entity extends TurnOrdered
 
     /**
      * Checks whether this entity has any declaration to make in the PREEND_DECLARATIONS phase, and so should be granted
-     * a turn. This covers initiating new infantry vs. infantry combat plus the end-phase declarations formerly made on
-     * the end report: Nova CEWS network changes, Variable Range Targeting mode changes, crew abandonment, minesweeper
-     * activation, and detonating a demolition charge this player has set.
+     * a turn. This covers manual startup, initiating new infantry vs. infantry combat, and other end-phase declarations.
      */
     public boolean isEligibleForPreEndDeclarations() {
         return canDeclareInfantryAction()
+              || canStartUpInPreEndDeclarations()
               || hasNovaCEWS()
               || hasVariableRangeTargeting()
               || canAnnounceAbandon()
@@ -12316,7 +12320,17 @@ public abstract class Entity extends TurnOrdered
         // Bridge-Layer (AVLB) deployment is declared per unit (TM p.242 / TW); an infantry action is declared once
         // per player per building, so it collapses to one turn like the other player-wide declarations. So does a
         // scan: the player gives every scanning unit its order in the one turn, each sent as it is given.
-        return BridgeLayerLogic.canDeclareBridgeDeploy(this, game);
+        return canStartUpInPreEndDeclarations() || BridgeLayerLogic.canDeclareBridgeDeploy(this, game);
+    }
+
+    /**
+     * A manually shut down unit may start up in pre-end declarations, but not in the round it shut down.
+     */
+    public boolean canStartUpInPreEndDeclarations() {
+return isManualShutdown() && isShutDown() && !manualShutdownThisRound && !isDestroyed()
+              && getCrew().isActive() && !isOffBoard() && !isAssaultDropInProgress()
+              && (getTaserShutdownRounds() == 0) && (getTsempEffect() != MMConstants.TSEMP_EFFECT_SHUTDOWN)
+              && (getEMPShutdownRounds() == 0);
     }
 
     /**
@@ -14091,6 +14105,7 @@ public abstract class Entity extends TurnOrdered
         // Ongoing effects
         infernos.clear();
         manualShutdown = false;
+        manualShutdownThisRound = false;
         carcass = false;
         captured = false;
         clearElectronicEffects();

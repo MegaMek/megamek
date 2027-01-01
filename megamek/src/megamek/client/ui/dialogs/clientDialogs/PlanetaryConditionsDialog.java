@@ -48,6 +48,7 @@ import java.awt.event.FocusEvent;
 import java.awt.event.FocusListener;
 import java.awt.event.KeyEvent;
 import java.io.File;
+import java.util.function.Function;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 
@@ -75,6 +76,7 @@ import megamek.common.planetaryConditions.PlanetaryConditions;
 import megamek.common.planetaryConditions.Weather;
 import megamek.common.planetaryConditions.Wind;
 import megamek.common.planetaryConditions.WindDirection;
+import megamek.common.rules.core.CoreRulesEnvironment;
 import megamek.common.util.ImageUtil;
 import megamek.common.util.StringUtil;
 import megamek.common.util.fileUtils.MegaMekFile;
@@ -153,6 +155,9 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
     private final JCheckBox chkShiftWindStr = new JCheckBox();
     private final JTextField fldTemp = new JTextField(4);
     private final JLabel labTemp = new TipLabel(Messages.getString(PCD + "labTemp"), SwingConstants.RIGHT);
+    private final JLabel labExtremeTemperature = new JLabel(Messages.getString(PCD + "labExtremeTemperature"),
+          SwingConstants.RIGHT);
+    private final JComboBox<CoreTemperature> comExtremeTemperature = new JComboBox<>(CoreTemperature.values());
     private final JTextField fldGrav = new JTextField(4);
     private final JLabel labGrav = new TipLabel(Messages.getString(PCD + "labGrav"), SwingConstants.RIGHT);
     private final JLabel labEMI = new JLabel(Messages.getString(PCD + "EMI"), SwingConstants.RIGHT);
@@ -167,6 +172,11 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
     private boolean userResponse;
 
     private void setupDialog() {
+        comWeather.setRenderer(conditionRenderer(PlanetaryConditionsDialog::weatherEffect));
+        comWind.setRenderer(conditionRenderer(PlanetaryConditionsDialog::windEffect));
+        comWindFrom.setRenderer(conditionRenderer(PlanetaryConditionsDialog::windEffect));
+        comWindTo.setRenderer(conditionRenderer(PlanetaryConditionsDialog::windEffect));
+        comFog.setRenderer(conditionRenderer(PlanetaryConditionsDialog::fogEffect));
         if (Game.rulesManager.getRulesEnvironment().usesStandardWindRules()) {
             comWeather.removeItem(Weather.BLIZZARD);
         }
@@ -208,10 +218,12 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
 
     private JPanel generalSection() {
         JPanel result = new OptionPanel("PlanetaryConditionsDialog.header.general");
-        Content panContent = new Content(new GridLayout(7, 2, 10, 5));
+        Content panContent = new Content(new GridLayout(8, 2, 10, 5));
         result.add(panContent);
         panContent.add(labTemp);
         panContent.add(fldTemp);
+        panContent.add(labExtremeTemperature);
+        panContent.add(comExtremeTemperature);
         panContent.add(labGrav);
         panContent.add(fldGrav);
         panContent.add(labLight);
@@ -271,6 +283,7 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
     private void addListeners() {
         comAtmosphere.addActionListener(listener);
         fldTemp.addFocusListener(this);
+        comExtremeTemperature.addActionListener(listener);
         comLight.addActionListener(listener);
         comAtmosphere.addActionListener(listener);
         fldGrav.addFocusListener(this);
@@ -288,6 +301,7 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
     private void removeListeners() {
         comAtmosphere.removeActionListener(listener);
         fldTemp.removeFocusListener(this);
+        comExtremeTemperature.removeActionListener(listener);
         comLight.removeActionListener(listener);
         comAtmosphere.removeActionListener(listener);
         fldGrav.removeFocusListener(this);
@@ -317,6 +331,7 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
         chkShiftWindDir.setSelected(conditions.shiftingWindDirection());
         chkShiftWindStr.setSelected(conditions.shiftingWindStrength());
         fldTemp.setText(Integer.toString(conditions.getTemperature()));
+        comExtremeTemperature.setSelectedItem(coreTemperatureFor(conditions.getTemperature()));
         fldGrav.setText(Float.toString(conditions.getGravity()));
         chkEMI.setSelected(conditions.getEMI().isEMI());
         chkTerrainAffected.setSelected(conditions.isTerrainAffected());
@@ -521,6 +536,7 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
             default -> 200;
         };
         setMaximumTemperature(maxTemp);
+        setExtremeTemperatureSelection(MathUtility.parseInt(fldTemp.getText(), 25));
     }
 
     /** Sets the wind to at least moderate gale if Blowing Sands is activated. */
@@ -570,6 +586,12 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
                 setVisible(false);
 
             } else if ((e.getSource() instanceof JComboBox<?>) || (e.getSource() instanceof JCheckBox)) {
+                if (e.getSource() == comExtremeTemperature) {
+                    CoreTemperature selectedTemperature = (CoreTemperature) comExtremeTemperature.getSelectedItem();
+                    if (selectedTemperature != null) {
+                        fldTemp.setText(Integer.toString(selectedTemperature.temperature()));
+                    }
+                }
                 if (e.getSource() == chkBlowingSands) {
                     adaptWindToBlowingSands();
                 }
@@ -615,9 +637,98 @@ public class PlanetaryConditionsDialog extends ClientDialog implements FocusList
 
     @Override
     public void focusLost(FocusEvent e) {
+        setExtremeTemperatureSelection(MathUtility.parseInt(fldTemp.getText(), 25));
         butOkay.setEnabled(validateEntries());
     }
 
     @Override
     public void focusGained(FocusEvent e) {}
+
+    private void setExtremeTemperatureSelection(int temperature) {
+        comExtremeTemperature.removeActionListener(listener);
+        comExtremeTemperature.setSelectedItem(coreTemperatureFor(temperature));
+        comExtremeTemperature.addActionListener(listener);
+    }
+
+    private static ListCellRenderer<Object> conditionRenderer(Function<Object, String> effect) {
+        return new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected,
+                  boolean cellHasFocus) {
+                JLabel label = (JLabel) super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+                if (value != null) {
+                    label.setText(value + " (" + effect.apply(value) + ")");
+                }
+                return label;
+            }
+        };
+    }
+
+    private static String weatherEffect(Object value) {
+        Weather weather = (Weather) value;
+        String effectKey = switch (weather) {
+            case HEAVY_RAIN, DOWNPOUR -> "rain";
+            case GUSTING_RAIN -> "rainAndWind";
+            case LIGHT_SNOW, MOD_SNOW, SNOW_FLURRIES, HEAVY_SNOW -> "snowfall";
+            case BLIZZARD -> "snowfallWindLowVisibility";
+            default -> "noEffect";
+        };
+        return Messages.getString(PCD + "coreEffect." + effectKey);
+    }
+
+    private static String windEffect(Object value) {
+        Wind wind = (Wind) value;
+        String effect = wind.isWeakerThan(Wind.MOD_GALE) ? "noEffect" : "wind";
+        return Messages.getString(PCD + "coreEffect." + effect);
+    }
+
+    private static String fogEffect(Object value) {
+        Fog fog = (Fog) value;
+        String effect = fog.isFogNone() ? "noEffect" : "lowVisibility";
+        return Messages.getString(PCD + "coreEffect." + effect);
+    }
+
+    private static CoreTemperature coreTemperatureFor(int temperature) {
+        if (temperature >= CoreRulesEnvironment.EXTREME_HEAT_LEVEL_THREE) {
+            return CoreTemperature.HEAT_3;
+        } else if (temperature >= CoreRulesEnvironment.EXTREME_HEAT_LEVEL_TWO) {
+            return CoreTemperature.HEAT_2;
+        } else if (temperature >= CoreRulesEnvironment.EXTREME_HEAT_LEVEL_ONE) {
+            return CoreTemperature.HEAT_1;
+        } else if (temperature <= CoreRulesEnvironment.EXTREME_COLD_LEVEL_THREE) {
+            return CoreTemperature.COLD_3;
+        } else if (temperature <= CoreRulesEnvironment.EXTREME_COLD_LEVEL_TWO) {
+            return CoreTemperature.COLD_2;
+        } else if (temperature <= CoreRulesEnvironment.EXTREME_COLD_LEVEL_ONE) {
+            return CoreTemperature.COLD_1;
+        }
+        return CoreTemperature.NONE;
+    }
+
+    private enum CoreTemperature {
+        NONE("extremeTemperature.none", 25),
+        HEAT_1("extremeTemperature.heat1", CoreRulesEnvironment.EXTREME_HEAT_LEVEL_ONE + 5),
+        HEAT_2("extremeTemperature.heat2", CoreRulesEnvironment.EXTREME_HEAT_LEVEL_TWO + 5),
+        HEAT_3("extremeTemperature.heat3", CoreRulesEnvironment.EXTREME_HEAT_LEVEL_THREE + 5),
+        COLD_1("extremeTemperature.cold1", CoreRulesEnvironment.EXTREME_COLD_LEVEL_ONE - 5),
+        COLD_2("extremeTemperature.cold2", CoreRulesEnvironment.EXTREME_COLD_LEVEL_TWO - 5),
+        COLD_3("extremeTemperature.cold3", CoreRulesEnvironment.EXTREME_COLD_LEVEL_THREE - 5);
+
+        private final String messageKey;
+        private final int temperature;
+
+        CoreTemperature(String messageKey, int temperature) {
+            this.messageKey = messageKey;
+            this.temperature = temperature;
+        }
+
+        public int temperature() {
+            return temperature;
+        }
+
+        @Override
+        public String toString() {
+            return Messages.getString(PCD + messageKey);
+        }
+    }
 }

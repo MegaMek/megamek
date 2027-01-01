@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025-2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2025-2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -48,20 +48,26 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.Stroke;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.event.MouseMotionAdapter;
 import java.awt.font.FontRenderContext;
 import java.awt.font.GlyphVector;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Path2D;
+import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.IntFunction;
 import javax.swing.JPanel;
 import javax.swing.ToolTipManager;
 import javax.swing.UIManager;
@@ -71,6 +77,8 @@ import megamek.MMConstants;
 import megamek.client.Client;
 import megamek.client.ui.Messages;
 import megamek.client.ui.clientGUI.GUIPreferences;
+import megamek.client.ui.clientGUI.commander.MapViewport;
+import megamek.client.ui.clientGUI.commander.MoveAnimator;
 import megamek.client.ui.clientGUI.overlay.IFF;
 import megamek.client.ui.clientGUI.overlay.OverlayPainter;
 import megamek.client.ui.clientGUI.overlay.OverlayPanel;
@@ -96,7 +104,10 @@ import megamek.common.units.*;
 import org.apache.commons.text.StringEscapeUtils;
 
 /**
- * This class is WIP, commiting just to have an artifact.
+ * The Commander window's map. It draws the board, the units the local player can see, their recent moves and attacks,
+ * in its own map pixels, through a {@link MapViewport} that pans and zooms it. Layers added with
+ * {@link #addMapLayer(MapLayer)} draw on top, such as the Commander's selection and orders; the mouse and keys are
+ * handled elsewhere and act on this map through {@link #coordsAt}, {@link #unitIdAt} and {@link #getViewport()}.
  */
 public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter, HexPickingMap {
     private final Client client;
@@ -106,17 +117,32 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
     private final List<Line> attackActions;
     private final List<OverlayPanel> overlays;
     private final static int unitSize = 10;
+    // how near a click must be to a unit symbol's center, in map pixels, to pick that unit
+    private static final double UNIT_HIT_RADIUS = 10;
 
     private record Blip(int x, int y, String code, IFF iff, Color color, int round) {}
 
     private record Line(int x1, int y1, int x2, int y2, Color color, int round) {}
 
-    // add listener for mouse click and drag, so it changes the value of the xOffset and yOffset  for painting the map
-    private int initialClickX;
-    private int initialClickY;
-    private int xOffset = 50;
-    private int yOffset = 50;
-    private int mSize = -1;
+    // everything is drawn in map pixels; the viewport places and zooms them in the panel
+    private final MapViewport viewport = new MapViewport(50, 50);
+    private static final int xOffset = 0;
+    private static final int yOffset = 0;
+    // where each visible unit's symbol was drawn last, in map pixels, so a click picks exactly what is on screen
+    private final Map<Integer, Point2D.Double> paintedUnitCenters = new LinkedHashMap<>();
+    private final List<MapLayer> mapLayers = new ArrayList<>();
+    private volatile @Nullable Function<MouseEvent, String> tipProvider;
+    private volatile @Nullable MoveFilter moveFilter;
+    private volatile @Nullable java.util.function.Supplier<Color> background;
+    private volatile @Nullable IntFunction<Optional<MoveAnimator.Pose>> unitPoses;
+    private volatile @Nullable Function<Entity, Color> unitColour;
+    private volatile java.util.function.BooleanSupplier heightsShown = () -> true;
+    // the background, terrain, heights and everything the layers draw under the units, as one picture
+    private final ScreenLayerCache baseCache = new ScreenLayerCache(true);
+    private int boardVersion;
+    private volatile @Nullable UnitSymbolPainter symbolPainter;
+    private volatile Color pickColour = Color.YELLOW;
+    private volatile Color autoHitColour = Color.RED;
 
     private static final GUIPreferences GUIP = GUIPreferences.getInstance();
     private static final int[] UNIT_SCALE = { 7, 8, 9, 11, 12, 14, 16 };
@@ -150,7 +176,7 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
         this.game = client.getGame();
         this.overlays = new ArrayList<>();
         this.removedUnits = new ArrayList<>();
-        this.lines = new ArrayList<>();
+        this.lines = new java.util.concurrent.CopyOnWriteArrayList<>();
         this.attackActions = new ArrayList<>();
 
         this.game.addGameListener(new GameListenerAdapter() {
@@ -175,7 +201,7 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
                             coords.getY(),
                             e.getEntity().getDisplayName() + " ID:" + e.getEntity().getId(),
                             IFF.getIFFStatus(e.getEntity(), client.getLocalPlayer()),
-                            e.getEntity().getOwner().getColour().getColour(),
+                            colourOf(e.getEntity()),
                             game.getCurrentRound()));
                 update();
             }
@@ -190,7 +216,14 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
             public void gameEntityChange(GameEntityChangeEvent e) {
                 var movePath = e.getMovePath();
                 if (movePath != null && !movePath.isEmpty()) {
-                    addMovePath(new ArrayList<>(movePath), e.getOldEntity());
+                    MoveFilter filter = moveFilter;
+                    if (filter == null) {
+                        addMovePath(new ArrayList<>(movePath), e.getOldEntity());
+                    } else {
+                        // only the part of the move the filter lets the player see leaves a trail
+                        addTrail(filter.shownSteps(e.getEntity(), e.getOldEntity(), new ArrayList<>(movePath)),
+                              colourOf(e.getEntity()));
+                    }
                 }
             }
 
@@ -212,7 +245,7 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
                     }
                     attackActions.add(new Line(source.getPosition().getX(), source.getPosition().getY(),
                           target.getPosition().getX(), target.getPosition().getY(),
-                          source.getOwner().getColour().getColour(),
+                          colourOf(source),
                           game.getCurrentRound()));
                 }
 
@@ -221,14 +254,8 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
 
         addMouseListener(new MouseAdapter() {
             @Override
-            public void mousePressed(MouseEvent e) {
-                initialClickX = e.getX();
-                initialClickY = e.getY();
-            }
-
-            @Override
             public void mouseClicked(MouseEvent event) {
-                // Swing sends no click after a drag, so panning the map never picks a hex
+                // while an order asks for hexes, a left click picks one; otherwise the Commander input has the mouse
                 if ((event.getButton() == MouseEvent.BUTTON1) && !hexClickListeners.isEmpty()) {
                     Coords coords = coordsAt(event.getX(), event.getY());
                     if (coords != null) {
@@ -237,27 +264,309 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
                 }
             }
         });
-        addMouseWheelListener(e -> {
-            if (e.getWheelRotation() > 0) {
-                mSize = Math.min(mSize + 150, 50_000);
-            } else if (e.getWheelRotation() < 0) {
-                mSize = Math.max(5_000, mSize - 150);
-            }
-        });
         // tooltips come from getToolTipText(MouseEvent), which needs the component registered
         ToolTipManager.sharedInstance().registerComponent(this);
-        addMouseMotionListener(new MouseMotionAdapter() {
-            @Override
-            public void mouseDragged(MouseEvent e) {
-                int deltaX = e.getX() - initialClickX;
-                int deltaY = e.getY() - initialClickY;
-                xOffset += deltaX;
-                yOffset += deltaY;
-                initialClickX = e.getX();
-                initialClickY = e.getY();
-                repaint();
+    }
+
+    /**
+     * Something drawn on top of the map, such as the Commander's selection and orders.
+     */
+    public interface MapLayer {
+        /**
+         * Draws in map pixels, under the viewport's pan and zoom.
+         *
+         * @param graphics the graphics, already transformed to map pixels
+         * @param map      the map, for hex and unit positions
+         */
+        void paintWorld(Graphics2D graphics, BoardViewLessMinimapPanel map);
+
+        /**
+         * Draws in panel pixels, after the map, such as a selection box being dragged.
+         *
+         * @param graphics the panel's graphics
+         * @param map      the map
+         */
+        default void paintScreen(Graphics2D graphics, BoardViewLessMinimapPanel map) {}
+
+        /**
+         * Draws in map pixels over the terrain and under the units, such as a tint or a grid.
+         *
+         * @param graphics the graphics, already transformed to map pixels
+         * @param map      the map
+         */
+        default void paintUnderUnits(Graphics2D graphics, BoardViewLessMinimapPanel map) {}
+
+        /**
+         * Draws in panel pixels over the terrain and under the units, after every layer's
+         * {@link #paintUnderUnits}, such as level numbers that keep their size at any zoom.
+         *
+         * @param graphics the panel's graphics
+         * @param map      the map
+         */
+        default void paintUnderUnitsScreen(Graphics2D graphics, BoardViewLessMinimapPanel map) {}
+
+        /**
+         * Draws in map pixels over the terrain and under everything else the map draws - trails, attack lines, units -
+         * every paint, not kept with the terrain: such as range and threat areas that change with the selection.
+         *
+         * @param graphics the graphics, already transformed to map pixels
+         * @param map      the map
+         */
+        default void paintBelowUnits(Graphics2D graphics, BoardViewLessMinimapPanel map) {}
+
+        /**
+         * What this layer draws under the units depends on, besides the board, the pan and the zoom: the terrain
+         * with everything under the units is kept as one picture and painted again only when this changes.
+         *
+         * @return a value equal to the last one while the layer would draw the same under the units
+         */
+        default Object underUnitsKey() {
+            return "";
+        }
+    }
+
+    /**
+     * Draws a unit's symbol in place of the map's own counters.
+     */
+    public interface UnitSymbolPainter {
+        /**
+         * @param graphics   the graphics, in map pixels
+         * @param unit       the unit, seen by the local player (by eye or on sensors)
+         * @param center     its hex's center, or where it is on its way while it walks, in map pixels
+         * @param facing     the way it faces, 0 to 5, or -1
+         * @param stackIndex 0 for the first unit drawn in its hex, 1 for the next and so on
+         * @param map        the map
+         *
+         * @return where its symbol was drawn, in map pixels, moved aside when it shares its hex, for picking it
+         */
+        Point2D.Double paint(Graphics2D graphics, Entity unit, Point2D.Double center, int facing, int stackIndex,
+              BoardViewLessMinimapPanel map);
+    }
+
+    /**
+     * How a unit is drawn: hidden, as a dot, or in full, and how opaque.
+     *
+     * @param hidden  {@code true} to leave it off the map (it can then not be clicked)
+     * @param dot     {@code true} to draw only a dot of its colour
+     * @param opacity 0 to 1
+     */
+    public record UnitLook(boolean hidden, boolean dot, float opacity) {
+        /** Drawn in full. */
+        public static final UnitLook FULL = new UnitLook(false, false, 1f);
+    }
+
+    private volatile @Nullable Function<Entity, UnitLook> unitLook;
+    private volatile java.util.function.BooleanSupplier trailsShown = () -> true;
+
+    /**
+     * @param unitLook from now on, how each unit is drawn; {@code null} for all in full
+     */
+    public void setUnitLook(@Nullable Function<Entity, UnitLook> unitLook) {
+        this.unitLook = unitLook;
+        repaint();
+    }
+
+    /**
+     * @param trailsShown from now on, whether the units' recent moves are drawn
+     */
+    public void setTrailsShown(java.util.function.BooleanSupplier trailsShown) {
+        this.trailsShown = trailsShown;
+    }
+
+    /**
+     * @param symbolPainter from now on, draws every unit's symbol; {@code null} for the map's own counters
+     */
+    public void setSymbolPainter(@Nullable UnitSymbolPainter symbolPainter) {
+        this.symbolPainter = symbolPainter;
+        repaint();
+    }
+
+    /**
+     * @param unitColour from now on, the colour of a unit's symbol, trail and attack lines; {@code null} for the
+     *                   players' colours as the preferences choose them
+     */
+    public void setUnitColour(@Nullable Function<Entity, Color> unitColour) {
+        this.unitColour = unitColour;
+        repaint();
+    }
+
+    /**
+     * @param pick    from now on, the ring round each hex picked for a bot order
+     * @param autoHit from now on, the crosshair on each artillery auto-hit hex
+     */
+    public void setMarkColours(Color pick, Color autoHit) {
+        pickColour = pick;
+        autoHitColour = autoHit;
+        repaint();
+    }
+
+    /**
+     * @param heightsShown from now on, whether the map writes each hex's height as the preferences choose; a layer
+     *                     that writes the levels itself turns this off
+     */
+    public void setHeightsShown(java.util.function.BooleanSupplier heightsShown) {
+        this.heightsShown = heightsShown;
+    }
+
+    /** The colour of a unit's symbol, trail and attack lines. */
+    public Color colourOf(Entity entity) {
+        Function<Entity, Color> chosen = unitColour;
+        if (chosen != null) {
+            return chosen.apply(entity);
+        }
+        Color iconColor = entity.getOwner().getColour().getColour(false);
+        if (GUIP.getTeamColoring() && (client.getLocalPlayer() != null)) {
+            boolean isLocalTeam = entity.getOwner().getTeam() == client.getLocalPlayer().getTeam();
+            boolean isLocalPlayer = entity.getOwner().equals(client.getLocalPlayer());
+            if (isLocalPlayer) {
+                iconColor = GUIP.getMyUnitColor();
+            } else if (isLocalTeam) {
+                iconColor = GUIP.getAllyUnitColor();
+            } else {
+                iconColor = GUIP.getEnemyUnitColor();
             }
-        });
+        }
+        return iconColor;
+    }
+
+    /**
+     * @param background from now on, the colour round the board; {@code null} for the look-and-feel's
+     */
+    public void setMapBackground(@Nullable java.util.function.Supplier<Color> background) {
+        this.background = background;
+    }
+
+    /**
+     * @return the distance between the centres of two neighbouring hexes, in map pixels: one hex, 30 metres
+     */
+    public double hexStep() {
+        return 2.0 * HEX_SIDE_BY_COS30[zoom];
+    }
+
+    /**
+     * @return a hex's width corner to corner, in map pixels: 36 metres
+     */
+    public double hexWidth() {
+        return 2.0 * HEX_SIDE[zoom];
+    }
+
+    /**
+     * @param layer drawn on top of the map from now on
+     */
+    public void addMapLayer(MapLayer layer) {
+        mapLayers.add(layer);
+    }
+
+    /**
+     * @return the map's pan and zoom
+     */
+    public MapViewport getViewport() {
+        return viewport;
+    }
+
+    /**
+     * @return {@code true} while an order is asking for hexes and a left click picks one
+     */
+    public boolean isPickingHexes() {
+        return !hexClickListeners.isEmpty();
+    }
+
+    /**
+     * @param hex a board hex
+     *
+     * @return its center in map pixels
+     */
+    public Point2D.Double hexCenter(Coords hex) {
+        int[] center = projectToView(hex.getX(), hex.getY());
+        return new Point2D.Double(center[0], center[1]);
+    }
+
+    /**
+     * @return the map-pixel radius of a hex, for sizing marks
+     */
+    public double hexRadius() {
+        return HEX_SIDE[zoom];
+    }
+
+    /**
+     * Adds one side of a hex, in map pixels, to a path, for drawing the edge of an area of hexes.
+     *
+     * @param path      the path to add to
+     * @param hex       a board hex
+     * @param direction the side, 0 (north) to 5 (north-west) clockwise
+     */
+    public void appendHexSide(Path2D path, Coords hex, int direction) {
+        Point2D.Double center = hexCenter(hex);
+        double side = HEX_SIDE[zoom];
+        double halfSide = HEX_SIDE_BY_SIN30[zoom];
+        double halfHeight = HEX_SIDE_BY_COS30[zoom];
+        // the corners clockwise from the west one; side d runs from corner d + 1 to corner d + 2
+        double[] cornerX = { -side, -halfSide, halfSide, side, halfSide, -halfSide };
+        double[] cornerY = { 0, -halfHeight, -halfHeight, 0, halfHeight, halfHeight };
+        int from = (direction + 1) % 6;
+        int to = (direction + 2) % 6;
+        path.moveTo(center.x + cornerX[from], center.y + cornerY[from]);
+        path.lineTo(center.x + cornerX[to], center.y + cornerY[to]);
+    }
+
+    /**
+     * Adds a hex's outline, in map pixels, to a path, so many hexes can be filled in one pass.
+     *
+     * @param path the path to add to
+     * @param hex  a board hex
+     */
+    public void appendHexOutline(Path2D path, Coords hex) {
+        Point2D.Double center = hexCenter(hex);
+        double side = HEX_SIDE[zoom];
+        double halfSide = HEX_SIDE_BY_SIN30[zoom];
+        double halfHeight = HEX_SIDE_BY_COS30[zoom];
+        path.moveTo(center.x - side, center.y);
+        path.lineTo(center.x - halfSide, center.y - halfHeight);
+        path.lineTo(center.x + halfSide, center.y - halfHeight);
+        path.lineTo(center.x + side, center.y);
+        path.lineTo(center.x + halfSide, center.y + halfHeight);
+        path.lineTo(center.x - halfSide, center.y + halfHeight);
+        path.closePath();
+    }
+
+    /**
+     * @param unitId a unit
+     *
+     * @return where its symbol was last drawn, in map pixels, or {@code null} when it was not drawn: off the board,
+     *       or not seen by the local player
+     */
+    public @Nullable Point2D.Double paintedUnitCenter(int unitId) {
+        return paintedUnitCenters.get(unitId);
+    }
+
+    /**
+     * @return the IDs of the units drawn in the last paint, all of them seen by the local player
+     */
+    public Map<Integer, Point2D.Double> paintedUnitCenters() {
+        return Collections.unmodifiableMap(paintedUnitCenters);
+    }
+
+    /**
+     * Finds the unit under a panel point, among the units drawn: a unit the local player cannot see is never found.
+     *
+     * @param pixelX a point of the panel
+     * @param pixelY a point of the panel
+     *
+     * @return the ID of the drawn unit nearest the point within its symbol, or {@code null}
+     */
+    public @Nullable Integer unitIdAt(int pixelX, int pixelY) {
+        Point2D.Double world = viewport.toWorld(pixelX, pixelY);
+        double hitRadius = UNIT_HIT_RADIUS;
+        Integer nearest = null;
+        double nearestDistance = hitRadius * hitRadius;
+        for (Map.Entry<Integer, Point2D.Double> painted : paintedUnitCenters.entrySet()) {
+            double distance = painted.getValue().distanceSq(world);
+            if (distance <= nearestDistance) {
+                nearestDistance = distance;
+                nearest = painted.getKey();
+            }
+        }
+        return nearest;
     }
 
     public void update() {
@@ -281,37 +590,142 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
     int size = -1;
 
     @Override
-    protected void paintComponent(Graphics g) {
-        super.paintComponent(g);
+    protected void paintComponent(Graphics screenGraphics) {
+        super.paintComponent(screenGraphics);
         var height = getHeight();
         var width = getWidth();
-        var board = client.getGame().getBoard();
-        g.setColor(UIManager.getColor("Table.background"));
-        g.fillRect(0, 0, width, height);
-
-        // 1) Create or re-create the cached board image if needed
-        if (boardImage == null
-              || boardNeedsRedraw
-              || size == -1) {
-            if (game.getBoard().getHeight() == 0 || game.getBoard().getWidth() == 0) {
-                return;
+        java.util.function.Supplier<Color> chosen = background;
+        Color ground = (chosen == null) ? UIManager.getColor("Table.background") : chosen.get();
+        // the background, terrain and all under the units, painted again only when one of them, the pan or the zoom
+        // changes
+        if (prepareBoardImage()) {
+            List<Object> baseKey = new ArrayList<>();
+            baseKey.add(boardImage);
+            baseKey.add(boardVersion);
+            baseKey.add(ground);
+            baseKey.add(heightsShown.getAsBoolean());
+            for (MapLayer layer : mapLayers) {
+                baseKey.add(layer.underUnitsKey());
             }
-            boardNeedsRedraw = false;
+            baseCache.draw((Graphics2D) screenGraphics, viewport.toScreenTransform(), width, height, baseKey,
+                  base -> paintBase(base, ground, width, height));
+        } else {
+            screenGraphics.setColor(ground);
+            screenGraphics.fillRect(0, 0, width, height);
+        }
+        Graphics2D g = (Graphics2D) screenGraphics.create();
+        g.transform(viewport.toScreenTransform());
+        try {
+            // what lies on the terrain under everything else: range and threat areas
+            for (MapLayer layer : mapLayers) {
+                Graphics2D layerGraphics = (Graphics2D) g.create();
+                layer.paintBelowUnits(layerGraphics, this);
+                layerGraphics.dispose();
+            }
+            paintMap(g);
+            for (MapLayer layer : mapLayers) {
+                Graphics2D layerGraphics = (Graphics2D) g.create();
+                layer.paintWorld(layerGraphics, this);
+                layerGraphics.dispose();
+            }
+        } finally {
+            g.dispose();
+        }
+        for (MapLayer layer : mapLayers) {
+            Graphics2D layerGraphics = (Graphics2D) screenGraphics.create();
+            layer.paintScreen(layerGraphics, this);
+            layerGraphics.dispose();
+        }
+        paintOverlays(screenGraphics);
+    }
 
+    /**
+     * Makes the terrain image if it is missing or the board changed.
+     *
+     * @return {@code false} while there is no board to draw
+     */
+    private boolean prepareBoardImage() {
+        var board = client.getGame().getBoard();
+        if ((board == null) || (board.getHeight() == 0) || (board.getWidth() == 0)) {
+            return false;
+        }
+        if (boardImage == null || boardNeedsRedraw || size == -1) {
+            boardNeedsRedraw = false;
+            boardVersion++;
             boardImage = MinimapPanel.getMinimapImageMaxZoom(board);
-            size = Math.min(
-                  boardImage.getHeight() / game.getBoard().getHeight(),
-                  boardImage.getWidth() / game.getBoard().getWidth());
+            if (boardImage == null) {
+                // no picture of the terrain could be made: nothing to draw it with yet
+                boardNeedsRedraw = true;
+                return false;
+            }
+            size = Math.min(boardImage.getHeight() / board.getHeight(), boardImage.getWidth() / board.getWidth());
+        }
+        return true;
+    }
+
+    /**
+     * The picture under the units: the background, the terrain, the heights and what the layers draw under the
+     * units.
+     *
+     * @param base the picture's graphics, in panel pixels
+     */
+    private void paintBase(Graphics2D base, Color ground, int width, int height) {
+        base.setColor(ground);
+        // the kept picture reaches past the panel by a margin: its clip
+        java.awt.Rectangle area = base.getClipBounds();
+        if (area == null) {
+            base.fillRect(0, 0, width, height);
+        } else {
+            base.fillRect(area.x, area.y, area.width, area.height);
+        }
+        Graphics2D world = (Graphics2D) base.create();
+        world.transform(viewport.toScreenTransform());
+        try {
+            paintTerrain(world);
+        } finally {
+            world.dispose();
+        }
+        for (MapLayer layer : mapLayers) {
+            Graphics2D layerGraphics = (Graphics2D) base.create();
+            layer.paintUnderUnitsScreen(layerGraphics, this);
+            layerGraphics.dispose();
+        }
+    }
+
+    /** The terrain, the heights and what the layers draw under the units, in map pixels. */
+    private void paintTerrain(Graphics2D g) {
+        var board = client.getGame().getBoard();
+        // 2) Draw the pre-rendered board image; zoomed, each of its pixels stays a sharp block (nearest neighbour)
+        // rather than smeared over its neighbours
+        Object interpolation = g.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+        g.drawImage(boardImage, xOffset, yOffset, null);
+        if (interpolation != null) {
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, interpolation);
         }
 
-        // 2) Draw the pre-rendered board image
-        g.drawImage(boardImage, xOffset, yOffset, null);
-
-        for (int j = 0; j < board.getWidth(); j++) {
-            for (int k = 0; k < board.getHeight(); k++) {
-                Hex h = board.getHex(j, k);
-                paintHeight(g, h, j, k);
+        if (heightsShown.getAsBoolean()) {
+            for (int j = 0; j < board.getWidth(); j++) {
+                for (int k = 0; k < board.getHeight(); k++) {
+                    Hex h = board.getHex(j, k);
+                    paintHeight(g, h, j, k);
+                }
             }
+        }
+
+        // 2b) what the layers draw over the terrain and under the units
+        for (MapLayer layer : mapLayers) {
+            Graphics2D layerGraphics = (Graphics2D) g.create();
+            layer.paintUnderUnits(layerGraphics, this);
+            layerGraphics.dispose();
+        }
+    }
+
+    /** What is drawn over the kept terrain picture every paint: trails, attacks, the lost units and the units. */
+    private void paintMap(Graphics2D g) {
+        var board = client.getGame().getBoard();
+        if ((boardImage == null) || (board == null) || (board.getWidth() == 0)) {
+            return;
         }
 
         // 3) Movement lines
@@ -319,14 +733,27 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
         Stroke dashed = new BasicStroke(3, BasicStroke.CAP_BUTT, BasicStroke.JOIN_BEVEL,
               0, new float[] { 6 }, 3);
         g2d.setStroke(dashed);
-        for (var line : lines) {
+        // the trails gathered into one shape for each colour and age, each step once, and drawn in one pass each:
+        // a dashed line drawn step by step, for every unit over four rounds, was a large part of a busy paint
+        Map<Color, Path2D.Double> trails = new LinkedHashMap<>();
+        java.util.Set<Line> drawn = new java.util.HashSet<>();
+        for (var line : List.copyOf(lines)) {
+            if (!drawn.add(new Line(line.x1, line.y1, line.x2, line.y2, line.color, line.round))) {
+                continue;
+            }
             var delta = Math.max(1, (game.getCurrentRound() + 1 - line.round) * 2);
-
-            g.setColor(fadeColor(line.color.darker(), delta));
-            g2d.setColor(fadeColor(line.color.darker(), delta));
             var p1 = this.projectToView(line.x1, line.y1);
             var p2 = this.projectToView(line.x2, line.y2);
-            g2d.drawLine(p1[0] + xOffset, p1[1] + yOffset, p2[0] + xOffset, p2[1] + yOffset);
+            Path2D.Double trail = trails.computeIfAbsent(fadeColor(line.color.darker(), delta),
+                  color -> new Path2D.Double());
+            trail.moveTo(p1[0] + xOffset, p1[1] + yOffset);
+            trail.lineTo(p2[0] + xOffset, p2[1] + yOffset);
+        }
+        if (trailsShown.getAsBoolean()) {
+            for (Map.Entry<Color, Path2D.Double> trail : trails.entrySet()) {
+                g2d.setColor(trail.getKey());
+                g2d.draw(trail.getValue());
+            }
         }
         lines.removeIf(line -> line.round < currentRound - 4);
         g2d.dispose();
@@ -342,17 +769,33 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
         for (var blip : removedUnits) {
             var delta = Math.max(1, (game.getCurrentRound() + 1 - blip.round) * 2);
             var p1 = this.projectToView(blip.x, blip.y);
-            g.setColor(fadeColor(blip.iff().getDarkColor(), delta));
+            g.setColor(fadeColor((unitColour == null) ? blip.iff().getDarkColor() : blip.color(), delta));
             g.drawRect(p1[0] - 4 + xOffset, p1[1] - 4 + yOffset, 9, 9);
-            g.drawString(blip.code, p1[0] - 10 + xOffset, p1[1] - 15 + yOffset);
+            if (symbolPainter == null) {
+                // the window's own symbols tell lost units in their own way, without names written over the map
+                g.drawString(blip.code, p1[0] - 10 + xOffset, p1[1] - 15 + yOffset);
+            }
         }
 
         // 7) Draw unit symbols
         multiUnits.clear();
+        paintedUnitCenters.clear();
+        Function<Entity, UnitLook> looks = unitLook;
         for (var inGameObject : game.getInGameObjects()) {
             if (inGameObject instanceof Entity entity) {
-                if (entity.getPosition() != null) {
-                    paintUnit(g, entity);
+                UnitLook look = (looks == null) ? UnitLook.FULL : looks.apply(entity);
+                if ((entity.getPosition() != null) && !look.hidden()) {
+                    java.awt.Composite composite = g.getComposite();
+                    if (look.opacity() < 1f) {
+                        g.setComposite(java.awt.AlphaComposite.getInstance(java.awt.AlphaComposite.SRC_OVER,
+                              look.opacity()));
+                    }
+                    if (look.dot()) {
+                        paintDot(g, entity);
+                    } else {
+                        paintUnit(g, entity);
+                    }
+                    g.setComposite(composite);
                 }
                 if (entity.getPosition() != null) {
                     paintSensor(g, entity);
@@ -370,8 +813,6 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
 
         // 9) Hexes picked for a bot order
         drawPickedHexes(g);
-
-        paintOverlays(g);
     }
 
     private void paintHeight(Graphics g, Hex h, int x, int y) {
@@ -446,7 +887,7 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
             int[] center = projectToView(hex.getX(), hex.getY());
             int centerX = center[0] + xOffset;
             int centerY = center[1] + yOffset;
-            g2.setColor(Color.YELLOW);
+            g2.setColor(pickColour);
             g2.drawOval(centerX - unitSize, centerY - unitSize, 2 * unitSize, 2 * unitSize);
             if (pickedHexesNumbered) {
                 String label = String.valueOf(number);
@@ -454,7 +895,7 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
                 int labelY = centerY - unitSize - 2;
                 g2.setColor(Color.BLACK);
                 g2.drawString(label, labelX + 1, labelY + 1);
-                g2.setColor(Color.YELLOW);
+                g2.setColor(pickColour);
                 g2.drawString(label, labelX, labelY);
             }
             number++;
@@ -506,7 +947,7 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
         int baseX = (hex.getX() * (HEX_SIDE[zoom] + HEX_SIDE_BY_SIN30[zoom])) + leftMargin + HEX_SIDE[zoom] + xOffset;
         int baseY = (((2 * hex.getY()) + 1 + (hex.getX() % 2)) * HEX_SIDE_BY_COS30[zoom]) + topMargin + yOffset;
 
-        g.setColor(Color.RED);
+        g.setColor(autoHitColour);
         g.drawOval(baseX - (unitSize - 1), baseY - (unitSize - 1), (2 * unitSize) - 2, (2 * unitSize) - 2);
         g.drawLine(baseX - unitSize - 1, baseY, (baseX - unitSize) + 3, baseY);
         g.drawLine(baseX + unitSize + 1, baseY, (baseX + unitSize) - 3, baseY);
@@ -514,14 +955,66 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
         g.drawLine(baseX, baseY + unitSize + 1, baseX, (baseY + unitSize) - 3);
     }
 
+    /** Draws a unit as a dot of its colour, for a kind of unit the player has shrunk to dots. */
+    private void paintDot(Graphics2D g, Entity entity) {
+        if (!(game instanceof Game twGame) || !EntityVisibilityUtils.detectedOrHasVisual(client.getLocalPlayer(),
+              twGame, entity) || EntityVisibilityUtils.onlyDetectedBySensors(client.getLocalPlayer(), entity)) {
+            return;
+        }
+        Point2D.Double center = hexCenter(entity.getPosition());
+        double size = HEX_SIDE[zoom] * 0.45;
+        g.setColor(Color.BLACK);
+        g.fill(new java.awt.geom.Ellipse2D.Double(center.x - size - 1, center.y - size - 1, (2 * size) + 2,
+              (2 * size) + 2));
+        g.setColor(colourOf(entity));
+        g.fill(new java.awt.geom.Ellipse2D.Double(center.x - size, center.y - size, 2 * size, 2 * size));
+        paintedUnitCenters.put(entity.getId(), center);
+    }
+
     /** Draws the symbol for a single entity. Checks visibility in double-blind. */
     private void paintUnit(Graphics g, Entity entity) {
         int x = entity.getPosition().getX();
         int y = entity.getPosition().getY();
         int facing = entity.getFacing();
-        int baseX = x * (HEX_SIDE[zoom] + HEX_SIDE_BY_SIN30[zoom]) + leftMargin + HEX_SIDE[zoom] + xOffset;
-        int baseY = (2 * y + 1 + (x % 2)) * HEX_SIDE_BY_COS30[zoom] + topMargin + yOffset;
+        double baseX = x * (HEX_SIDE[zoom] + HEX_SIDE_BY_SIN30[zoom]) + leftMargin + HEX_SIDE[zoom] + xOffset;
+        double baseY = (2 * y + 1 + (x % 2)) * HEX_SIDE_BY_COS30[zoom] + topMargin + yOffset;
+        // a unit walking its move is drawn on its way, between the hex it leaves and the one it enters
+        IntFunction<Optional<MoveAnimator.Pose>> poses = unitPoses;
+        Optional<MoveAnimator.Pose> pose = (poses == null) ? Optional.empty() : poses.apply(entity.getId());
+        if (pose.isPresent()) {
+            int[] from = projectToView(pose.get().from().getX(), pose.get().from().getY());
+            int[] to = projectToView(pose.get().to().getX(), pose.get().to().getY());
+            double progress = pose.get().progress();
+            baseX = from[0] + ((to[0] - from[0]) * progress) + xOffset;
+            baseY = from[1] + ((to[1] - from[1]) * progress) + yOffset;
+            facing = pose.get().facing();
+        }
 
+        UnitSymbolPainter painter = symbolPainter;
+        if (painter != null) {
+            // the window draws its own symbols: for every unit the player sees, by eye or only on sensors
+            boolean sensorOnly = EntityVisibilityUtils.onlyDetectedBySensors(client.getLocalPlayer(), entity);
+            if (!sensorOnly && (game instanceof Game twGame)
+                  && !EntityVisibilityUtils.detectedOrHasVisual(client.getLocalPlayer(), twGame, entity)) {
+                return;
+            }
+            Coords hex = entity.getPosition();
+            int stack = pose.isPresent() ? 0 : multiUnits.getOrDefault(hex, 0);
+            if (pose.isEmpty()) {
+                multiUnits.put(hex, stack + 1);
+            }
+            Point2D.Double center = new Point2D.Double(baseX, baseY);
+            Graphics2D symbolGraphics = (Graphics2D) g.create();
+            try {
+                Point2D.Double drawn = painter.paint(symbolGraphics, entity, center, facing, stack, this);
+                if (!sensorOnly) {
+                    paintedUnitCenters.put(entity.getId(), drawn);
+                }
+            } finally {
+                symbolGraphics.dispose();
+            }
+            return;
+        }
         if (EntityVisibilityUtils.onlyDetectedBySensors(client.getLocalPlayer(), entity)) {
             // This unit is visible only as a sensor Return
             String sensorReturn = "?";
@@ -529,8 +1022,8 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
             int width = getFontMetrics(font).stringWidth(sensorReturn) / 2;
             int height = getFontMetrics(font).getHeight() / 2 - 2;
             g.setFont(font);
-            g.setColor(Color.RED);
-            g.drawString(sensorReturn, baseX - width, baseY + height);
+            g.setColor(colourOf(entity));
+            g.drawString(sensorReturn, (int) Math.round(baseX - width), (int) Math.round(baseY + height));
             return;
         } else if (game instanceof Game twGame && !EntityVisibilityUtils.detectedOrHasVisual(client.getLocalPlayer(),
               twGame,
@@ -543,18 +1036,7 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
         Stroke saveStroke = g2.getStroke();
         AffineTransform saveTransform = g2.getTransform();
         // Choose player or team color depending on preferences
-        Color iconColor = entity.getOwner().getColour().getColour(false);
-        if (GUIP.getTeamColoring()) {
-            boolean isLocalTeam = entity.getOwner().getTeam() == client.getLocalPlayer().getTeam();
-            boolean isLocalPlayer = entity.getOwner().equals(client.getLocalPlayer());
-            if (isLocalPlayer) {
-                iconColor = GUIP.getMyUnitColor();
-            } else if (isLocalTeam) {
-                iconColor = GUIP.getAllyUnitColor();
-            } else {
-                iconColor = GUIP.getEnemyUnitColor();
-            }
-        }
+        Color iconColor = colourOf(entity);
 
 
         // Transform for placement and scaling
@@ -562,11 +1044,15 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
         placement.scale(UNIT_SCALE[zoom] / 100.0d, UNIT_SCALE[zoom] / 100.0d);
         g2.transform(placement);
 
-        // Add a position shift if multiple units are present in this hex
+        // Add a position shift if multiple units are present in this hex; a unit on its way stands in none
         Coords p = entity.getPosition();
-        int eStack = multiUnits.getOrDefault(p, 0) + 1;
-        multiUnits.put(p, eStack);
+        int eStack = pose.isPresent() ? 1 : (multiUnits.getOrDefault(p, 0) + 1);
+        if (pose.isEmpty()) {
+            multiUnits.put(p, eStack);
+        }
         g2.translate(20 * (eStack - 1), -20 * (eStack - 1));
+        double stackShift = 20 * (eStack - 1) * (UNIT_SCALE[zoom] / 100.0d);
+        paintedUnitCenters.put(entity.getId(), new Point2D.Double(baseX + stackShift, baseY - stackShift));
 
         Path2D form = MinimapUnitSymbols.getForm(entity);
 
@@ -664,18 +1150,7 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
 
         Graphics2D g2 = (Graphics2D) g;
         Stroke saveStroke = g2.getStroke();
-        Color iconColor = entity.getOwner().getColour().getColour(false);
-        if (GUIP.getTeamColoring()) {
-            boolean isLocalTeam = entity.getOwner().getTeam() == client.getLocalPlayer().getTeam();
-            boolean isLocalPlayer = entity.getOwner().equals(client.getLocalPlayer());
-            if (isLocalPlayer) {
-                iconColor = GUIP.getMyUnitColor();
-            } else if (isLocalTeam) {
-                iconColor = GUIP.getAllyUnitColor();
-            } else {
-                iconColor = GUIP.getEnemyUnitColor();
-            }
-        }
+        Color iconColor = colourOf(entity);
         Color iconColorSemiTransparent = new Color(iconColor.getRed(), iconColor.getGreen(), iconColor.getBlue(), 200);
         // White border to set off the icon from the background
         g2.setStroke(new BasicStroke(2, BasicStroke.CAP_SQUARE, BasicStroke.JOIN_BEVEL));
@@ -744,11 +1219,55 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
     }
 
     /**
+     * Decides which part of each move the player sees: the trail it leaves, and (for a walk shown hex by hex) the way
+     * it is drawn.
+     */
+    public interface MoveFilter {
+        /**
+         * @param unit   the unit as it is now
+         * @param before the unit as it was before the move, or {@code null}
+         * @param steps  the move's steps as the server sent them
+         *
+         * @return the hexes the player sees it pass, in order
+         */
+        List<UnitLocation> shownSteps(Entity unit, @Nullable Entity before, List<UnitLocation> steps);
+    }
+
+    /**
+     * @param moveFilter from now on, decides which part of each move the player sees; {@code null} shows all of it
+     */
+    public void setMoveFilter(@Nullable MoveFilter moveFilter) {
+        this.moveFilter = moveFilter;
+    }
+
+    /**
+     * @param unitPoses from now on, where a unit walking its move is drawn, by unit ID; empty draws it where it
+     *                  stands
+     */
+    public void setUnitPoses(@Nullable IntFunction<Optional<MoveAnimator.Pose>> unitPoses) {
+        this.unitPoses = unitPoses;
+    }
+
+    /**
+     * @param tipProvider from now on, picks the text shown with the mouse resting on the map; {@code null} from it shows
+     *                    the hex's own text
+     */
+    public void setTipProvider(@Nullable Function<MouseEvent, String> tipProvider) {
+        this.tipProvider = tipProvider;
+    }
+
+    /**
      * Shows the hex number under the mouse and the units the local player can see in that hex, with their IDs, so
-     * orders that take a hex number or a unit ID can be given without counting hexes.
+     * orders that take a hex number or a unit ID can be given without counting hexes. With a tip provider set, its
+     * text comes first.
      */
     @Override
     public @Nullable String getToolTipText(MouseEvent event) {
+        Function<MouseEvent, String> provider = tipProvider;
+        String provided = (provider == null) ? null : provider.apply(event);
+        if (provided != null) {
+            return provided;
+        }
         Coords coords = coordsAt(event.getX(), event.getY());
         if (coords == null) {
             return null;
@@ -781,25 +1300,43 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
      *
      * @return the hex under the point, or {@code null} when the point is not over the board
      */
-    private @Nullable Coords coordsAt(int pixelX, int pixelY) {
+    public @Nullable Coords coordsAt(int pixelX, int pixelY) {
+        Point2D.Double world = viewport.toWorld(pixelX, pixelY);
+        return coordsAtWorld(world.x, world.y);
+    }
+
+    /**
+     * Finds the board hex under a map point.
+     *
+     * @param worldX a point in map pixels
+     * @param worldY a point in map pixels
+     *
+     * @return the hex under the point, or {@code null} when the point is not over the board
+     */
+    public @Nullable Coords coordsAtWorld(double worldX, double worldY) {
         var board = game.getBoard();
+        if ((board.getWidth() == 0) || (board.getHeight() == 0)) {
+            return null;
+        }
+        double pixelX = worldX;
+        double pixelY = worldY;
         int columnWidth = HEX_SIDE[zoom] + HEX_SIDE_BY_SIN30[zoom];
-        int roughX = Math.round((float) (pixelX - xOffset - leftMargin - HEX_SIDE[zoom]) / columnWidth);
-        int roughY = Math.round((((float) (pixelY - yOffset - topMargin) / HEX_SIDE_BY_COS30[zoom])
+        int roughX = (int) Math.round((pixelX - xOffset - leftMargin - HEX_SIDE[zoom]) / columnWidth);
+        int roughY = (int) Math.round((((pixelY - yOffset - topMargin) / HEX_SIDE_BY_COS30[zoom])
               - 1 - Math.floorMod(roughX, 2)) / 2);
 
         // the hex is the one whose center is nearest; the rough guess is off by at most one hex either way
         Coords nearest = null;
-        long nearestDistance = Long.MAX_VALUE;
+        double nearestDistance = Double.MAX_VALUE;
         for (int x = roughX - 1; x <= roughX + 1; x++) {
             for (int y = roughY - 1; y <= roughY + 1; y++) {
                 if ((x < 0) || (y < 0) || (x >= board.getWidth()) || (y >= board.getHeight())) {
                     continue;
                 }
                 int[] center = projectToView(x, y);
-                long deltaX = pixelX - (center[0] + xOffset);
-                long deltaY = pixelY - (center[1] + yOffset);
-                long distance = (deltaX * deltaX) + (deltaY * deltaY);
+                double deltaX = pixelX - (center[0] + xOffset);
+                double deltaY = pixelY - (center[1] + yOffset);
+                double distance = (deltaX * deltaX) + (deltaY * deltaY);
                 if (distance < nearestDistance) {
                     nearestDistance = distance;
                     nearest = new Coords(x, y);
@@ -812,13 +1349,26 @@ public class BoardViewLessMinimapPanel extends JPanel implements OverlayPainter,
         return (nearestDistance <= maxDistance) ? nearest : null;
     }
 
+    /**
+     * Draws a trail through hexes a unit passed, each step from the one before.
+     *
+     * @param steps the hexes, in order; fewer than two leave no trail
+     */
+    private void addTrail(List<UnitLocation> steps, Color colour) {
+        for (int index = 1; index < steps.size(); index++) {
+            Coords from = steps.get(index - 1).coords();
+            Coords to = steps.get(index).coords();
+            lines.add(new Line(from.getX(), from.getY(), to.getX(), to.getY(), colour, game.getCurrentRound()));
+        }
+    }
+
     public void addMovePath(List<UnitLocation> unitLocations, Entity entity) {
         Coords previousCoords = entity.getPosition();
         for (var unitLocation : unitLocations) {
             var coords = unitLocation.coords();
             lines.add(new Line(previousCoords.getX(), previousCoords.getY(),
                   coords.getX(), coords.getY(),
-                  Color.GREEN,
+                  colourOf(entity),
                   game.getCurrentRound()));
             previousCoords = coords;
         }

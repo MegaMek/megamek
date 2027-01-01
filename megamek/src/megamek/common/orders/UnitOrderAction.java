@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -96,7 +96,34 @@ public enum UnitOrderAction {
      * Drops the route and holds the unit where it is until given a new route or the Resume order. Its formation,
      * facings and priority stay, so a lance held this way still moves as one afterwards (HammerGS, 2026-10-04).
      */
-    HOLD_POSITION;
+    HOLD_POSITION,
+    /**
+     * The player's move order from the map: replace the route with the given hexes and call off any attack orders.
+     * {@link #ROUTE} keeps attack orders, as the bot uses it to put planned turning points on a route.
+     */
+    MOVE,
+    /** Attack the target unit instead of anything else: the route and other attack orders are dropped. */
+    ATTACK,
+    /** Attack the target unit once the attacks already ordered are done. */
+    ATTACK_ADD,
+    /** The bot's side saw the current attack's target at the given hex: note it, for when it is lost from sight. */
+    ATTACK_SEEN,
+    /** The current attack is done, its target destroyed or lost: take up the next one, or the route. */
+    ATTACK_DONE,
+    /** Call off every attack order, keeping the route. */
+    ATTACK_OFF,
+    /**
+     * Fire at the target unit on the move: keep the route and its waypoints, and shoot the target whenever it is in
+     * range, never leaving the route for it. Other attack orders are dropped.
+     */
+    ATTACK_ON_MOVE;
+
+    /**
+     * @return {@code true} if this action needs a target unit
+     */
+    public boolean needsTarget() {
+        return (this == ATTACK) || (this == ATTACK_ADD) || (this == ATTACK_ON_MOVE);
+    }
 
     /**
      * Returns the orders after this action.
@@ -162,7 +189,46 @@ public enum UnitOrderAction {
     public UnitOrders apply(UnitOrders current, List<Coords> hexes, List<WaypointOrder> waypointOrders,
           OffBoardDirection edge, int facingWhileMoving, int facingWhenStopped, @Nullable OrderPriority priority,
           int currentRound, @Nullable FormationOrder formation) {
+        return apply(current, hexes, waypointOrders, edge, facingWhileMoving, facingWhenStopped, priority,
+              currentRound, formation, null);
+    }
+
+    /**
+     * Returns the orders after this action, for any action including {@link #ATTACK} and {@link #ATTACK_ADD}.
+     *
+     * @param current           the unit's orders now
+     * @param hexes             the hexes for {@link #ROUTE}, {@link #MOVE}, {@link #ADD} and {@link #ATTACK_SEEN}
+     * @param waypointOrders    what to do at each of those hexes, in the same order; missing ones pass through
+     * @param edge              the edge for {@link #MOVE_TO_EDGE} and {@link #EXIT_BY_EDGE}
+     * @param facingWhileMoving the facing while moving for {@link #FACING}, or {@link UnitOrders#FACING_AUTO}
+     * @param facingWhenStopped the facing when stopped for {@link #FACING}, or {@link UnitOrders#FACING_AUTO}
+     * @param priority          the priority for {@link #PRIORITY}; a {@link #ROUTE} with a priority also sets it
+     * @param currentRound      the current round, for {@link #STOP}, {@link #HOLD_STARTED} and {@link #ATTACK_SEEN}
+     * @param formation         the unit's place in a formation, for {@link #FORMATION}
+     * @param targetId          the enemy unit for {@link #ATTACK} and {@link #ATTACK_ADD}
+     *
+     * @return the new orders
+     *
+     * @throws IllegalArgumentException when the action is missing what it needs
+     */
+    public UnitOrders apply(UnitOrders current, List<Coords> hexes, List<WaypointOrder> waypointOrders,
+          OffBoardDirection edge, int facingWhileMoving, int facingWhenStopped, @Nullable OrderPriority priority,
+          int currentRound, @Nullable FormationOrder formation, @Nullable Integer targetId) {
         return switch (this) {
+            case MOVE -> {
+                requireHexes(hexes);
+                UnitOrders routed = current.withoutAttacks().withRoute(hexes, waypointOrders);
+                yield (priority == null) ? routed : routed.withPriority(priority);
+            }
+            case ATTACK -> current.withAttack(requireTarget(targetId));
+            case ATTACK_ADD -> current.withAttackQueued(requireTarget(targetId));
+            case ATTACK_SEEN -> {
+                requireHexes(hexes);
+                yield current.withAttackTargetSeen(hexes.get(0), currentRound);
+            }
+            case ATTACK_DONE -> current.withAttackDone();
+            case ATTACK_OFF -> current.withoutAttacks();
+            case ATTACK_ON_MOVE -> current.withAttackOnTheMove(requireTarget(targetId));
             case ROUTE -> {
                 requireHexes(hexes);
                 UnitOrders routed = current.withRoute(hexes, waypointOrders);
@@ -209,6 +275,13 @@ public enum UnitOrderAction {
         if (hexes.isEmpty()) {
             throw new IllegalArgumentException("A route order needs at least one hex");
         }
+    }
+
+    private static int requireTarget(@Nullable Integer targetId) {
+        if (targetId == null) {
+            throw new IllegalArgumentException("An attack order needs a target unit");
+        }
+        return targetId;
     }
 
     private static OffBoardDirection requireEdge(OffBoardDirection edge) {

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025-2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2025-2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -37,8 +37,10 @@ import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.io.File;
 import java.lang.reflect.InvocationTargetException;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import javax.swing.*;
@@ -50,7 +52,13 @@ import megamek.client.ui.Messages;
 import megamek.client.ui.clientGUI.audio.AudioService;
 import megamek.client.ui.clientGUI.audio.SoundManager;
 import megamek.client.ui.clientGUI.audio.SoundType;
-import megamek.client.ui.clientGUI.overlay.ChatOverlay;
+import megamek.client.ui.clientGUI.commander.BattleRecord;
+import megamek.client.ui.clientGUI.commander.CardCommand;
+import megamek.client.ui.clientGUI.commander.CommanderColumnLayout;
+import megamek.client.ui.clientGUI.commander.CommanderInterface;
+import megamek.client.ui.clientGUI.commander.CommanderLog;
+import megamek.client.ui.clientGUI.commander.CommanderMenuBar;
+import megamek.client.ui.clientGUI.commander.CommanderStatusStrip;
 import megamek.client.ui.dialogs.BotCommands.BotCommandsPanel;
 import megamek.client.ui.dialogs.miniReport.MiniReportDisplayPanel;
 import megamek.client.ui.dialogs.minimap.BoardViewLessMinimapPanel;
@@ -63,7 +71,6 @@ import megamek.common.event.GameListenerAdapter;
 import megamek.common.event.GamePhaseChangeEvent;
 import megamek.common.event.GameVictoryEvent;
 import megamek.common.event.player.GamePlayerChatEvent;
-import megamek.common.units.Entity;
 import megamek.logging.MMLogger;
 
 /**
@@ -74,12 +81,22 @@ public class CommanderGUI implements IClientGUI, ILocalBots {
     private final Client client;
     private final MegaMekController controller;
     private final Map<String, AbstractClient> localBots;
+    private final BattleRecord battleRecord = new BattleRecord(() -> getClient().getGame());
     private final JFrame frame;
     private BoardViewLessMinimapPanel minimap;
+    private CommanderInterface commander;
+    private volatile String commandedBotName;
     private boolean isLoading;
     private JProgressBar progressBar;
     private final AudioService audioService;
     private BotCommandsPanel buttonPanel;
+    private CommanderStatusStrip statusStrip;
+    /** The command column's width at 100% scale; it grows with the GUI scale, at the map's expense. */
+    private static final int COLUMN_WIDTH = 440;
+    /** The share of the command column's height the log and reports take. */
+    private static final double EVENTS_SHARE = 0.2;
+    /** The narrowest the command column gets. */
+    private static final int COLUMN_MINIMUM_WIDTH = 360;
     private JPanel centerPanel;
     private String serverPassword = "";
     private volatile boolean readyRequested = false;
@@ -143,46 +160,110 @@ public class CommanderGUI implements IClientGUI, ILocalBots {
         centerPanel = new JPanel(new BorderLayout());
         RawImagePanel splashImage = UIUtil.createSplashComponent(splashImages, getFrame());
         MiniReportDisplayPanel miniReportDisplayPanel = new MiniReportDisplayPanel(this);
-        miniReportDisplayPanel.setMinimumSize(UIUtil.scaleForGUI(600, 600));
-        miniReportDisplayPanel.setPreferredSize(UIUtil.scaleForGUI(600, 600));
 
         progressBar = new JProgressBar(0, 100);
         progressBar.setIndeterminate(true);
         progressBar.setStringPainted(true);
         progressBar.setVisible(true);
         minimap = new BoardViewLessMinimapPanel(client);
-        var chatOverlay = new ChatOverlay(8);
-        minimap.addOverlay(chatOverlay);
+        // select units on the map and order them with the mouse, as in a real-time strategy game
+        commander = new CommanderInterface(client, minimap,
+              () -> megamek.client.ui.clientGUI.commander.CommanderKeyBinds.isKeyFor(frame));
+        commander.setCommandedBot(commandedBotName);
+        commander.registerKeys(controller);
+        // the server and bots' messages: the newest eight at the bottom of the map, the rest in the Radio tab
+        CommanderLog radio = new CommanderLog();
+        JTextArea radioArea = new JTextArea();
+        radioArea.setEditable(false);
+        radioArea.setLineWrap(true);
+        radioArea.setWrapStyleWord(true);
+        // the newest eight also at the bottom of the map
+        commander.showMessages(radio::getLines);
+        radio.addListener(minimap::repaint);
+        radio.addListener(() -> SwingUtilities.invokeLater(() -> {
+            List<String> lines = radio.getStampedLines();
+            radioArea.setText(String.join("\n", lines.subList(Math.max(0, lines.size() - 100), lines.size())));
+            radioArea.setCaretPosition(radioArea.getDocument().getLength());
+        }));
+        commander.setBots(this::getLocalBots);
         centerPanel.add(splashImage, BorderLayout.CENTER);
-        centerPanel.add(progressBar, BorderLayout.SOUTH);
+        // the map's display switches, above the map
+        centerPanel.add(commander.getMapBar(), BorderLayout.NORTH);
+        // the synchronisation strip under the map: each unit against this round and the next ones
+        centerPanel.add(commander.getSyncStrip(), BorderLayout.SOUTH);
 
-        // Right: List of current entities with their status
-        JPanel rightPanel = new JPanel(new BorderLayout());
-        // Height is left to the layout: frame.getHeight() is still 0 before pack(), so a fixed value here was junk.
-        rightPanel.setMinimumSize(new Dimension(UIUtil.scaleForGUI(600), 0));
+        // Right: one command column of bounded width, in the order the eye needs it - where the game is, what is
+        // selected, the commands, the roster, and the events (the RTS layout research, reports/RTS interface design)
+        // every part keeps its place, whatever is selected or logged: the fixed parts at their own height, the order
+        // log and reports a fixed fifth of the column, and what is left shared by the selection and the roster
+        JPanel column = new JPanel(new CommanderColumnLayout(EVENTS_SHARE));
+        column.setName("commanderColumn");
+        column.setPreferredSize(new Dimension(UIUtil.scaleForGUI(COLUMN_WIDTH), 0));
+        column.setMinimumSize(new Dimension(UIUtil.scaleForGUI(COLUMN_MINIMUM_WIDTH), 0));
 
-        JPanel entityListEntries = new JPanel();
-        JLabel entitiesHeader = new JLabel("Entities in game");
-        entityListEntries.add(entitiesHeader);
-        entityListEntries.setLayout(new BoxLayout(entityListEntries, BoxLayout.Y_AXIS));
+        statusStrip = new CommanderStatusStrip(client::getGame, progressBar);
+        statusStrip.setPalette(commander.getPalette());
+        // an alert whose kind is set to pause the game pauses it
+        commander.setPauser(() -> {
+            if ((buttonPanel != null) && !buttonPanel.isPaused()) {
+                buttonPanel.togglePause();
+            }
+        });
         buttonPanel = new BotCommandsPanel(this.client, audioService, controller);
         buttonPanel.useSpaceForPauseUnpause();
+        // the bot's behaviour is set by the intent row and the behaviour drawer here
+        buttonPanel.hideBehaviorButtons();
         buttonPanel.setServerPassword(serverPassword);
         buttonPanel.setHexPickingMap(minimap);
+        // the pause shows in the strip and on the map, not only on its button
+        buttonPanel.addPropertyChangeListener(BotCommandsPanel.PAUSED_PROPERTY, event -> {
+            boolean paused = Boolean.TRUE.equals(event.getNewValue());
+            statusStrip.setPaused(paused);
+            commander.getOverlay().setPaused(paused);
+        });
 
-        var jScroll = new JScrollPane(entityListEntries);
-        jScroll.setMinimumSize(new Dimension(-1, UIUtil.scaleForGUI(20)));
-        jScroll.setPreferredSize(new Dimension(-1, UIUtil.scaleForGUI(300)));
+        JTabbedPane roster = new JTabbedPane();
+        roster.setName("commanderRoster");
+        roster.addTab(Messages.getString("Commander.roster.own"), new JScrollPane(commander.getUnitList()));
+        roster.setToolTipTextAt(0, Messages.getString("Commander.list.header"));
+        roster.addTab(Messages.getString("Commander.roster.enemy"), new JScrollPane(commander.getEnemyList()));
+        roster.setToolTipTextAt(1, Messages.getString("Commander.roster.enemy.tooltip"));
+        // the order log and the round reports share the bottom, one tab each; the log, filling as orders go out, first
+        miniReportDisplayPanel.setMinimumSize(UIUtil.scaleForGUI(200, 80));
+        JTabbedPane logAndReports = new JTabbedPane();
+        logAndReports.setName("commanderEvents");
+        logAndReports.addTab(Messages.getString("Commander.tab.log"), commander.getLogPanel());
+        logAndReports.addTab(Messages.getString("Commander.tab.reports"), miniReportDisplayPanel);
+        logAndReports.addTab(Messages.getString("Commander.tab.radio"), new JScrollPane(radioArea));
 
-        rightPanel.add(jScroll, BorderLayout.NORTH);
-        rightPanel.add(miniReportDisplayPanel, BorderLayout.CENTER);
-        rightPanel.add(buttonPanel, BorderLayout.SOUTH);
+        // top to bottom: where the game is, what is selected, the command card and the bot's own order menus, the
+        // roster, and the events
+        column.add(statusStrip, CommanderColumnLayout.Part.FIXED);
+        column.add(new JSeparator(), CommanderColumnLayout.Part.FIXED);
+        column.add(commander.getSelectionPanel().inScrollPane(), CommanderColumnLayout.Part.SELECTION);
+        column.add(new JSeparator(), CommanderColumnLayout.Part.FIXED);
+        column.add(commander.getCommandCard(), CommanderColumnLayout.Part.FIXED);
+        // the commander's intent and rules of engagement, and staging with Go
+        column.add(commander.getIntentRow(), CommanderColumnLayout.Part.FIXED);
+        // the bot panel's own size hints are for a strip; the column gives it its preferred height at full width
+        column.add(buttonPanel, CommanderColumnLayout.Part.FIXED);
+        column.add(roster, CommanderColumnLayout.Part.ROSTER);
+        column.add(logAndReports, CommanderColumnLayout.Part.EVENTS);
 
         mainPanel.add(centerPanel, BorderLayout.CENTER);
-        mainPanel.add(rightPanel, BorderLayout.EAST);
+        mainPanel.add(column, BorderLayout.EAST);
 
         frame.getContentPane().add(mainPanel);
+        // every command and switch in a menu, so each can be found without knowing its key
+        frame.setJMenuBar(new CommanderMenuBar(new MenuActions(), commander.getOverlay(), commander.getTeamOptions(),
+              commander.getFormationMenu(), commander.getPalette()));
         frame.pack();
+        // the whole window in the palette's colours, and again whenever the preset changes
+        megamek.client.ui.clientGUI.commander.WindowTheme.apply(frame.getContentPane(), commander.getPalette());
+        commander.getPalette().addListener(() -> javax.swing.SwingUtilities.invokeLater(() -> {
+            megamek.client.ui.clientGUI.commander.WindowTheme.apply(frame.getContentPane(), commander.getPalette());
+            frame.getContentPane().repaint();
+        }));
 
         frame.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         frame.addWindowListener(new WindowAdapter() {
@@ -211,12 +292,14 @@ public class CommanderGUI implements IClientGUI, ILocalBots {
         client.getGame().addGameListener(new GameListenerAdapter() {
             @Override
             public void gamePlayerChat(GamePlayerChatEvent e) {
-                chatOverlay.addChatMessage(e.getPlayer(), e.getMessage());
+                radio.add(((e.getPlayer() == null) ? ">> " : e.getPlayer().getName() + "> ") + e.getMessage());
             }
 
             @Override
             public void gamePhaseChange(GamePhaseChangeEvent e) {
                 super.gamePhaseChange(e);
+                // a picture of the board after each movement and firing phase, for the GIF of the battle
+                battleRecord.phaseEnded(e.getOldPhase());
                 var game = getClient().getGame();
                 var round = game.getCurrentRound();
                 if (e.getOldPhase() == GamePhase.LOUNGE) {
@@ -247,24 +330,9 @@ public class CommanderGUI implements IClientGUI, ILocalBots {
                               .localizedName());
                     }
                 }
-                entityListEntries.removeAll();
-                entityListEntries.add(entitiesHeader);
-                game.getInGameObjects().stream().filter(entity -> entity instanceof Entity).forEach(ent -> {
-                    var entity = (Entity) ent;
-                    var isCrippled = entity.isCrippled(true);
-                    var entityLabelText = entity.getId() + " - " + entity.getDisplayName() + (isCrippled ?
-                          " (Crippled)" :
-                          "");
-                    JLabel entityLabel = new JLabel(entityLabelText);
-                    // Owners are removed at resetGame(), so a late repaint can see a null owner. See issue #8891.
-                    var owner = entity.getOwner();
-                    if (owner != null) {
-                        entityLabel.setForeground(owner.getColour().getColour());
-                    }
-                    entityListEntries.add(entityLabel);
-                });
-                entityListEntries.revalidate();
-                entityListEntries.repaint();
+                // the unit list draws a missing owner in the default colour; owners are removed at resetGame(), so
+                // a late repaint can see a null owner. See issue #8891.
+                SwingUtilities.invokeLater(() -> commander.getUnitList().refresh());
             }
         });
         frame.setVisible(true);
@@ -273,13 +341,175 @@ public class CommanderGUI implements IClientGUI, ILocalBots {
         applyReadyIfRequested();
     }
 
+    /** What the menu bar's entries do. */
+    private final class MenuActions implements CommanderMenuBar.Actions {
+        private megamek.client.ui.clientGUI.commander.CommanderAlertSettings alertSettings;
+
+        @Override
+        public void command(CardCommand command) {
+            commander.command(command);
+        }
+
+        private megamek.client.ui.clientGUI.commander.CommanderLayersDialog layersDialog;
+
+        private megamek.client.ui.clientGUI.commander.CommanderCodesDialog codesDialog;
+
+        @Override
+        public void drawMeasure(megamek.client.ui.clientGUI.commander.ControlMeasures.Kind kind) {
+            commander.drawMeasure(kind);
+        }
+
+        @Override
+        public java.util.List<megamek.client.ui.clientGUI.commander.ControlMeasures.Measure> measures() {
+            return commander.getMeasures().measures();
+        }
+
+        @Override
+        public void toMeasure(megamek.client.ui.clientGUI.commander.ControlMeasures.Measure measure) {
+            commander.sendSelectedTo(measure);
+        }
+
+        @Override
+        public void prepareTrigger() {
+            megamek.client.ui.clientGUI.commander.CommanderTriggerDialog.ask(frame, commander.getMeasures(),
+                  commander.getSelection().getIds());
+        }
+
+        @Override
+        public void clearMeasures() {
+            commander.getMeasures().measures().forEach(measure -> commander.getMeasures().remove(measure.id()));
+        }
+
+        @Override
+        public void go() {
+            commander.getOrders().go();
+        }
+
+        @Override
+        public void why() {
+            commander.explainSelected();
+        }
+
+        @Override
+        public void codes() {
+            if (codesDialog == null) {
+                codesDialog = new megamek.client.ui.clientGUI.commander.CommanderCodesDialog(frame);
+            }
+            codesDialog.setVisible(true);
+        }
+
+        @Override
+        public void layers() {
+            if (layersDialog == null) {
+                layersDialog = new megamek.client.ui.clientGUI.commander.CommanderLayersDialog(frame,
+                      commander.getFilter());
+            }
+            layersDialog.setVisible(true);
+        }
+
+        @Override
+        public void alertSettings() {
+            if (alertSettings == null) {
+                alertSettings = new megamek.client.ui.clientGUI.commander.CommanderAlertSettings(frame,
+                      commander.getEvents(), commander.getOverlay());
+            }
+            alertSettings.setVisible(true);
+        }
+
+        @Override
+        public void afterAction() {
+            var board = client.getGame().getBoard();
+            if ((board == null) || (board.getWidth() == 0)) {
+                return;
+            }
+            new megamek.client.ui.clientGUI.commander.CommanderAfterAction(frame,
+                  commander.getDeviations().history(),
+                  megamek.client.ui.dialogs.minimap.MinimapPanel.getMinimapImageMaxZoom(board), minimap::hexCenter,
+                  commander.getPalette()).setVisible(true);
+        }
+
+        @Override
+        public void pauseOrContinue() {
+            buttonPanel.togglePause();
+        }
+
+        @Override
+        public void selectAll() {
+            commander.selectAllOwn();
+        }
+
+        @Override
+        public void clearSelection() {
+            commander.getSelection().clear();
+        }
+
+        @Override
+        public boolean isGameOver() {
+            return client.getGame().getPhase() == GamePhase.VICTORY;
+        }
+
+        @Override
+        public boolean isPaused() {
+            return (buttonPanel != null) && buttonPanel.isPaused();
+        }
+
+        @Override
+        public void exportGif() {
+            if (battleRecord.frameCount() == 0) {
+                JOptionPane.showMessageDialog(frame, Messages.getString("Commander.menu.exportGif.none"));
+                return;
+            }
+            JFileChooser chooser = new JFileChooser();
+            chooser.setDialogTitle(Messages.getString("Commander.menu.exportGif"));
+            chooser.setSelectedFile(new File("battle.gif"));
+            if (chooser.showSaveDialog(frame) != JFileChooser.APPROVE_OPTION) {
+                return;
+            }
+            File chosen = chooser.getSelectedFile();
+            File target = chosen.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".gif") ? chosen
+                  : new File(chosen.getParentFile(), chosen.getName() + ".gif");
+            var done = battleRecord.exportGif(target);
+            // written on the record's own thread; the order log says when it is saved
+            new Thread(() -> {
+                String message;
+                try {
+                    message = Messages.getString("Commander.menu.exportGif.saved", done.get(), target.getPath());
+                } catch (Exception failure) {
+                    logger.error(failure, "Could not save the battle GIF");
+                    message = Messages.getString("Commander.menu.exportGif.failed", failure.getMessage());
+                }
+                commander.getLog().add(message);
+            }, "Commander GIF export").start();
+        }
+
+        @Override
+        public void printFinalReport() {
+            javax.swing.JEditorPane report = new javax.swing.JEditorPane("text/html",
+                  BattleRecord.finalReportHtml(client));
+            try {
+                report.print();
+            } catch (java.awt.print.PrinterException failure) {
+                logger.error(failure, "Could not print the final report");
+                JOptionPane.showMessageDialog(frame, Messages.getString("Commander.menu.printReport.failed",
+                      failure.getMessage()));
+            }
+        }
+    }
+
     private void setupMinimap() {
         if (isLoading) {
             isLoading = false;
             centerPanel.remove(0);
             centerPanel.add(minimap, BorderLayout.CENTER, 0);
+            centerPanel.revalidate();
+            // the board starts in the middle of the map, not at its top left corner
+            commander.centerMapWhenShown();
             audioService.playSound(SoundType.BING_MY_TURN);
-            SwingUtilities.invokeLater(() -> progressBar.setIndeterminate(false));
+            // the status strip tells the round and phase from now on; the loading bar has done its job
+            SwingUtilities.invokeLater(() -> {
+                progressBar.setIndeterminate(false);
+                progressBar.setVisible(false);
+            });
         }
     }
 
@@ -294,7 +524,9 @@ public class CommanderGUI implements IClientGUI, ILocalBots {
         // windows. Only honor hotkeys (notably the space-bar pause) while this Commander window is the active window
         // and no modal dialog is showing, so pressing space in a MekHQ window does not pause the running scenario.
         // See issue #8888.
-        return !frame.isActive() || UIUtil.isModalDialogDisplayed();
+        // (a key typed in this window: the focus owner it goes to is in it)
+        return !megamek.client.ui.clientGUI.commander.CommanderKeyBinds.isKeyFor(frame)
+              || UIUtil.isModalDialogDisplayed();
     }
 
     /**
@@ -313,8 +545,33 @@ public class CommanderGUI implements IClientGUI, ILocalBots {
         }
     }
 
+    /**
+     * Names the bot whose units the player selects and orders in this window: the bot that plays the player's side.
+     * Enemy and allied bots' units are never selectable. Until a bot is named, every CASPAR bot on the player's team
+     * counts.
+     *
+     * @param botName the bot's player name
+     */
+    public void setCommandedBot(String botName) {
+        this.commandedBotName = botName;
+        if (commander != null) {
+            commander.setCommandedBot(botName);
+        }
+    }
+
+    /**
+     * @return the real-time strategy controls of this window, or {@code null} before it is built
+     */
+    public CommanderInterface getCommander() {
+        return commander;
+    }
+
     @Override
     public void die() {
+        if (commander != null) {
+            commander.dispose();
+        }
+        battleRecord.dispose();
         frame.dispose();
     }
 

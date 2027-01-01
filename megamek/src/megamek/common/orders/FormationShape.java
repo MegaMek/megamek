@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -48,5 +48,9 @@ public enum FormationShape {
     /** A diagonal stepping back to the right of the leader. */
     ECHELON_RIGHT,
     /** One behind the other. */
-    COLUMN
+    COLUMN,
+    /** The leader at the front point, two either side a step behind, one at the rear point; a fifth in the middle. */
+    DIAMOND,
+    /** Two abreast, rank behind rank: the leader at the front left, its partner beside it, the next pair behind. */
+    SQUARE
 }

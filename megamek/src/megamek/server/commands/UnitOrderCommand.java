@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -44,6 +44,7 @@ import megamek.common.Player;
 import megamek.common.board.Coords;
 import megamek.common.orders.*;
 import megamek.common.units.Entity;
+import megamek.common.units.EntityVisibilityUtils;
 import megamek.logging.MMLogger;
 import megamek.server.Server;
 import megamek.server.commands.arguments.Argument;
@@ -87,6 +88,8 @@ public class UnitOrderCommand extends ClientServerCommand {
     public static final String CONTACT = "contact";
     public static final String TOGETHER = "together";
     public static final String ROLE = "role";
+    public static final String TARGET = "target";
+    public static final String QUIET = "quiet";
 
     private static final int HIGHEST_FACING = 5;
 
@@ -119,7 +122,9 @@ public class UnitOrderCommand extends ClientServerCommand {
               new OptionalEnumArgument<>(PACE, Messages.getString("UnitOrder.cmd.pace"), FormationPace.class),
               new OptionalEnumArgument<>(CONTACT, Messages.getString("UnitOrder.cmd.contact"), ContactRule.class),
               new BooleanArgument(TOGETHER, Messages.getString("UnitOrder.cmd.together"), false),
-              new OptionalStringArgument(ROLE, Messages.getString("UnitOrder.cmd.role")));
+              new OptionalStringArgument(ROLE, Messages.getString("UnitOrder.cmd.role")),
+              new OptionalIntegerArgument(TARGET, Messages.getString("UnitOrder.cmd.target")),
+              new BooleanArgument(QUIET, Messages.getString("UnitOrder.cmd.quiet"), false));
     }
 
     @Override
@@ -152,12 +157,22 @@ public class UnitOrderCommand extends ClientServerCommand {
         int facingWhenStopped = facingArgument(args, FACING_WHEN_STOPPED);
         OrderPriority priority = (OrderPriority) args.get(PRIORITY).getValue();
 
+        Integer targetId = args.get(TARGET, OptionalIntegerArgument.class).getValue().orElse(null);
+        if (action.needsTarget() && (targetId != null)) {
+            String targetRefusal = targetRefusalReason(entity, targetId);
+            if (targetRefusal != null) {
+                LOGGER.info("[BotOrders] {} for {} refused: {}", action, entity.getDisplayName(), targetRefusal);
+                server.sendServerChat(connId, targetRefusal);
+                return;
+            }
+        }
+
         UnitOrders newOrders;
         try {
             newOrders = action.apply(entity.getUnitOrders(), hexes, waypointOrders,
                   (edge == null) ? OffBoardDirection.NONE : edge,
                   facingWhileMoving, facingWhenStopped, priority, gameManager.getGame().getCurrentRound(),
-                  formationArgument(args, entity));
+                  formationArgument(args, entity), targetId);
         } catch (IllegalArgumentException missingArgument) {
             // the command base class replies to the sender with the reason and the usage
             LOGGER.info("[BotOrders] {} for {} refused: {}", action, entity.getDisplayName(),
@@ -167,8 +182,11 @@ public class UnitOrderCommand extends ClientServerCommand {
         entity.setUnitOrders(newOrders);
         LOGGER.info("[BotOrders] {} (ID {}) given {}: now {}", entity.getDisplayName(), entity.getId(), action,
               newOrders);
-        server.sendServerChat(connId,
-              Messages.getString("UnitOrder.cmd.success", entity.getDisplayName(), action.name()));
+        // the Commander window orders many units at once and logs one line for the whole order itself
+        if (!args.get(QUIET, BooleanArgument.class).getValue()) {
+            server.sendServerChat(connId,
+                  Messages.getString("UnitOrder.cmd.success", entity.getDisplayName(), action.name()));
+        }
         gameManager.entityUpdate(entity.getId());
     }
 
@@ -207,6 +225,43 @@ public class UnitOrderCommand extends ClientServerCommand {
      */
     public static String roleArgument(@Nullable LanceRole role) {
         return ROLE + '=' + ((role == null) ? LanceRole.NONE_TEXT : role.toCommandText());
+    }
+
+    /**
+     * @return why the unit may not be ordered to attack the target, or {@code null} if it may: the target must be an
+     *       enemy still in the fight that the unit's own side can see, so a typed order cannot find a hidden enemy, nor
+     *       tell which unit a sensor return is
+     */
+    private @Nullable String targetRefusalReason(Entity entity, int targetId) {
+        Entity target = gameManager.getGame().getEntity(targetId);
+        Player owner = entity.getOwner();
+        if ((target == null) || target.isDestroyed() || target.isDoomed() || (target.getPosition() == null)
+              || !EntityVisibilityUtils.detectedOrHasVisual(owner, gameManager.getGame(), target)
+              || EntityVisibilityUtils.onlyDetectedBySensors(owner, target)) {
+            return Messages.getString("UnitOrder.cmd.targetNotSeen", entity.getDisplayName());
+        }
+        if ((target.getOwner() == null) || !target.getOwner().isEnemyOf(owner)) {
+            return Messages.getString("UnitOrder.cmd.targetNotEnemy", entity.getDisplayName(),
+                  target.getDisplayName());
+        }
+        return null;
+    }
+
+    /**
+     * @param targetId the enemy unit
+     *
+     * @return the named argument for it, e.g. {@code target=7}
+     */
+    public static String targetArgument(int targetId) {
+        return TARGET + '=' + targetId;
+    }
+
+    /**
+     * @return the named argument that keeps the server from confirming the order in chat, for a sender that logs its
+     *       own line
+     */
+    public static String quietArgument() {
+        return QUIET + "=true";
     }
 
     /**

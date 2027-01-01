@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -46,7 +46,7 @@ import megamek.common.orders.FormationShape;
  * heading; a hex map has no straight row across, so it alternates between the two hex lines either side of the
  * perpendicular.</p>
  */
-final class FormationPlanner {
+public final class FormationPlanner {
 
     private static final int FACING_COUNT = 6;
 
@@ -62,7 +62,8 @@ final class FormationPlanner {
      *
      * @return the hex the unit should stand in; it may be off the board or somewhere the unit cannot go
      */
-    static Coords idealSlot(Coords leaderPosition, int heading, FormationShape shape, int spacing, int slotIndex) {
+    public static Coords idealSlot(Coords leaderPosition, int heading, FormationShape shape, int spacing,
+          int slotIndex) {
         return switch (shape) {
             case COLUMN -> leaderPosition.translated(turn(heading, 3), spacing * slotIndex);
             case ECHELON_RIGHT -> leaderPosition.translated(turn(heading, 2), spacing * slotIndex);
@@ -70,7 +71,34 @@ final class FormationPlanner {
             case WEDGE -> sectionSlot(leaderPosition, heading, spacing, slotIndex, 4, 2);
             case VEE -> sectionSlot(leaderPosition, heading, spacing, slotIndex, 5, 1);
             case LINE -> lineAbreast(leaderPosition, heading, spacing, slotIndex);
+            case DIAMOND -> diamond(leaderPosition, heading, spacing, slotIndex);
+            case SQUARE -> square(leaderPosition, heading, spacing, slotIndex);
         };
+    }
+
+    /**
+     * A Diamond: the leader at the front point, the next two either side of the middle a spacing behind it, the third
+     * at the rear point two spacings behind, a fifth in the middle and any more in a column behind the rear.
+     */
+    private static Coords diamond(Coords leaderPosition, int heading, int spacing, int slotIndex) {
+        int back = turn(heading, 3);
+        Coords middle = leaderPosition.translated(back, spacing);
+        return switch (slotIndex) {
+            case 1 -> lineSlot(middle, heading, spacing, true);
+            case 2 -> lineSlot(middle, heading, spacing, false);
+            case 3 -> leaderPosition.translated(back, spacing * 2);
+            case 4 -> middle;
+            default -> leaderPosition.translated(back, spacing * (slotIndex - 2));
+        };
+    }
+
+    /**
+     * A Square: two abreast, rank behind rank, a spacing apart each way - the leader at the front left, the second
+     * beside it on the right, the next pair a rank behind.
+     */
+    private static Coords square(Coords leaderPosition, int heading, int spacing, int slotIndex) {
+        Coords rankStart = leaderPosition.translated(turn(heading, 3), spacing * (slotIndex / 2));
+        return ((slotIndex % 2) == 0) ? rankStart : lineSlot(rankStart, heading, spacing, false);
     }
 
     /**

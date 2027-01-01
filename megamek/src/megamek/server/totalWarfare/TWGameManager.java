@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022-2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2022-2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -25892,6 +25892,27 @@ public class TWGameManager extends AbstractGameManager {
     }
 
     /**
+     * @param player a player
+     *
+     * @return {@code true} if a teammate of the player still has a unit in the fight: one not destroyed or doomed.
+     *       A player with no team, or not yet assigned to one, has no teammates
+     */
+    private boolean hasFightingTeammate(Player player) {
+        int team = player.getTeam();
+        if ((team == Player.TEAM_NONE) || (team == Player.TEAM_UNASSIGNED)) {
+            return false;
+        }
+        for (Entity unit : game.getEntitiesVector()) {
+            Player owner = unit.getOwner();
+            if ((owner != null) && (owner.getId() != player.getId()) && (owner.getTeam() == team)
+                  && !unit.isDestroyed() && !unit.isDoomed()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Filters an entity vector according to LOS
      */
     private List<Entity> filterEntities(Player pViewer, List<Entity> vEntities,
@@ -25913,8 +25934,10 @@ public class TWGameManager extends AbstractGameManager {
             allECMInfo = ComputeECM.computeAllEntitiesECMInfo(game.getEntitiesVector());
         }
 
-        // If they're an observer, they can see anything seen by any enemy.
-        if (pViewer.isObserver()) {
+        // If they're an observer, they can see anything seen by any enemy. An observer on a team that shares its
+        // vision with a teammate still fighting - the Commander window's player, whose units a bot commands - sees
+        // what the team sees instead: its own side's units, and the enemies its side has spotted.
+        if (pViewer.isObserver() && !(bTeamVision && hasFightingTeammate(pViewer))) {
             vMyEntities.addAll(vEntities);
             for (Entity a : vMyEntities) {
                 for (Entity b : vMyEntities) {

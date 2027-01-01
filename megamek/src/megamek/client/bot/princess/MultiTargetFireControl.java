@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2019-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2019-2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -135,15 +135,23 @@ public class MultiTargetFireControl extends FireControl {
      *
      * @param weapon Weapon to fire.
      *
-     * @return The weapon fire info with the most expected damage. Null if no such thing.
+     * @return The weapon fire info with the most expected damage - or, for a bot that follows unit orders, the shot at
+     *       the enemy the player ordered the shooter to attack whenever the weapon can hurt it. Null if no such thing.
      */
     WeaponFireInfo getBestShot(Entity shooter, WeaponMounted weapon) {
         WeaponFireInfo bestShot = null;
+        // the enemy the player ordered this shooter to attack, if any: each weapon that can hurt it shoots it, as the
+        // single-target planner does
+        final Integer orderedTargetId = owner.followsUnitOrders()
+              ? owner.getUnitOrdersFollower().orderedTargetId(shooter).orElse(null) : null;
+        WeaponFireInfo orderedShot = null;
 
         for (Targetable target : getTargetableEnemyEntities(shooter, owner.getGame(), owner.getFireControlState())) {
             WeaponFireInfo betterShot = null;
+            final boolean isOrderedTarget = (orderedTargetId != null) && (target instanceof Entity)
+                  && (target.getId() == orderedTargetId);
             final int ownerID = (target instanceof Entity) ? target.getOwnerId() : -1;
-            if (owner.getHonorUtil().isEnemyBroken(target.getId(), ownerID,
+            if (!isOrderedTarget && owner.getHonorUtil().isEnemyBroken(target.getId(), ownerID,
                   owner.getBehaviorSettings().isForcedWithdrawal())) {
                 logger.info("{} is broken - ignoring", target.getDisplayName());
                 continue;
@@ -174,6 +182,9 @@ public class MultiTargetFireControl extends FireControl {
                     }
                 }
             }
+            if (isOrderedTarget && (betterShot != null) && (betterShot.getExpectedDamage() > 0)) {
+                orderedShot = betterShot;
+            }
             // Now do the same comparison for the better shot of all these shots to
             // determine the *best* shot
             if ((betterShot != null && betterShot.getExpectedDamage() > 0) &&
@@ -182,7 +193,7 @@ public class MultiTargetFireControl extends FireControl {
             }
         }
 
-        return bestShot;
+        return (orderedShot != null) ? orderedShot : bestShot;
     }
 
     /**
@@ -225,6 +236,26 @@ public class MultiTargetFireControl extends FireControl {
      * @param overheatTolerance How much overheat we're willing to forgive.
      * @param shooterIsAero     Set TRUE if the shooter is an Aero unit. Overheating Aero's take stiffer penalties.
      */
+    /**
+     * The attack-order bonus for a plan that may shoot several targets: a multi-target plan has no one target of its
+     * own, so each shot's target is looked at.
+     *
+     * @return the bonus if any shot in the plan is at the enemy the player ordered the shooter to attack; 0 otherwise,
+     *       or for a bot that does not follow unit orders
+     */
+    @Override
+    protected double calcAttackOrderUtility(final FiringPlan firingPlan) {
+        if (firingPlan.isEmpty() || !owner.followsUnitOrders()) {
+            return 0;
+        }
+        double bonus = 0;
+        for (WeaponFireInfo shot : firingPlan) {
+            bonus = Math.max(bonus, owner.getUnitOrdersFollower().attackOrderFireBonus(shot.getShooter(),
+                  shot.getTarget()));
+        }
+        return bonus;
+    }
+
     @Override
     void calculateUtility(final FiringPlan firingPlan,
           final int overheatTolerance,
@@ -237,6 +268,9 @@ public class MultiTargetFireControl extends FireControl {
         double modifier = 1;
         // eliminated calls to calcCommandUtility, calcStrategicBuildingTargetUtility,
         // calcPriorityUnitTargetUtility
+        // but the player's attack order for this shooter still stands: of two plans - two twists or facings - the one
+        // that shoots the ordered target is worth more
+        modifier += calcAttackOrderUtility(firingPlan);
 
         double expectedDamage = firingPlan.getExpectedDamage();
         double utility = 0;

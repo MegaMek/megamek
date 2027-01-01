@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2000-2002 Ben Mazur (bmazur@sev.org)
  * Copyright (c) 2013 Nicholas Walczak (walczak@cs.umn.edu)
- * Copyright (C) 2014-2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2014-2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -131,6 +131,95 @@ public enum KeyCommandBind {
     REPORT_FILTER_KEY_SELECT_NEXT("reportFilterKeySelNext", VK_F, CTRL_DOWN_MASK | SHIFT_DOWN_MASK),
     REPORT_KEY_FILTER("reportFilterKey", VK_F, SHIFT_DOWN_MASK),
 
+    // --------- The Commander window, which plays like a real-time strategy game
+    /**
+     * Pans the Commander map; arrow keys by default. Each press pans a step at once; held down, the keyboard's own
+     * repeat keeps it panning.
+     */
+    COMMANDER_PAN_UP("commanderPanUp", VK_UP),
+    COMMANDER_PAN_DOWN("commanderPanDown", VK_DOWN),
+    COMMANDER_PAN_LEFT("commanderPanLeft", VK_LEFT),
+    COMMANDER_PAN_RIGHT("commanderPanRight", VK_RIGHT),
+    /** Selects a saved unit group in the Commander window; pressed twice quickly, centers the map on it. */
+    COMMANDER_GROUP_1("commanderGroup1", VK_1),
+    COMMANDER_GROUP_2("commanderGroup2", VK_2),
+    COMMANDER_GROUP_3("commanderGroup3", VK_3),
+    COMMANDER_GROUP_4("commanderGroup4", VK_4),
+    COMMANDER_GROUP_5("commanderGroup5", VK_5),
+    COMMANDER_GROUP_6("commanderGroup6", VK_6),
+    COMMANDER_GROUP_7("commanderGroup7", VK_7),
+    COMMANDER_GROUP_8("commanderGroup8", VK_8),
+    COMMANDER_GROUP_9("commanderGroup9", VK_9),
+    /** Saves the selection as a unit group in the Commander window: Ctrl+number. */
+    COMMANDER_SAVE_GROUP_1("commanderSaveGroup1", VK_1, CTRL_DOWN_MASK),
+    COMMANDER_SAVE_GROUP_2("commanderSaveGroup2", VK_2, CTRL_DOWN_MASK),
+    COMMANDER_SAVE_GROUP_3("commanderSaveGroup3", VK_3, CTRL_DOWN_MASK),
+    COMMANDER_SAVE_GROUP_4("commanderSaveGroup4", VK_4, CTRL_DOWN_MASK),
+    COMMANDER_SAVE_GROUP_5("commanderSaveGroup5", VK_5, CTRL_DOWN_MASK),
+    COMMANDER_SAVE_GROUP_6("commanderSaveGroup6", VK_6, CTRL_DOWN_MASK),
+    COMMANDER_SAVE_GROUP_7("commanderSaveGroup7", VK_7, CTRL_DOWN_MASK),
+    COMMANDER_SAVE_GROUP_8("commanderSaveGroup8", VK_8, CTRL_DOWN_MASK),
+    COMMANDER_SAVE_GROUP_9("commanderSaveGroup9", VK_9, CTRL_DOWN_MASK),
+    /** Saves the selection as a unit group with Cmd+number, the Mac's way of saying Ctrl+number. */
+    COMMANDER_SAVE_GROUP_CMD_1("commanderSaveGroupCmd1", VK_1, META_DOWN_MASK),
+    COMMANDER_SAVE_GROUP_CMD_2("commanderSaveGroupCmd2", VK_2, META_DOWN_MASK),
+    COMMANDER_SAVE_GROUP_CMD_3("commanderSaveGroupCmd3", VK_3, META_DOWN_MASK),
+    COMMANDER_SAVE_GROUP_CMD_4("commanderSaveGroupCmd4", VK_4, META_DOWN_MASK),
+    COMMANDER_SAVE_GROUP_CMD_5("commanderSaveGroupCmd5", VK_5, META_DOWN_MASK),
+    COMMANDER_SAVE_GROUP_CMD_6("commanderSaveGroupCmd6", VK_6, META_DOWN_MASK),
+    COMMANDER_SAVE_GROUP_CMD_7("commanderSaveGroupCmd7", VK_7, META_DOWN_MASK),
+    COMMANDER_SAVE_GROUP_CMD_8("commanderSaveGroupCmd8", VK_8, META_DOWN_MASK),
+    COMMANDER_SAVE_GROUP_CMD_9("commanderSaveGroupCmd9", VK_9, META_DOWN_MASK),
+    /** Commander window: the next left click moves the selected units there, as a right click does. */
+    COMMANDER_MOVE_MODE("commanderMoveMode", VK_M),
+    /** Commander window: the next left click on an enemy orders the selected units to attack it. */
+    COMMANDER_ATTACK_MODE("commanderAttackMode", VK_A),
+    /**
+     * Commander window: the next left click on an enemy orders the selected units to fire at it on the move, keeping
+     * their routes.
+     */
+    COMMANDER_FIRE_ON_MOVE_MODE("commanderFireOnMoveMode", VK_A, SHIFT_DOWN_MASK),
+    /** Commander window: the selected units hold where they stand. */
+    COMMANDER_HOLD("commanderHold", VK_H),
+    /** Commander window: the selected units drop their orders. */
+    COMMANDER_STOP("commanderStop", VK_S),
+    /** Commander window: held units carry on with their routes. */
+    COMMANDER_RESUME("commanderResume", VK_R),
+    /** Commander window: opens the formation menu for the selected units. */
+    COMMANDER_FORMATION("commanderFormation", VK_F),
+    /** Commander window: centres the map on the selected units. */
+    COMMANDER_CENTER("commanderCenter", VK_C),
+    /** Commander window: the unit readout steps to the next unit in the same hex. */
+    COMMANDER_NEXT_IN_HEX("commanderNextInHex", VK_TAB),
+    /** Commander window: while held, the map shows what the seen enemies can hit. */
+    COMMANDER_THREAT("commanderThreat", VK_T),
+    /** Commander window: switches the range bands of the player's own units on and off. */
+    COMMANDER_OWN_RANGES("commanderOwnRanges", VK_Y),
+    /** Commander window: measures range and bearing from the hex under the mouse while held. */
+    COMMANDER_MEASURE("commanderMeasure", VK_Q),
+    /** Commander window: shows or hides the colour key. */
+    COMMANDER_COLOUR_KEY("commanderColourKey", VK_K),
+    /** Commander window: jumps to the next open alert. */
+    COMMANDER_NEXT_ALERT("commanderNextAlert", VK_N),
+    /** Commander window: explains why the selected unit does what it does. */
+    COMMANDER_WHY("commanderWhy", VK_W),
+    /** Commander window: steps the declutter level, Full, Default, Overview. */
+    COMMANDER_DECLUTTER("commanderDeclutter", VK_D),
+    /** Commander window: sends the staged orders. */
+    COMMANDER_GO("commanderGo", VK_G),
+    /** Commander window: hides or shows the readouts, rulers and lists over the map. */
+    COMMANDER_HIDE_HUD("commanderHideHud", VK_BACK_SLASH),
+    /** Adds a unit group to the selection in the Commander window: Shift+number. */
+    COMMANDER_ADD_GROUP_1("commanderAddGroup1", VK_1, SHIFT_DOWN_MASK),
+    COMMANDER_ADD_GROUP_2("commanderAddGroup2", VK_2, SHIFT_DOWN_MASK),
+    COMMANDER_ADD_GROUP_3("commanderAddGroup3", VK_3, SHIFT_DOWN_MASK),
+    COMMANDER_ADD_GROUP_4("commanderAddGroup4", VK_4, SHIFT_DOWN_MASK),
+    COMMANDER_ADD_GROUP_5("commanderAddGroup5", VK_5, SHIFT_DOWN_MASK),
+    COMMANDER_ADD_GROUP_6("commanderAddGroup6", VK_6, SHIFT_DOWN_MASK),
+    COMMANDER_ADD_GROUP_7("commanderAddGroup7", VK_7, SHIFT_DOWN_MASK),
+    COMMANDER_ADD_GROUP_8("commanderAddGroup8", VK_8, SHIFT_DOWN_MASK),
+    COMMANDER_ADD_GROUP_9("commanderAddGroup9", VK_9, SHIFT_DOWN_MASK),
+
     // --------- The following binds are used by the CommonMenuBar:
     // Toggles isometric view on/off
     TOGGLE_ISO(true, "toggleIso", VK_T),
@@ -245,6 +334,34 @@ public enum KeyCommandBind {
               .filter(bind -> bind.key == keycode)
               .filter(bind -> bind.modifiers == modifiers)
               .collect(Collectors.toList());
+    }
+
+    /**
+     * @param number a Commander unit group, 1 to 9
+     *
+     * @return the bind that selects it
+     */
+    public static KeyCommandBind commanderGroup(int number) {
+        return valueOf("COMMANDER_GROUP_" + number);
+    }
+
+    /**
+     * @param number a Commander unit group, 1 to 9
+     * @param isCommandKey {@code true} for the Cmd-key bind, {@code false} for the Ctrl-key one
+     *
+     * @return the bind that saves the selection as that group
+     */
+    public static KeyCommandBind commanderSaveGroup(int number, boolean isCommandKey) {
+        return valueOf((isCommandKey ? "COMMANDER_SAVE_GROUP_CMD_" : "COMMANDER_SAVE_GROUP_") + number);
+    }
+
+    /**
+     * @param number a Commander unit group, 1 to 9
+     *
+     * @return the bind that adds that group to the selection
+     */
+    public static KeyCommandBind commanderAddGroup(int number) {
+        return valueOf("COMMANDER_ADD_GROUP_" + number);
     }
 
     /** Returns the bind identified by the given cmd or null if there is no such bind. */

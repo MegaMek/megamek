@@ -12310,8 +12310,10 @@ public abstract class Entity extends TurnOrdered
      * A manually shut down unit may start up in pre-end declarations, but not in the round it shut down.
      */
     public boolean canStartUpInPreEndDeclarations() {
-        return isManualShutdown() && isShutDown() && !manualShutdownThisRound && !isDestroyed()
-              && getCrew().isActive() && !isOffBoard() && !isAssaultDropInProgress();
+return isManualShutdown() && isShutDown() && !manualShutdownThisRound && !isDestroyed()
+              && getCrew().isActive() && !isOffBoard() && !isAssaultDropInProgress()
+              && (getTaserShutdownRounds() == 0) && (getTsempEffect() != MMConstants.TSEMP_EFFECT_SHUTDOWN)
+              && (getEMPShutdownRounds() == 0);
     }
 
     /**

@@ -27,11 +27,13 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Vector;
 
+import megamek.client.ui.Messages;
 import megamek.common.Player;
 import megamek.common.actions.EntityAction;
 import megamek.common.actions.ManualStartupAction;
@@ -42,15 +44,17 @@ import megamek.common.game.GameTurn;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.packets.Packet;
 import megamek.common.options.OptionsConstants;
+import megamek.common.turns.SpecificEntityTurn;
 import megamek.common.units.BipedMek;
 import megamek.common.units.Crew;
 import megamek.common.units.CrewType;
 import megamek.common.units.ProtoMek;
+import megamek.common.units.UnitNumberTurn;
 import megamek.utils.BoardLoader;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class ManualStartupTest {
     private static final int OWNER = 0;
@@ -97,6 +101,8 @@ class ManualStartupTest {
 
         assertFalse(mek.isManualShutdown());
         assertFalse(mek.isShutDown());
+        assertTrue(Messages.keyExists("ManualStartup.started"));
+        verify(manager).sendServerChat(Messages.getString("ManualStartup.started", mek.getDisplayName()));
     }
 
     @Test
@@ -109,6 +115,8 @@ class ManualStartupTest {
 
         assertFalse(mek.isShutDown());
         assertFalse(mek.isPendingAbandon());
+        assertTrue(Messages.keyExists("ManualStartup.abandonmentCancelled"));
+        verify(manager).sendServerChat(Messages.getString("ManualStartup.abandonmentCancelled", mek.getDisplayName()));
     }
 
     @Test
@@ -122,6 +130,8 @@ class ManualStartupTest {
 
         assertTrue(mek.isShutDown());
         assertTrue(mek.isPendingAbandon());
+        assertTrue(Messages.keyExists("ManualStartup.remainsShutdown"));
+        verify(manager).sendServerChat(Messages.getString("ManualStartup.remainsShutdown", mek.getDisplayName()));
     }
 
     @Test
@@ -168,10 +178,55 @@ class ManualStartupTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = { false, true })
-    void protoMeksInSamePointGetSeparateStartupTurns(boolean multiMove) {
+    @CsvSource({ "false, false", "false, true", "true, false", "true, true" })
+    void protoMeksInSamePointGetSeparateStartupTurns(boolean individualInitiative, boolean multiMove) {
+        game.getOptions().getOption(OptionsConstants.RPG_INDIVIDUAL_INITIATIVE).setValue(individualInitiative);
         game.getOptions().getOption(OptionsConstants.INIT_PROTOMEKS_MOVE_MULTI).setValue(multiMove);
+        List<ProtoMek> protos = createProtoMekPoint();
+        protos.forEach(ProtoMek::performManualShutdown);
+        game.setPhase(GamePhase.PREEND_DECLARATIONS);
+        manager.setIneligible(GamePhase.PREEND_DECLARATIONS);
+        manager.determineTurnOrder(GamePhase.PREEND_DECLARATIONS);
+
+        assertEquals(2, game.getTurnsList().stream().filter(turn -> turn.playerId() == OWNER).count());
+        if (individualInitiative) {
+            assertTrue(game.getTurnsList().stream().allMatch(SpecificEntityTurn.class::isInstance));
+        }
+        game.setTurnIndex(0, Player.PLAYER_NONE);
+        doCallRealMethod().when(manager).endCurrentTurn(any());
+        ProtoMek first = protos.stream().filter(proto -> game.getTurn().isValidEntity(proto, game))
+              .findFirst().orElseThrow();
+        ProtoMek second = protos.get(0) == first ? protos.get(1) : protos.get(0);
+        Vector<EntityAction> actions = new Vector<>();
+        actions.add(new ManualStartupAction(first.getId()));
+        manager.handlePacket(OWNER, new Packet(PacketCommand.ENTITY_ATTACK, first.getId(), actions));
+
+        assertFalse(first.isShutDown());
+        assertTrue(second.isShutDown());
+        assertEquals(2, game.getTurnsList().size(), "ending the turn must not add point or multi-move turns");
+        assertEquals(1, game.getTurnIndex());
+        assertTrue(game.getTurn().isValidEntity(second, game));
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "false, 1", "true, 2" })
+    void individualInitiativeStillGroupsProtoMeksByPointForMovement(boolean multiMove, int expectedTurns) {
+        game.getOptions().getOption(OptionsConstants.RPG_INDIVIDUAL_INITIATIVE).setValue(true);
+        game.getOptions().getOption(OptionsConstants.INIT_PROTOMEKS_MOVE_MULTI).setValue(multiMove);
+        createProtoMekPoint();
+        mek.setDone(true);
+        game.setPhase(GamePhase.MOVEMENT);
+        manager.setIneligible(GamePhase.MOVEMENT);
+        manager.determineTurnOrder(GamePhase.MOVEMENT);
+
+        assertEquals(expectedTurns, game.getTurnsList().size());
+        assertTrue(game.getTurnsList().stream().allMatch(
+              multiMove ? SpecificEntityTurn.class::isInstance : UnitNumberTurn.class::isInstance));
+    }
+
+    private List<ProtoMek> createProtoMekPoint() {
         List<ProtoMek> protos = new ArrayList<>();
+        mek.getInitiative().addRoll(0, "");
         for (int i = 0; i < 2; i++) {
             ProtoMek proto = new ProtoMek();
             proto.setGame(game);
@@ -180,25 +235,12 @@ class ManualStartupTest {
             proto.setOwner(game.getPlayer(OWNER));
             proto.setPosition(new Coords(3 + i, 2));
             proto.setDeployed(true);
-            proto.performManualShutdown();
+            proto.setUnitNumber((short) 0);
+            proto.getInitiative().addRoll((i + 1) * 20, "");
             game.addEntity(proto);
             protos.add(proto);
         }
-        game.setPhase(GamePhase.PREEND_DECLARATIONS);
-        manager.setIneligible(GamePhase.PREEND_DECLARATIONS);
-        manager.determineTurnOrder(GamePhase.PREEND_DECLARATIONS);
-
-        assertEquals(2, game.getTurnsList().stream().filter(turn -> turn.playerId() == OWNER).count());
-        game.setTurnIndex(0, Player.PLAYER_NONE);
-        doCallRealMethod().when(manager).endCurrentTurn(any());
-        ProtoMek first = protos.getFirst();
-        Vector<EntityAction> actions = new Vector<>();
-        actions.add(new ManualStartupAction(first.getId()));
-        manager.handlePacket(OWNER, new Packet(PacketCommand.ENTITY_ATTACK, first.getId(), actions));
-
-        assertFalse(first.isShutDown());
-        assertEquals(2, game.getTurnsList().size(), "ending the turn must not add point or multi-move turns");
-        assertEquals(1, game.getTurnIndex());
+        return protos;
     }
 
     private void sendStartup(int connection) {

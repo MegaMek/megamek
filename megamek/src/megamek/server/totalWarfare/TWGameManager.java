@@ -3047,8 +3047,9 @@ public class TWGameManager extends AbstractGameManager {
         // Need to adjust entities vector otherwise we'll have too many turns
         // when first proto in a unit moves, new turns get added so rest of the
         // unit will move
-        boolean protoMeksMoveMulti = game.getOptions().booleanOption(OptionsConstants.INIT_PROTOMEKS_MOVE_MULTI);
-        if (!protoMeksMoveMulti) {
+        boolean protoMeksMoveByPoint = !phase.isPreEndDeclarations()
+              && !game.getOptions().booleanOption(OptionsConstants.INIT_PROTOMEKS_MOVE_MULTI);
+        if (protoMeksMoveByPoint) {
             entities = new ArrayList<>(game.getEntitiesVector().size());
             Set<Short> movedUnits = new HashSet<>();
             for (Entity entity : game.getEntitiesVector()) {
@@ -3094,7 +3095,7 @@ public class TWGameManager extends AbstractGameManager {
             }
 
             if (entity.isSelectableThisTurn() && Game.rulesManager.getRulesGame().eligibleForPhase(entity, phase)) {
-                if (!protoMeksMoveMulti && (entity instanceof ProtoMek) && (entity.getUnitNumber() != Entity.NONE)) {
+                if (protoMeksMoveByPoint && (entity instanceof ProtoMek) && (entity.getUnitNumber() != Entity.NONE)) {
                     turns.addElement(new UnitNumberTurn(entity.getOwnerId(), entity.getUnitNumber()));
                 } else {
                     turns.addElement(new SpecificEntityTurn(entity.getOwnerId(), entity.getId()));
@@ -10462,12 +10463,13 @@ public class TWGameManager extends AbstractGameManager {
                     if (game.getPhase().isPreEndDeclarations() && entity.canStartUpInPreEndDeclarations()) {
                         entity.performManualStartup();
                         if (entity.isShutDown()) {
-                            sendServerChat(entity.getDisplayName() + " attempted to start up but remains shut down.");
+                            sendServerChat(Messages.getString("ManualStartup.remainsShutdown", entity.getDisplayName()));
                         } else {
-                            sendServerChat(entity.getDisplayName() + " has started up.");
+                            sendServerChat(Messages.getString("ManualStartup.started", entity.getDisplayName()));
                             if (entity.isPendingAbandon()) {
                                 entity.setPendingAbandon(false);
-                                sendServerChat(entity.getDisplayName() + " has cancelled its abandonment.");
+                                sendServerChat(Messages.getString("ManualStartup.abandonmentCancelled",
+                                      entity.getDisplayName()));
                             }
                         }
                     } else {

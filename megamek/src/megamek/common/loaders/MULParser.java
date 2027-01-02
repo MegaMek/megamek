@@ -292,6 +292,7 @@ public class MULParser {
     public static final String ATTR_BA_MEA_MOUNT_LOC = "baMEAMountLoc";
     public static final String ATTR_BA_MEA_TYPE_NAME = "baMEATypeName";
     public static final String ATTR_KILLED = "killed";
+    public static final String ATTR_KILLED_ID = "killedId";
     public static final String ATTR_KILLER = "killer";
     public static final String ATTR_DAMAGE_TAKEN = "damageTaken";
     private static final String EXTRA_DATA = "extraData";
@@ -385,10 +386,7 @@ public class MULParser {
      */
     private final Vector<Crew> pilots;
 
-    /**
-     * A hashtable containing the names of killed units as the key and the external id of the killer as the value
-     */
-    private final Hashtable<String, String> kills;
+    private final List<KillCredit> kills;
 
     StringBuffer warning;
 
@@ -423,7 +421,7 @@ public class MULParser {
         salvage = new Vector<>();
         retreated = new Vector<>();
         devastated = new Vector<>();
-        kills = new Hashtable<>();
+        kills = new ArrayList<>();
         pilots = new Vector<>();
     }
 
@@ -678,9 +676,13 @@ public class MULParser {
                 String nodeName = currNode.getNodeName();
                 if (nodeName.equalsIgnoreCase(ELE_KILL)) {
                     String killed = ((Element) currNode).getAttribute(ATTR_KILLED);
+                    String killedId = ((Element) currNode).getAttribute(ATTR_KILLED_ID);
                     String killer = ((Element) currNode).getAttribute(ATTR_KILLER);
                     if (!killed.isBlank() && !killer.isBlank()) {
-                        kills.put(killed, killer);
+                        // Files saved before the ID was recorded only have the name
+                        KillCredit kill = new KillCredit(MathUtility.parseInt(killedId, Entity.NONE), killed, killer);
+                        kills.removeIf(kill::isSameVictimAs);
+                        kills.add(kill);
                     }
                 }
             }
@@ -3481,11 +3483,22 @@ public class MULParser {
     }
 
     /**
-     * Returns the kills hashtable
-     *
+     * @return one credit for each unit destroyed in the battle, in file order
      */
-    public Hashtable<String, String> getKills() {
+    public List<KillCredit> getKillCredits() {
         return kills;
+    }
+
+    /**
+     * @return the external ID of the killer for each destroyed unit's name
+     *
+     * @deprecated Loses kills when destroyed units share a name. Use {@link #getKillCredits()} instead.
+     */
+    @Deprecated(since = "0.51.02", forRemoval = true)
+    public Hashtable<String, String> getKills() {
+        Hashtable<String, String> killersByName = new Hashtable<>();
+        kills.forEach(kill -> killersByName.put(kill.victimName(), kill.killerId()));
+        return killersByName;
     }
 
     /**

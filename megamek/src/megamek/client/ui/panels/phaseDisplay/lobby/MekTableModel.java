@@ -59,6 +59,7 @@ import megamek.common.force.Force;
 import megamek.common.game.InGameObject;
 import megamek.common.icons.Camouflage;
 import megamek.common.icons.Portrait;
+import megamek.common.icons.portrait.BuiltPortraits;
 import megamek.common.loaders.MapSettings;
 import megamek.common.options.OptionsConstants;
 import megamek.common.preference.PreferenceManager;
@@ -400,7 +401,11 @@ public class MekTableModel extends AbstractTableModel {
                 } else if (column == COLS.PILOT.ordinal()) {
                     setToolTipText(pilotTooltips.get(row));
                     if (!compact && (unit instanceof Entity entity)) {
-                        setIcon(new ImageIcon(entity.getCrew().getPortrait(0).getImage(size)));
+                        Portrait portrait = entity.getCrew().getPortrait(0);
+                        if (BuiltPortraits.isInPreparation(portrait)) {
+                            portrait = new Portrait();
+                        }
+                        setIcon(new ImageIcon(portrait.getImage(size)));
                     }
                 } else if (column == COLS.FORMATION.ordinal()) {
                     setToolTipText(formationTooltips.get(row));

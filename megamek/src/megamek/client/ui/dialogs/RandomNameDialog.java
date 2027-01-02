@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2002, 2003 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2010-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2010-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -45,6 +45,7 @@ import javax.swing.*;
 
 import megamek.client.AbstractClient;
 import megamek.client.Client;
+import megamek.client.generator.CrewPortraitGenerator;
 import megamek.client.generator.RandomGenderGenerator;
 import megamek.client.generator.RandomNameGenerator;
 import megamek.client.ui.Messages;
@@ -192,6 +193,7 @@ public class RandomNameDialog extends JDialog implements ActionListener {
                                   comboHistoricalEthnicity.getSelectedIndex()), i);
                         }
                     }
+                    CrewPortraitGenerator.replaceMismatched(ent);
                     c.sendUpdateEntity(ent);
                 }
             }

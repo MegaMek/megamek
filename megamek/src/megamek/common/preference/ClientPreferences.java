@@ -91,6 +91,7 @@ public class ClientPreferences extends PreferenceStoreProxy {
     public static final String USE_AVERAGE_SKILLS = "UseAverageSkills";
     public static final String USE_GP_IN_UNIT_SELECTION = "UseGPinUnitSelection";
     public static final String GENERATE_NAMES = "GenerateNames";
+    public static final String GENERATE_PORTRAITS = "GeneratePortraits";
     public static final String METASERVER_NAME = "MetaServerName";
     public static final String GOAL_PLAYERS = "GoalPlayers";
     public static final String GUI_NAME = "GUIName";
@@ -161,6 +162,7 @@ public class ClientPreferences extends PreferenceStoreProxy {
         store.setDefault(FORCE_GENERATOR_DIAGNOSTICS, false);
         store.setDefault(USE_GP_IN_UNIT_SELECTION, false);
         store.setDefault(GENERATE_NAMES, true);
+        store.setDefault(GENERATE_PORTRAITS, true);
         store.setDefault(PRINT_ENTITY_CHANGE, false);
         store.setDefault(BOARD_WIDTH, 16);
         store.setDefault(BOARD_HEIGHT, 17);
@@ -215,6 +217,11 @@ public class ClientPreferences extends PreferenceStoreProxy {
 
     public boolean generateNames() {
         return store.getBoolean(GENERATE_NAMES);
+    }
+
+    /** @return {@code true} if crew members of new units who have no portrait get a random one */
+    public boolean generatePortraits() {
+        return store.getBoolean(GENERATE_PORTRAITS);
     }
 
     public String getLastConnectAddr() {
@@ -374,6 +381,11 @@ public class ClientPreferences extends PreferenceStoreProxy {
 
     public void setGenerateNames(boolean state) {
         store.setValue(GENERATE_NAMES, state);
+    }
+
+    /** @param state {@code true} to give crew members of new units a random portrait if they have none */
+    public void setGeneratePortraits(boolean state) {
+        store.setValue(GENERATE_PORTRAITS, state);
     }
 
     public void setKeepGameLog(boolean state) {

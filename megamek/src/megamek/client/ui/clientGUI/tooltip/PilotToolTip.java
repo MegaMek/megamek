@@ -44,6 +44,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import javax.imageio.ImageIO;
@@ -55,6 +56,8 @@ import megamek.common.Configuration;
 import megamek.common.alphaStrike.AlphaStrikeElement;
 import megamek.common.game.Game;
 import megamek.common.game.InGameObject;
+import megamek.common.icons.Portrait;
+import megamek.common.icons.portrait.BuiltPortraits;
 import megamek.common.options.OptionsConstants;
 import megamek.common.options.PilotOptions;
 import megamek.common.units.Crew;
@@ -340,6 +343,10 @@ public final class PilotToolTip {
             if ((!showDefaultPortrait) && crew.getPortrait(i).isDefault()) {
                 continue;
             }
+            if (BuiltPortraits.isInPreparation(crew.getPortrait(i))) {
+                // the lobby builds this tooltip again when the picture is ready
+                continue;
+            }
             Image baseImage = crew.getPortrait(i).getBaseImage();
             if (baseImage == null) {
                 continue;
@@ -357,8 +364,7 @@ public final class PilotToolTip {
                         // Write the scaled portrait to file
                         // This is done to avoid using HTML rescaling on the portrait which does
                         // not do any smoothing and has hideous results
-                        String tempPath = Configuration.imagesDir() + TEMP_DIR + PORTRAIT_PREFIX
-                              + crew.getExternalIdAsString() + "_" + i + PNG_EXT;
+                        String tempPath = cachePath(crew, i);
                         File tempFile = new File(tempPath);
                         if (!tempFile.exists()) {
                             BufferedImage bufferedImage = new BufferedImage(portrait.getWidth(null),
@@ -431,10 +437,23 @@ public final class PilotToolTip {
         }
     }
 
+    /**
+     * The portrait is part of the name. When another player changes a portrait, this client only receives the changed
+     * unit and nothing deletes the picture made of the old portrait, so the new one must not share its file.
+     */
+    private static String cachePath(Crew crew, int pos) {
+        Portrait portrait = crew.getPortrait(pos);
+        int portraitHash = Objects.hash(portrait.getCategory(), portrait.getFilename());
+        return Configuration.imagesDir() + TEMP_DIR + PORTRAIT_PREFIX + crew.getExternalIdAsString() + "_" + pos + "_"
+              + Integer.toHexString(portraitHash) + PNG_EXT;
+    }
+
+    /** Deletes the picture made of the portrait that the crew member has now, if they have one. */
     public static void deleteImageCache(Crew crew, int pos) {
-        String tempPath = Configuration.imagesDir() + TEMP_DIR + PORTRAIT_PREFIX + crew.getExternalIdAsString() + "_"
-              + pos + PNG_EXT;
-        File tempFile = new File(tempPath);
+        if (crew.getPortrait(pos) == null) {
+            return;
+        }
+        File tempFile = new File(cachePath(crew, pos));
         try {
             Files.deleteIfExists(tempFile.toPath());
         } catch (Exception ex) {

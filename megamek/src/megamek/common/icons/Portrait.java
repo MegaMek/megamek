@@ -40,6 +40,8 @@ import java.io.Serial;
 
 import jakarta.annotation.Nullable;
 import megamek.client.ui.tileset.MMStaticDirectoryManager;
+import megamek.common.icons.portrait.BuiltPortraits;
+import megamek.common.icons.portrait.PortraitRecipe;
 import megamek.logging.MMLogger;
 import org.w3c.dom.Node;
 
@@ -103,6 +105,15 @@ public class Portrait extends AbstractIcon {
 
     @Override
     public Image getBaseImage() {
+        // A built portrait has no file of its own; it is put together from parts.
+        final PortraitRecipe recipe = BuiltPortraits.getRecipe(getCategory(), getFilename());
+        if (recipe != null) {
+            final Image builtPortrait = BuiltPortraits.getImage(recipe);
+            if (builtPortrait != null) {
+                return builtPortrait;
+            }
+        }
+
         // If we can't create the portrait directory, return null
         if (MMStaticDirectoryManager.getPortraits() == null) {
             return null;

@@ -645,10 +645,10 @@ public class Crew implements Serializable {
     }
 
     public void setPortrait(final Portrait portrait, final int pos) {
-        getPortraits()[pos] = portrait;
-
-        // delete PilotToolTip cache for this portrait
+        // delete PilotToolTip cache for the old portrait
         PilotToolTip.deleteImageCache(this, pos);
+
+        getPortraits()[pos] = portrait;
     }
 
     /**

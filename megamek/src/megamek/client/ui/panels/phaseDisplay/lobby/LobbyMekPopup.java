@@ -80,6 +80,7 @@ import megamek.common.force.Force;
 import megamek.common.force.Forces;
 import megamek.common.game.Game;
 import megamek.common.icons.Camouflage;
+import megamek.common.icons.portrait.BuiltPortraits;
 import megamek.common.interfaces.ForceAssignable;
 import megamek.common.options.OptionsConstants;
 import megamek.common.orders.OrderEligibility;
@@ -106,6 +107,7 @@ class LobbyMekPopup {
     static final String LMP_SKILLS = "SKILLS";
     static final String LMP_CALLSIGN = "CALLSIGN";
     static final String LMP_NAME = "NAME";
+    static final String LMP_PORTRAIT = "PORTRAIT";
     static final String LMP_C3DISCONNECT = "C3DISCONNECT";
     static final String LMP_DEPLOY = "DEPLOY";
     static final String LMP_HEAT = "HEAT";
@@ -854,10 +856,10 @@ class LobbyMekPopup {
     }
 
     /**
-     * Returns the "Randomize" submenu, allowing to randomly assign name, callsign and skills
+     * Returns the "Randomize" submenu, allowing to randomly assign name, callsign, portrait and skills
      */
     private static JMenu randomizeMenu(boolean enabled, ActionListener listener, String eIds) {
-        // listener menu uses the following Mnemonic Keys: C, N, S
+        // listener menu uses the following Mnemonic Keys: C, N, P, S
 
         JMenu menu = new JMenu("Randomize");
         menu.setEnabled(enabled);
@@ -865,6 +867,8 @@ class LobbyMekPopup {
 
         menu.add(menuItem("Name", LMP_NAME + NO_INFO + eIds, enabled, listener, KeyEvent.VK_N));
         menu.add(menuItem("Callsign", LMP_CALLSIGN + NO_INFO + eIds, enabled, listener, KeyEvent.VK_C));
+        menu.add(menuItem("Portrait", LMP_PORTRAIT + NO_INFO + eIds, enabled && BuiltPortraits.isAvailable(), listener,
+              KeyEvent.VK_P));
         menu.add(menuItem("Skills", LMP_SKILLS + NO_INFO + eIds, enabled, listener, KeyEvent.VK_S));
         return menu;
     }

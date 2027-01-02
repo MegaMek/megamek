@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2020-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -189,7 +189,13 @@ public abstract class abstractIconChooserPanel extends AbstractPanel implements 
         }
     }
 
-    private JPanel searchPanel() {
+    /**
+     * Creates the row above the icons. Whatever overrides this must also call
+     * {@link #setChkIncludeSubdirectories(JCheckBox)}.
+     *
+     * @return the row with the search field
+     */
+    protected JPanel searchPanel() {
         final JPanel panel = new JPanel(new FlowLayout(FlowLayout.CENTER, 20, 2));
         panel.setBorder(new EmptyBorder(5, 5, 5, 5));
         panel.setName("searchPanel");
@@ -265,7 +271,7 @@ public abstract class abstractIconChooserPanel extends AbstractPanel implements 
      *
      * @param contents the string to search
      */
-    private void updateSearch(final String contents) {
+    protected void updateSearch(final String contents) {
         if (contents.length() > 2) {
             getImageList().updateImages(getSearchedItems(contents));
         } else {

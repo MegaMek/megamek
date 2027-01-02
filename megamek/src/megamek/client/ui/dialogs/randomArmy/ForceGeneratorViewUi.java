@@ -71,6 +71,7 @@ import javax.swing.tree.TreePath;
 
 import jakarta.annotation.Nullable;
 import megamek.client.Client;
+import megamek.client.generator.CrewPortraitGenerator;
 import megamek.client.ratgenerator.*;
 import megamek.client.ui.Messages;
 import megamek.client.ui.clientGUI.ClientGUI;
@@ -666,6 +667,7 @@ public class ForceGeneratorViewUi implements ActionListener {
         // After the owners are set, because a carrier only takes units on its own side, and before the
         // batch goes out, because the server translates the ids written here when it adds the units.
         CarrierLoadingConfigurator.configure(generatedForce, modelChosen::hasEntity);
+        CrewPortraitGenerator.fillInMissing(entities);
         localClient.sendAddEntity(entities);
 
         String chatMessage = Messages.getString("RandomArmyDialog.loadedUnitsChat",

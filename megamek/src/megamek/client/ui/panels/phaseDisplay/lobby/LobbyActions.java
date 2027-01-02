@@ -49,6 +49,7 @@ import megamek.client.AbstractClient;
 import megamek.client.Client;
 import megamek.client.bot.BotClient;
 import megamek.client.bot.princess.BehaviorSettings;
+import megamek.client.generator.CrewPortraitGenerator;
 import megamek.client.generator.RandomCallsignGenerator;
 import megamek.client.generator.RandomGenderGenerator;
 import megamek.client.generator.RandomNameGenerator;
@@ -620,6 +621,7 @@ public class LobbyActions {
                 e.getCrew().setName(RandomNameGenerator.getInstance().generate(gender, e.getCrew().isClanPilot(i),
                       e.getOwner().getName()), i);
             }
+            CrewPortraitGenerator.replaceMismatched(e);
         }
         sendUpdates(entities);
     }
@@ -636,6 +638,22 @@ public class LobbyActions {
                 e.getCrew().setNickname(RandomCallsignGenerator.getInstance().generate(), i);
             }
         }
+        sendUpdates(entities);
+    }
+
+    /**
+     * Builds random portraits for the given entities' crews, as far as they can be configured by the local player. The
+     * portraits suit each person's name, gender and unit.
+     */
+    void setRandomPortraits(Collection<Entity> entities) {
+        if (!validateUpdate(entities)) {
+            return;
+        }
+        int builtPortraits = 0;
+        for (Entity entity : entities) {
+            builtPortraits += CrewPortraitGenerator.replaceAll(entity);
+        }
+        logger.info("[PortraitBuilder] Built {} random portraits for {} units", builtPortraits, entities.size());
         sendUpdates(entities);
     }
 

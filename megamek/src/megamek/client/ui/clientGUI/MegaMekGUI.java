@@ -82,6 +82,7 @@ import megamek.client.bot.BotClient;
 import megamek.client.bot.BotFactory;
 import megamek.client.bot.princess.BehaviorSettings;
 import megamek.client.bot.ui.swing.BotGUI;
+import megamek.client.generator.CrewPortraitGenerator;
 import megamek.client.ui.BugReportMessages;
 import megamek.client.ui.Messages;
 import megamek.client.ui.boardeditor.BoardEditorPanel;
@@ -1436,6 +1437,10 @@ public class MegaMekGUI implements IPreferenceChangeListener {
                   Messages.getString("MegaMek.HostScenarioAlert.message", e.getMessage()),
                   Messages.getString("MegaMek.HostScenarioAlert.title"));
             return;
+        }
+
+        if (game instanceof Game twGame) {
+            CrewPortraitGenerator.fillInMissing(twGame.getEntitiesVector());
         }
 
         // popup options dialog

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2020-2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -75,6 +75,8 @@ public class UnitBehavior {
     }
 
     private final Map<Integer, BehaviorType> entityBehaviors = new HashMap<>();
+    // the last rule that decided each unit's movement; read by the Commander window's debug view from its own thread
+    private final Map<Integer, Decision> decisions = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<Integer, Deque<Coords>> entityWaypoints = new HashMap<>();
 
     /**
@@ -132,10 +134,12 @@ public class UnitBehavior {
             if (!entity.getGame().getAllEnemyEntities(entity).hasNext()) {
                 LOGGER.debug("[BotOrders] {} (ID {}): no orders, moving to contact", entity.getDisplayName(),
                       entity.getId());
+                noteDecision(entity, "NO_ORDERS", "no enemy known: moving to contact");
                 return BehaviorType.MoveToContact;
             }
 
             LOGGER.debug("[BotOrders] {} (ID {}): no orders, engaged", entity.getDisplayName(), entity.getId());
+            noteDecision(entity, "NO_ORDERS", "enemy known: engaging");
             return BehaviorType.Engaged;
         }
     }
@@ -144,9 +148,34 @@ public class UnitBehavior {
      * Logs which rule decided a unit's movement this phase, so a playtest log shows why a unit did or did not follow
      * the player's orders.
      */
-    protected static void logDecision(Entity entity, String rule, String detail) {
-        LOGGER.info("[BotOrders] {} (ID {}) round {}: {} - {}", entity.getDisplayName(), entity.getId(),
-              entity.getGame().getCurrentRound(), rule, detail);
+    protected void logDecision(Entity entity, String rule, String detail) {
+        int round = entity.getGame().getCurrentRound();
+        LOGGER.info("[BotOrders] {} (ID {}) round {}: {} - {}", entity.getDisplayName(), entity.getId(), round, rule,
+              detail);
+        noteDecision(entity, rule, detail);
+    }
+
+    /** Keeps the rule that decided a unit's movement, for {@link #lastDecision(int)}, without logging it. */
+    protected void noteDecision(Entity entity, String rule, String detail) {
+        decisions.put(entity.getId(), new Decision(entity.getGame().getCurrentRound(), rule, detail));
+    }
+
+    /**
+     * The rule that last decided a unit's movement, and why: what a debug view of the bot's plan shows.
+     *
+     * @param round  the round it was decided in
+     * @param rule   the rule, such as {@code PLAYER_ROUTE} or {@code FORMATION_HOLD}
+     * @param detail what the rule made of it, such as "head 0812 (NORMAL)"
+     */
+    public record Decision(int round, String rule, String detail) {}
+
+    /**
+     * @param unitId one of the bot's units
+     *
+     * @return the rule that last decided its movement, if any did; safe to ask from another thread
+     */
+    public Optional<Decision> lastDecision(int unitId) {
+        return Optional.ofNullable(decisions.get(unitId));
     }
 
     /**
@@ -224,6 +253,54 @@ public class UnitBehavior {
 
     /** Called once a unit's moves are ranked; see {@link #beginRanking}. */
     public void endRanking() {
+    }
+
+    /**
+     * The move a unit chose and the best one it turned down that ends elsewhere, with their scores, so the commander
+     * can be told what the bot weighed against what.
+     *
+     * @param round          the round
+     * @param chosenEnd      where the chosen move ends
+     * @param chosenRank     its score
+     * @param rejectedEnd    where the best move turned down ends
+     * @param rejectedRank   its score
+     * @param rejectedReason what the ranker said of it
+     */
+    public record Alternative(int round, Coords chosenEnd, double chosenRank, Coords rejectedEnd,
+          double rejectedRank, String rejectedReason) {}
+
+    private final Map<Integer, Alternative> alternatives = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Keeps the move a unit chose and the best one it turned down that ends on another hex.
+     *
+     * @param entity the unit
+     * @param ranked its moves, best first
+     */
+    public void recordChoice(Entity entity, java.util.SortedSet<RankedPath> ranked) {
+        if ((ranked == null) || ranked.isEmpty()) {
+            return;
+        }
+        RankedPath best = ranked.first();
+        Coords bestEnd = best.getPath().getFinalCoords();
+        for (RankedPath other : ranked) {
+            Coords end = other.getPath().getFinalCoords();
+            if ((other != best) && (end != null) && !end.equals(bestEnd)) {
+                alternatives.put(entity.getId(), new Alternative(entity.getGame().getCurrentRound(), bestEnd,
+                      best.getRank(), end, other.getRank(), String.valueOf(other.getReason())));
+                return;
+            }
+        }
+        alternatives.remove(entity.getId());
+    }
+
+    /**
+     * @param unitId one of the bot's units
+     *
+     * @return the last move it chose and the best it turned down, if it has ranked moves; safe from another thread
+     */
+    public Optional<Alternative> lastAlternative(int unitId) {
+        return Optional.ofNullable(alternatives.get(unitId));
     }
 
     /**

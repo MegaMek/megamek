@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025-2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2025-2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -105,6 +105,9 @@ import megamek.logging.MMLogger;
  * @author Luana Coppio
  */
 public class BotCommandsPanel extends JPanel {
+
+    /** The bound property fired when this panel pauses or continues the game. */
+    public static final String PAUSED_PROPERTY = "paused";
     private static final MMLogger LOGGER = MMLogger.create(BotCommandsPanel.class);
     private static final GUIPreferences GUIP = GUIPreferences.getInstance();
 
@@ -131,6 +134,22 @@ public class BotCommandsPanel extends JPanel {
 
     private MegaMekButton pauseContinue;
     private List<MegaMekButton> commandButtons = List.of();
+    private List<MegaMekButton> behaviorButtons = List.of();
+
+    /**
+     * Leaves out the Behavior and Set Behavior buttons, for a window that sets the bot's behaviour another way (the
+     * Commander window's intent, rules of engagement and behaviour drawer).
+     */
+    public void hideBehaviorButtons() {
+        for (MegaMekButton button : behaviorButtons) {
+            remove(button);
+        }
+        List<MegaMekButton> kept = new java.util.ArrayList<>(commandButtons);
+        kept.removeAll(behaviorButtons);
+        commandButtons = List.copyOf(kept);
+        revalidate();
+        repaint();
+    }
     private BotOrdersMenuBuilder ordersMenuBuilder;
     private PrincessWaypointMenuBuilder princessMenuBuilder;
 
@@ -230,6 +249,7 @@ public class BotCommandsPanel extends JPanel {
         var setBehavior = createButton("SetBehavior");
         var artillery = createButton("Artillery");
         commandButtons = List.of(moveOrder, quickOrders, targets, maneuver, setBehavior, artillery);
+        behaviorButtons = List.of(maneuver, setBehavior);
 
         moveOrder.addActionListener(event -> {
             List<Player> botPlayers = getBotPlayersWithOnBoardUnits();
@@ -1677,6 +1697,14 @@ public class BotCommandsPanel extends JPanel {
     }
 
     private void pauseUnpause() {
+        // who asked, for the log: a pause that comes or goes unexpectedly can then be traced
+        StackTraceElement[] stack = Thread.currentThread().getStackTrace();
+        StringBuilder caller = new StringBuilder();
+        for (int index = 2; index < Math.min(stack.length, 7); index++) {
+            caller.append(' ').append(stack[index].getClassName().replaceAll(".*\\.", "")).append('.')
+                  .append(stack[index].getMethodName());
+        }
+        LOGGER.info("[Pause] {} asked by{}", pauseLatch ? "unpause" : "pause", caller);
         if (pauseLatch) {
             client.sendUnpause();
             pauseContinue.setText(Messages.getString("BotCommandPanel.PauseGame.title"));
@@ -1691,6 +1719,22 @@ public class BotCommandsPanel extends JPanel {
             audioService.playSound(SoundType.BING_OTHERS_TURN);
         }
         pauseLatch = !pauseLatch;
+        // windows that show the pause elsewhere, such as the Commander window's status strip, listen for this
+        firePropertyChange(PAUSED_PROPERTY, !pauseLatch, pauseLatch);
+    }
+
+    /**
+     * Pauses the game, or lets it go on, as the Pause button does: for a menu that offers the same.
+     */
+    public void togglePause() {
+        pauseUnpause();
+    }
+
+    /**
+     * @return {@code true} while this panel has the game paused
+     */
+    public boolean isPaused() {
+        return pauseLatch;
     }
 
     private boolean canBePaused() {

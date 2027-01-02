@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -69,7 +69,8 @@ public final class UnitOrders implements Serializable {
 
     /** A unit with no orders. */
     public static final UnitOrders NONE = new UnitOrders(new ArrayList<>(), List.of(), NO_ROUND,
-          OrderPriority.NORMAL, FACING_AUTO, FACING_AUTO, false, EdgeOrder.NONE, OffBoardDirection.NONE, NO_ROUND, null, null);
+          OrderPriority.NORMAL, FACING_AUTO, FACING_AUTO, false, EdgeOrder.NONE, OffBoardDirection.NONE, NO_ROUND, null,
+          null, List.of());
 
     private static final int FACING_COUNT = 6;
 
@@ -89,11 +90,16 @@ public final class UnitOrders implements Serializable {
     // where a lance set to Break and fight stands after coming under fire, or null when it is not fighting; null in a
     // save made before lances could break to fight
     private final FightState fightState;
+    // the enemies the player ordered the unit to attack, the one it is after now first; null in a save made before
+    // units took attack orders
+    private final ArrayList<AttackOrder> attackOrders;
 
     private UnitOrders(List<Coords> route, List<WaypointOrder> waypointOrders, int holdSinceRound,
           OrderPriority priority, int facingWhileMoving, int facingWhenStopped, boolean paused, EdgeOrder edgeOrder,
-          OffBoardDirection edge, int stopRound, @Nullable FormationOrder formation, @Nullable FightState fightState) {
+          OffBoardDirection edge, int stopRound, @Nullable FormationOrder formation, @Nullable FightState fightState,
+          List<AttackOrder> attackOrders) {
         this.route = new ArrayList<>(route);
+        this.attackOrders = new ArrayList<>(attackOrders);
         this.waypointOrders = new ArrayList<>();
         for (int index = 0; index < route.size(); index++) {
             this.waypointOrders.add((index < waypointOrders.size()) ? waypointOrders.get(index)
@@ -128,7 +134,8 @@ public final class UnitOrders implements Serializable {
     public UnitOrders withFightState(@Nullable FightState newFightState) {
         boolean isAwaitingOrders = newFightState == FightState.AWAITING_ORDERS;
         return new UnitOrders(route, getWaypointOrders(), holdSinceRound, priority, facingWhileMoving,
-              facingWhenStopped, paused || isAwaitingOrders, edgeOrder, edge, stopRound, formation, newFightState);
+              facingWhenStopped, paused || isAwaitingOrders, edgeOrder, edge, stopRound, formation, newFightState,
+              getAttackOrders());
     }
 
     private static int validFacing(int facing) {
@@ -298,7 +305,7 @@ public final class UnitOrders implements Serializable {
      */
     public UnitOrders withRoute(List<Coords> newRoute, List<WaypointOrder> newWaypointOrders) {
         return new UnitOrders(newRoute, newWaypointOrders, NO_ROUND, priority, facingWhileMoving, facingWhenStopped,
-              false, EdgeOrder.NONE, OffBoardDirection.NONE, NO_ROUND, formation, null);
+              false, EdgeOrder.NONE, OffBoardDirection.NONE, NO_ROUND, formation, null, getAttackOrders());
     }
 
     /**
@@ -311,7 +318,8 @@ public final class UnitOrders implements Serializable {
     public UnitOrders withRouteEdited(List<Coords> newRoute, List<WaypointOrder> newWaypointOrders) {
         boolean isSameNextWaypoint = !route.isEmpty() && !newRoute.isEmpty() && route.get(0).equals(newRoute.get(0));
         return new UnitOrders(newRoute, newWaypointOrders, isSameNextWaypoint ? holdSinceRound : NO_ROUND, priority,
-              facingWhileMoving, facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState);
+              facingWhileMoving, facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState,
+              getAttackOrders());
     }
 
     /**
@@ -338,7 +346,7 @@ public final class UnitOrders implements Serializable {
                   : WaypointOrder.PASS_THROUGH);
         }
         return new UnitOrders(newRoute, newWaypointOrders, holdSinceRound, priority, facingWhileMoving,
-              facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState);
+              facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState, getAttackOrders());
     }
 
     /**
@@ -354,7 +362,7 @@ public final class UnitOrders implements Serializable {
         newWaypointOrders.remove(newWaypointOrders.size() - 1);
         int newHoldSinceRound = newRoute.isEmpty() ? NO_ROUND : holdSinceRound;
         return new UnitOrders(newRoute, newWaypointOrders, newHoldSinceRound, priority, facingWhileMoving,
-              facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState);
+              facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState, getAttackOrders());
     }
 
     /**
@@ -366,7 +374,8 @@ public final class UnitOrders implements Serializable {
         }
         List<WaypointOrder> newWaypointOrders = getWaypointOrders();
         return new UnitOrders(route.subList(1, route.size()), newWaypointOrders.subList(1, newWaypointOrders.size()),
-              NO_ROUND, priority, facingWhileMoving, facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState);
+              NO_ROUND, priority, facingWhileMoving, facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState,
+              getAttackOrders());
     }
 
     /**
@@ -376,7 +385,7 @@ public final class UnitOrders implements Serializable {
      */
     public UnitOrders withHoldStarted(int round) {
         return new UnitOrders(route, getWaypointOrders(), round, priority, facingWhileMoving, facingWhenStopped,
-              paused, edgeOrder, edge, stopRound, formation, fightState);
+              paused, edgeOrder, edge, stopRound, formation, fightState, getAttackOrders());
     }
 
     /**
@@ -386,7 +395,7 @@ public final class UnitOrders implements Serializable {
      */
     public UnitOrders withPriority(OrderPriority newPriority) {
         return new UnitOrders(route, getWaypointOrders(), holdSinceRound, newPriority, facingWhileMoving,
-              facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState);
+              facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState, getAttackOrders());
     }
 
     /**
@@ -397,7 +406,7 @@ public final class UnitOrders implements Serializable {
      */
     public UnitOrders withFacings(int newFacingWhileMoving, int newFacingWhenStopped) {
         return new UnitOrders(route, getWaypointOrders(), holdSinceRound, priority, newFacingWhileMoving,
-              newFacingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState);
+              newFacingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState, getAttackOrders());
     }
 
     /**
@@ -407,7 +416,8 @@ public final class UnitOrders implements Serializable {
      */
     public UnitOrders withPaused(boolean isPaused) {
         return new UnitOrders(route, getWaypointOrders(), holdSinceRound, priority, facingWhileMoving,
-              facingWhenStopped, isPaused, edgeOrder, edge, stopRound, formation, isPaused ? fightState : null);
+              facingWhenStopped, isPaused, edgeOrder, edge, stopRound, formation, isPaused ? fightState : null,
+              getAttackOrders());
     }
 
     /**
@@ -422,7 +432,7 @@ public final class UnitOrders implements Serializable {
         }
         return new UnitOrders(new ArrayList<>(), List.of(), NO_ROUND, priority, facingWhileMoving,
               facingWhenStopped, false, newEdgeOrder, (newEdgeOrder == EdgeOrder.NONE) ? OffBoardDirection.NONE
-              : newEdge, NO_ROUND, formation, null);
+              : newEdge, NO_ROUND, formation, null, List.of());
     }
 
     /**
@@ -433,7 +443,7 @@ public final class UnitOrders implements Serializable {
      */
     public static UnitOrders stoppedInRound(int round) {
         return new UnitOrders(new ArrayList<>(), List.of(), NO_ROUND, OrderPriority.NORMAL, FACING_AUTO, FACING_AUTO,
-              false, EdgeOrder.NONE, OffBoardDirection.NONE, round, null, null);
+              false, EdgeOrder.NONE, OffBoardDirection.NONE, round, null, null, List.of());
     }
 
     /**
@@ -450,7 +460,107 @@ public final class UnitOrders implements Serializable {
      */
     public UnitOrders withFormation(@Nullable FormationOrder newFormation) {
         return new UnitOrders(route, getWaypointOrders(), holdSinceRound, priority, facingWhileMoving,
-              facingWhenStopped, paused, edgeOrder, edge, stopRound, newFormation, fightState);
+              facingWhenStopped, paused, edgeOrder, edge, stopRound, newFormation, fightState, getAttackOrders());
+    }
+
+    /**
+     * @return the enemies the unit is ordered to attack, the one it is after now first; empty when it has no attack
+     *       order
+     */
+    public List<AttackOrder> getAttackOrders() {
+        return (attackOrders == null) ? List.of() : Collections.unmodifiableList(attackOrders);
+    }
+
+    /**
+     * @return the attack order the unit is carrying out now, or empty when it has none
+     */
+    public Optional<AttackOrder> getAttackOrder() {
+        return ((attackOrders == null) || attackOrders.isEmpty()) ? Optional.empty() : Optional.of(attackOrders.get(0));
+    }
+
+    /**
+     * @return {@code true} if the unit has an enemy to attack; while it does, the attack comes before its route
+     */
+    public boolean hasAttackOrder() {
+        return (attackOrders != null) && !attackOrders.isEmpty();
+    }
+
+    /**
+     * @param targetId the enemy to attack
+     *
+     * @return these orders attacking that enemy instead of anything else: the route and any other attack orders are
+     *       dropped, and a pause, a Stop or a hold ends, as with a new route
+     */
+    public UnitOrders withAttack(int targetId) {
+        return new UnitOrders(new ArrayList<>(), List.of(), NO_ROUND, priority, facingWhileMoving, facingWhenStopped,
+              false, EdgeOrder.NONE, OffBoardDirection.NONE, NO_ROUND, formation, null,
+              List.of(new AttackOrder(targetId)));
+    }
+
+    /**
+     * @param targetId the enemy to shoot
+     *
+     * @return these orders firing at that enemy on the move: the route, its waypoints and the formation are kept, and
+     *       the unit prefers to shoot the enemy whenever it is in range, never leaving the route for it; any other
+     *       attack orders are dropped
+     */
+    public UnitOrders withAttackOnTheMove(int targetId) {
+        return new UnitOrders(route, getWaypointOrders(), holdSinceRound, priority, facingWhileMoving,
+              facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState,
+              List.of(AttackOrder.onTheMove(targetId)));
+    }
+
+    /**
+     * @param targetId an enemy to attack once the ones already ordered are done
+     *
+     * @return these orders with the attack queued; the route waits until every attack is done. An enemy already in
+     *       the queue is not queued twice.
+     */
+    public UnitOrders withAttackQueued(int targetId) {
+        List<AttackOrder> queued = new ArrayList<>(getAttackOrders());
+        if (queued.stream().noneMatch(order -> order.getTargetId() == targetId)) {
+            queued.add(new AttackOrder(targetId));
+        }
+        return new UnitOrders(route, getWaypointOrders(), holdSinceRound, priority, facingWhileMoving,
+              facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState, queued);
+    }
+
+    /**
+     * @param hex   where the unit's side sees its target now
+     * @param round the current round
+     *
+     * @return these orders with the sighting of the current attack's target noted; unchanged with no attack order
+     */
+    public UnitOrders withAttackTargetSeen(Coords hex, int round) {
+        if (!hasAttackOrder()) {
+            return this;
+        }
+        List<AttackOrder> updated = new ArrayList<>(getAttackOrders());
+        updated.set(0, updated.get(0).seenAt(hex, round));
+        return new UnitOrders(route, getWaypointOrders(), holdSinceRound, priority, facingWhileMoving,
+              facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState, updated);
+    }
+
+    /**
+     * @return these orders with the current attack done - its target destroyed or lost - and the next one, or the
+     *       route, taken up
+     */
+    public UnitOrders withAttackDone() {
+        if (!hasAttackOrder()) {
+            return this;
+        }
+        List<AttackOrder> remaining = new ArrayList<>(getAttackOrders());
+        remaining.remove(0);
+        return new UnitOrders(route, getWaypointOrders(), holdSinceRound, priority, facingWhileMoving,
+              facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState, remaining);
+    }
+
+    /**
+     * @return these orders with every attack order called off; the route and everything else stand
+     */
+    public UnitOrders withoutAttacks() {
+        return new UnitOrders(route, getWaypointOrders(), holdSinceRound, priority, facingWhileMoving,
+              facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState, List.of());
     }
 
     @Override
@@ -472,13 +582,14 @@ public final class UnitOrders implements Serializable {
               && (edgeOrder == otherOrders.edgeOrder)
               && (edge == otherOrders.edge)
               && Objects.equals(formation, otherOrders.formation)
-              && (fightState == otherOrders.fightState);
+              && (fightState == otherOrders.fightState)
+              && getAttackOrders().equals(otherOrders.getAttackOrders());
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(route, getWaypointOrders(), holdSinceRound, priority, facingWhileMoving,
-              facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState);
+              facingWhenStopped, paused, edgeOrder, edge, stopRound, formation, fightState, getAttackOrders());
     }
 
     @Override
@@ -497,6 +608,9 @@ public final class UnitOrders implements Serializable {
         text.append(", edgeOrder=").append(edgeOrder).append(' ').append(edge);
         text.append(", stopRound=").append(stopRound);
         text.append(", formation=").append(formation);
+        if (hasAttackOrder()) {
+            text.append(", attack=").append(getAttackOrders());
+        }
         return text.append(']').toString();
     }
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -62,6 +62,7 @@ import megamek.common.orders.UnitOrders;
 import megamek.common.orders.WaypointFormation;
 import megamek.common.orders.WaypointOrder;
 import megamek.common.units.Entity;
+import megamek.common.units.Targetable;
 import megamek.common.util.BoardUtilities;
 import megamek.logging.MMLogger;
 import megamek.server.commands.UnitOrderCommand;
@@ -147,6 +148,8 @@ public class UnitOrdersFollower {
 
     // formations forming up, waiting at flags and holds, keeping pace, and leaving together
     private final FormationMarch march;
+    // carries out attack orders on enemy units
+    private final AttackOrderFollower attacks;
 
     /**
      * @param owner the bot whose units follow orders
@@ -164,6 +167,44 @@ public class UnitOrdersFollower {
         this.townLegs = new FormationLegs(owner, this);
         this.slots = new FormationSlots(owner, this);
         this.march = new FormationMarch(owner, this);
+        this.attacks = new AttackOrderFollower(owner, this);
+    }
+
+    /**
+     * See {@code AttackOrderFollower.attackGoal}.
+     */
+    Optional<Coords> attackGoal(Entity entity) {
+        return attacks.attackGoal(entity);
+    }
+
+    /**
+     * See {@code AttackOrderFollower.fireBonus}.
+     */
+    double attackOrderFireBonus(@Nullable Entity shooter, @Nullable Targetable target) {
+        return attacks.fireBonus(shooter, target);
+    }
+
+    /**
+     * @param shooter a unit of the bot
+     *
+     * @return the enemy the player ordered it to attack now, or empty
+     */
+    Optional<Integer> orderedTargetId(Entity shooter) {
+        return shooter.getUnitOrders().getAttackOrder().map(megamek.common.orders.AttackOrder::getTargetId);
+    }
+
+    /**
+     * See {@code AttackOrderFollower.firesAtOrderedTarget}.
+     */
+    boolean firesAtOrderedTarget(Entity shooter, @Nullable FiringPlan plan) {
+        return attacks.firesAtOrderedTarget(shooter, plan);
+    }
+
+    /**
+     * @return what carries out attack orders
+     */
+    AttackOrderFollower attacks() {
+        return attacks;
     }
 
     /**
@@ -349,7 +390,8 @@ public class UnitOrdersFollower {
             // ragged (HammerGS's playtest, 2026-09-26); a blocked slot has already moved to a free hex beside it
             return isAtRouteEnd(leader.get()) && slot.isPresent() && entity.getPosition().equals(slot.get());
         }
-        int arrivalRadius = isLeadingFormationToLastWaypoint(entity) ? 0 : Princess.DISTANCE_TO_WAYPOINT;
+        int arrivalRadius = (isLeadingFormationToLastWaypoint(entity) || isHeldRouteEnd(entity)) ? 0
+              : Princess.DISTANCE_TO_WAYPOINT;
         return entity.getPosition().distance(route.get(0)) <= arrivalRadius;
     }
 
@@ -658,6 +700,7 @@ public class UnitOrdersFollower {
      */
     void advanceRoutes() {
         noteFirstRoundFollowed();
+        attacks.trackTargets();
         fireReaction.reactToFire();
         roster.trackFormationUnits();
         for (Entity entity : owner.getEntitiesOwned()) {
@@ -666,6 +709,10 @@ public class UnitOrdersFollower {
             }
             if (entity.getUnitOrders().getFightState().isPresent()) {
                 // fighting, or holding after the fight for the Resume order: the route waits
+                continue;
+            }
+            if (attacks.isAttacking(entity)) {
+                // an attack order comes before the route: the route waits until every attack is done
                 continue;
             }
             fireReaction.resumeAfterFight(entity);
@@ -744,8 +791,10 @@ public class UnitOrdersFollower {
      */
     void planRoutes() {
         noteFirstRoundFollowed();
+        attacks.trackTargets();
         for (Entity entity : owner.getEntitiesOwned()) {
-            if ((entity.getPosition() == null) || entity.getUnitOrders().getFightState().isPresent()) {
+            if ((entity.getPosition() == null) || entity.getUnitOrders().getFightState().isPresent()
+                  || attacks.isAttacking(entity)) {
                 continue;
             }
             convoyEscorts.routeConvoyOut(entity);
@@ -905,7 +954,11 @@ public class UnitOrdersFollower {
      *       {@link Princess#DISTANCE_TO_WAYPOINT}
      */
     int arrivalRadius(Entity entity) {
-        if (slots.getFormationSlot(entity).isPresent() || isHeadingForHold(entity)) {
+        if (attacks.isAttacking(entity)) {
+            // the hex at good range moves with the target; close to it is close enough
+            return AttackOrderFollower.RANGE_SLACK;
+        }
+        if (slots.getFormationSlot(entity).isPresent() || isHeadingForHold(entity) || isHeldRouteEnd(entity)) {
             return 0;
         }
         if (entity.getUnitOrders().hasRoute() && entity.getUnitOrders().getWaypointOrder(0).isPlannedTurn()) {
@@ -951,6 +1004,19 @@ public class UnitOrdersFollower {
             }
         }
         return 0;
+    }
+
+    /**
+     * The Commander window's move orders set the end of the route to hold: the unit was sent to that very hex, and
+     * stands on it, rather than anywhere within {@link Princess#DISTANCE_TO_WAYPOINT} of it.
+     *
+     * @param entity a unit of the bot
+     *
+     * @return {@code true} if the unit is on the last leg of its route and that waypoint is set to hold
+     */
+    boolean isHeldRouteEnd(Entity entity) {
+        UnitOrders orders = entity.getUnitOrders();
+        return (orders.getRoute().size() == 1) && orders.getWaypointOrder(0).isHold();
     }
 
     /**

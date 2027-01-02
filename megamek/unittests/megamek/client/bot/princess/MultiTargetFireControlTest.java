@@ -32,10 +32,14 @@
  */
 package megamek.client.bot.princess;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
@@ -74,13 +78,15 @@ class MultiTargetFireControlTest {
     private AmmoMounted ammo;
     private WeaponFireInfo noShot;
     private WeaponFireInfo indirectShot;
+    private Princess owner;
+    private IHonorUtil honorUtil;
 
     @BeforeEach
     void setUp() {
         game = mock(Game.class);
-        IHonorUtil honorUtil = mock(IHonorUtil.class);
+        honorUtil = mock(IHonorUtil.class);
         BehaviorSettings behaviorSettings = mock(BehaviorSettings.class);
-        Princess owner = mock(Princess.class);
+        owner = mock(Princess.class);
         when(owner.getGame()).thenReturn(game);
         when(owner.getHonorUtil()).thenReturn(honorUtil);
         when(owner.getBehaviorSettings()).thenReturn(behaviorSettings);
@@ -143,5 +149,63 @@ class MultiTargetFireControlTest {
 
         assertNull(fireControl.getBestShot(shooter, launcher));
         verify(launcher, times(0)).setMode(any());
+    }
+
+    @Test
+    void anOrderedTargetGetsTheWeaponWheneverItCanBeHurtEvenIfBrokenOrAnotherIsEasier() {
+        Entity easier = mock(Entity.class);
+        when(target.getId()).thenReturn(9);
+        when(easier.getId()).thenReturn(10);
+        doReturn(List.of(easier, target)).when(fireControl).getTargetableEnemyEntities(any(), any(), any());
+        WeaponFireInfo atEasier = mock(WeaponFireInfo.class);
+        when(atEasier.getExpectedDamage()).thenReturn(8.0);
+        WeaponFireInfo atOrdered = mock(WeaponFireInfo.class);
+        when(atOrdered.getExpectedDamage()).thenReturn(2.0);
+        doReturn(atEasier).when(fireControl).buildWeaponFireInfo(shooter, easier, launcher, ammo, game, false);
+        doReturn(atOrdered).when(fireControl).buildWeaponFireInfo(shooter, target, launcher, ammo, game, false);
+        // the ordered target counts as broken under the honour rules: it is shot all the same
+        when(honorUtil.isEnemyBroken(eq(9), anyInt(), anyBoolean())).thenReturn(true);
+
+        assertSame(atEasier, fireControl.getBestShot(shooter, launcher), "without an order, the most damage");
+
+        UnitOrdersFollower follower = mock(UnitOrdersFollower.class);
+        when(owner.followsUnitOrders()).thenReturn(true);
+        when(owner.getUnitOrdersFollower()).thenReturn(follower);
+        when(follower.orderedTargetId(shooter)).thenReturn(java.util.Optional.of(9));
+
+        assertSame(atOrdered, fireControl.getBestShot(shooter, launcher), "with an order, the ordered target");
+    }
+
+    @Test
+    void ofTwoPlansTheOneThatShootsTheOrderedTargetScoresHigher() {
+        Entity other = mock(Entity.class);
+        WeaponFireInfo atOrdered = mock(WeaponFireInfo.class);
+        when(atOrdered.getShooter()).thenReturn(shooter);
+        when(atOrdered.getTarget()).thenReturn(target);
+        // a plan adds up each shot's damage on a hit times its chance to hit
+        when(atOrdered.getDamageOnHit()).thenReturn(8.0);
+        when(atOrdered.getProbabilityToHit()).thenReturn(0.5);
+        WeaponFireInfo atOther = mock(WeaponFireInfo.class);
+        when(atOther.getShooter()).thenReturn(shooter);
+        when(atOther.getTarget()).thenReturn(other);
+        when(atOther.getDamageOnHit()).thenReturn(8.0);
+        when(atOther.getProbabilityToHit()).thenReturn(0.5);
+        FiringPlan shootsOrdered = new FiringPlan();
+        shootsOrdered.add(atOrdered);
+        FiringPlan shootsOther = new FiringPlan();
+        shootsOther.add(atOther);
+
+        assertEquals(0.0, fireControl.calcAttackOrderUtility(shootsOrdered), "without an order, no bonus");
+
+        UnitOrdersFollower follower = mock(UnitOrdersFollower.class);
+        when(owner.followsUnitOrders()).thenReturn(true);
+        when(owner.getUnitOrdersFollower()).thenReturn(follower);
+        when(follower.attackOrderFireBonus(shooter, target)).thenReturn(AttackOrderFollower.ATTACK_ORDER_UTILITY);
+        fireControl.calculateUtility(shootsOrdered, 99, false);
+        fireControl.calculateUtility(shootsOther, 99, false);
+
+        assertEquals(AttackOrderFollower.ATTACK_ORDER_UTILITY, fireControl.calcAttackOrderUtility(shootsOrdered),
+              "a multi-target plan has no target of its own: its shot at the ordered target counts");
+        assertTrue(shootsOrdered.getUtility() > shootsOther.getUtility(), "the same damage, at the ordered target");
     }
 }

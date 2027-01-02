@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -117,5 +117,41 @@ class FormationPlannerTest {
     void theShapeTurnsWithTheHeading() {
         // heading north-east, an Echelon Right steps back along the south line
         assertEquals(LEADER.translated(SOUTH, 2), slot(FormationShape.ECHELON_RIGHT, NORTH_EAST, 1));
+    }
+
+    @Test
+    void aDiamondHasTheLeaderInFrontTwoAtTheSidesAndOneAtTheRear() {
+        Coords left = slot(FormationShape.DIAMOND, NORTH, 1);
+        Coords right = slot(FormationShape.DIAMOND, NORTH, 2);
+        Coords rear = slot(FormationShape.DIAMOND, NORTH, 3);
+
+        assertEquals(LEADER.translated(SOUTH, 2 * SPACING), rear, "the rear point straight behind the leader");
+        assertTrue((left.getX() < LEADER.getX()) && (right.getX() > LEADER.getX()), "the sides either side");
+        assertTrue((left.getY() > LEADER.getY()) && (left.getY() < rear.getY()), "the sides between front and rear");
+        assertEquals(left.getY(), right.getY(), "the sides level with each other");
+        assertEquals(LEADER.getX() - left.getX(), right.getX() - LEADER.getX(), "as far out to either side");
+    }
+
+    @Test
+    void aSquareIsTwoAbreastRankBehindRank() {
+        Coords partner = slot(FormationShape.SQUARE, NORTH, 1);
+        Coords rearLeft = slot(FormationShape.SQUARE, NORTH, 2);
+        Coords rearRight = slot(FormationShape.SQUARE, NORTH, 3);
+
+        assertEquals(LEADER.getY(), partner.getY(), "the partner level with the leader");
+        assertTrue(partner.getX() > LEADER.getX(), "on its right");
+        assertEquals(LEADER.translated(SOUTH, SPACING), rearLeft, "the next rank a spacing behind");
+        assertEquals(partner.translated(SOUTH, SPACING), rearRight);
+        assertEquals(SPACING, LEADER.distance(partner));
+    }
+
+    @Test
+    void everyShapeGivesEveryUnitOfALanceItsOwnHex() {
+        for (FormationShape shape : FormationShape.values()) {
+            java.util.Set<Coords> hexes = new java.util.HashSet<>(java.util.List.of(LEADER));
+            for (int slotIndex = 1; slotIndex < 6; slotIndex++) {
+                assertTrue(hexes.add(slot(shape, NORTH, slotIndex)), shape + " slot " + slotIndex + " is shared");
+            }
+        }
     }
 }

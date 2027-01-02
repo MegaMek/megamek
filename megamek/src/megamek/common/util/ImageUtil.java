@@ -99,8 +99,20 @@ public final class ImageUtil {
      *       it
      */
     public static BufferedImage createAcceleratedImage(Image base) {
-        if ((GRAPHICS_CONFIGURATION == null) || (base == null)) {
+        if (base == null) {
             return null;
+        }
+        if (GRAPHICS_CONFIGURATION == null) {
+            // no screen to accelerate for (headless): a plain copy, as createAcceleratedImage(w, h) gives
+            if (base instanceof BufferedImage buffered) {
+                return buffered;
+            }
+            BufferedImage plain = new BufferedImage(base.getWidth(null), base.getHeight(null),
+                  BufferedImage.TYPE_INT_ARGB);
+            Graphics2D graphics2D = plain.createGraphics();
+            graphics2D.drawImage(base, 0, 0, null);
+            graphics2D.dispose();
+            return plain;
         }
         BufferedImage acceleratedImage = GRAPHICS_CONFIGURATION.createCompatibleImage(base.getWidth(null),
               base.getHeight(null),

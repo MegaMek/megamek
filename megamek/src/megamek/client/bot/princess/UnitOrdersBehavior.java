@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -38,6 +38,7 @@ import java.util.Optional;
 
 import megamek.common.board.Coords;
 import megamek.common.enums.ForcedWithdrawalOrder;
+import megamek.common.orders.ContactRule;
 import megamek.common.orders.FightState;
 import megamek.common.orders.LanceRole;
 import megamek.common.orders.UnitOrderAction;
@@ -85,6 +86,11 @@ public class UnitOrdersBehavior extends UnitBehavior {
             return edgeBehavior(entity, owner, "FORCED_WITHDRAWAL", BehaviorType.ForcedWithdrawal);
         } else if (isFleeOrdered) {
             return edgeBehavior(entity, owner, "FLEE_ORDER", BehaviorType.MoveToDestination);
+        } else if (owner.getUnitOrdersFollower().attackGoal(entity).isPresent()) {
+            // the player's attack order: close to good range of the target, or go where it was last seen
+            logDecision(entity, "ATTACK", "target " + entity.getUnitOrders().getAttackOrder().get().getTargetId()
+                  + ", head " + owner.getUnitOrdersFollower().attackGoal(entity).get().getBoardNum());
+            return BehaviorType.MoveToDestination;
         } else if (entity.getUnitOrders().getFightState().orElse(null) == FightState.FIGHTING) {
             // hit on its way with Break and fight set: the lance fights its attackers; the route waits
             logDecision(entity, "UNDER_FIRE", "breaking off the route to fight");
@@ -108,8 +114,14 @@ public class UnitOrdersBehavior extends UnitBehavior {
                 owner.getUnitOrdersFollower().dropUnreachableWaypoint(entity);
             }
             boolean isConvoy = owner.getUnitOrdersFollower().isConvoy(entity);
-            if (owner.getUnitOrdersFollower().isAtRouteEnd(entity) && !isConvoy
-                  && owner.getUnitOrdersFollower().isEnemyInRange(entity)) {
+            boolean isEnemyInRange = owner.getUnitOrdersFollower().isAtRouteEnd(entity) && !isConvoy
+                  && owner.getUnitOrdersFollower().isEnemyInRange(entity);
+            if (isEnemyInRange && keepsFormationPlace(entity, owner)) {
+                // a formation the player keeps holds together at the end of its route, as in Homeworld: each unit
+                // stays in its place and fires from there, rather than breaking off to engage
+                logDecision(entity, "FORMATION_HOLD", "an enemy is in range; keeps its place in the formation and "
+                      + "fires from it");
+            } else if (isEnemyInRange) {
                 // holding the end of its route, with an enemy in range: fight, then the route end pulls it back
                 logDecision(entity, "ROUTE_END", "engaging, will return to "
                       + getWaypointForEntity(entity).get().getBoardNum());
@@ -148,12 +160,26 @@ public class UnitOrdersBehavior extends UnitBehavior {
             if (!entity.getGame().getAllEnemyEntities(entity).hasNext()) {
                 LOGGER.debug("[BotOrders] {} (ID {}): no orders, moving to contact", entity.getDisplayName(),
                       entity.getId());
+                noteDecision(entity, "NO_ORDERS", "no enemy known: moving to contact");
                 return BehaviorType.MoveToContact;
             }
 
             LOGGER.debug("[BotOrders] {} (ID {}): no orders, engaged", entity.getDisplayName(), entity.getId());
+            noteDecision(entity, "NO_ORDERS", "enemy known: engaging");
             return BehaviorType.Engaged;
         }
+    }
+
+    /**
+     * @return {@code true} for a unit in a formation of two or more that is not set to Break and fight: it keeps its
+     *       place rather than leaving it to engage
+     */
+    private static boolean keepsFormationPlace(Entity entity, Princess owner) {
+        UnitOrdersFollower follower = owner.getUnitOrdersFollower();
+        return follower.activeFormation(entity)
+              .filter(formation -> formation.getContactRule() != ContactRule.BREAK)
+              .map(formation -> follower.roster().formationMembers(entity, formation.getLeaderId()).size() >= 2)
+              .orElse(false);
     }
 
     /**
@@ -252,6 +278,11 @@ public class UnitOrdersBehavior extends UnitBehavior {
         if (owner.getForcedWithdrawalTracker().isWithdrawing(entity)
               && !isFollowingOrdersOverWithdrawal(entity, owner)) {
             return Optional.empty();
+        }
+        Optional<Coords> attackGoal = owner.getUnitOrdersFollower().attackGoal(entity);
+        if (attackGoal.isPresent()) {
+            // attacking: the good-range hex by the target, or where it was last seen, comes before the route
+            return attackGoal;
         }
         if (entity.getUnitOrders().getFightState().orElse(null) == FightState.FIGHTING) {
             // fighting off its route: nothing pulls it back to the route until the fight is over

@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2000-2011 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2011-2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2011-2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -1604,6 +1604,7 @@ public class FireControl {
         modifier += calcCommandUtility(firingPlan.getTarget());
         modifier += calcStrategicBuildingTargetUtility(firingPlan.getTarget(), firingPlan.getExpectedBuildingDamage());
         modifier += calcPriorityUnitTargetUtility(firingPlan.getTarget());
+        modifier += calcAttackOrderUtility(firingPlan);
 
         double expectedDamage = firingPlan.getExpectedDamage();
         double utility = 0;
@@ -1635,6 +1636,18 @@ public class FireControl {
             return STRATEGIC_TARGET_UTILITY + expectedDamage;
         }
         return 0;
+    }
+
+    /**
+     * @return the bonus for shooting the target the player ordered this shooter to attack; 0 for any other target, or
+     *       for a bot that does not follow unit orders
+     */
+    protected double calcAttackOrderUtility(final FiringPlan firingPlan) {
+        if (firingPlan.isEmpty() || !owner.followsUnitOrders()) {
+            return 0;
+        }
+        return owner.getUnitOrdersFollower().attackOrderFireBonus(firingPlan.getFirst().getShooter(),
+              firingPlan.getTarget());
     }
 
     protected double calcPriorityUnitTargetUtility(final Targetable target) {
@@ -3335,19 +3348,25 @@ public class FireControl {
           final Game game,
           final Map<WeaponMounted, Double> ammoConservation) {
         FiringPlan bestPlan = null;
+        // the enemy the player ordered this shooter to attack, if any: it is shot whenever it can be hit at all
+        final Integer orderedTargetId = owner.followsUnitOrders()
+              ? owner.getUnitOrdersFollower().orderedTargetId(shooter).orElse(null) : null;
+        FiringPlan orderedPlan = null;
 
         // Get a list of potential targets.
         final List<Targetable> enemies = getTargetableEnemyEntities(shooter, game, owner.getFireControlState());
 
         // Loop through each enemy and find the best plan for attacking them.
         for (final Targetable enemy : enemies) {
-            if (owner.getBehaviorSettings().getIgnoredUnitTargets().contains(enemy.getId())) {
+            final boolean isOrderedTarget = (orderedTargetId != null) && (enemy instanceof Entity)
+                  && (enemy.getId() == orderedTargetId);
+            if (!isOrderedTarget && owner.getBehaviorSettings().getIgnoredUnitTargets().contains(enemy.getId())) {
                 LOGGER.info("{} is being explicitly ignored", enemy.getDisplayName());
                 continue;
             }
 
             final int playerId = enemy.getOwnerId();
-            final boolean priorityTarget = owner.getPriorityUnitTargets().contains(enemy.getId());
+            final boolean priorityTarget = isOrderedTarget || owner.getPriorityUnitTargets().contains(enemy.getId());
             final boolean isEnemyBroken = honorUtil.isEnemyBroken(enemy.getId(), playerId, owner.getForcedWithdrawal());
             // Only skip retreating enemies that are not priority targets so long as they haven't fired on me while retreating.
             if (!priorityTarget && isEnemyBroken) {
@@ -3360,12 +3379,25 @@ public class FireControl {
                   enemy,
                   ammoConservation);
             final FiringPlan plan = determineBestFiringPlan(parameters);
+            if (isOrderedTarget) {
+                orderedPlan = plan;
+            }
             logTargetScore(shooter, enemy, plan, priorityTarget);
 
             if ((bestPlan == null)
                   || (plan.getUtility() > bestPlan.getUtility())) {
                 bestPlan = plan;
             }
+        }
+
+        // the player's attack order: a shot at the ordered target, however hard, comes before an easier one elsewhere
+        if ((orderedPlan != null) && (orderedPlan != bestPlan) && (orderedPlan.getExpectedDamage() > 0)) {
+            LOGGER.info("[BotOrders] ATTACK {} fires at its ordered target {} (score {}) rather than {} (score {})",
+                  shooter.getDisplayName(), orderedPlan.getTarget().getDisplayName(),
+                  String.format("%.1f", orderedPlan.getUtility()),
+                  (bestPlan == null) ? "nothing" : bestPlan.getTarget().getDisplayName(),
+                  (bestPlan == null) ? "-" : String.format("%.1f", bestPlan.getUtility()));
+            bestPlan = orderedPlan;
         }
 
         if (bestPlan != null) {

@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2000-2011 Ben Mazur (bmazur@sev.org)
- * Copyright (C) 2011-2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2011-2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -2020,6 +2020,11 @@ public class Princess extends BotClient {
                     }
 
                     EntityAction spotAction = getFireControl(shooter).getSpotAction(plan, shooter, fireControlState);
+                    // a unit the player ordered to attack takes its shot at the ordered target, however poor
+                    if ((spotAction != null) && followsUnitOrders()
+                          && getUnitOrdersFollower().firesAtOrderedTarget(shooter, plan)) {
+                        spotAction = null;
+                    }
                     // If the unit's own shot is too trivial to be worth the spotting penalty, spot instead of firing -
                     // unless the shot is what switches Triple-Strength Myomer on this turn, in which case the heat it
                     // builds is worth more than the trivial damage suggests.
@@ -4054,6 +4059,7 @@ public class Princess extends BotClient {
 
             final RankedPath bestPath = getPathRanker(entity).getBestPath(rankedPaths);
             LOGGER.info("Best Path: {}  Rank: {}", bestPath.getPath(), bestPath.getRank());
+            getUnitBehaviorTracker().recordChoice(entity, rankedPaths);
 
             return performPathPostProcessing(bestPath);
         } catch (Exception e) {

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025-2026 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2025-2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -47,6 +47,7 @@ import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
 
 import io.sentry.Sentry;
+import jakarta.annotation.Nullable;
 import megamek.MMConstants;
 import megamek.client.AbstractClient;
 import megamek.client.Client;
@@ -90,6 +91,7 @@ public class QuickGameRunner {
     private Client client;
     private final Random random = new Random();
     private final GUIType guiType;
+    private final String commandedBotName;
 
     public enum GUIType {
         DEFAULT,
@@ -107,7 +109,25 @@ public class QuickGameRunner {
      * @param timeoutMinutes The maximum number of minutes to wait for the game to complete
      */
     public QuickGameRunner(File gameFile, GUIType GUIType, int roundsLimit, int timeoutMinutes) {
+        this(gameFile, GUIType, roundsLimit, timeoutMinutes, null);
+    }
+
+    /**
+     * QuickGameRunner, initializes the game and runs it
+     *
+     * @param gameFile          The game file to load
+     * @param GUIType           The GUI type to use, Default is ClientGUI, Commander is CommanderGUI, None does not load
+     *                          a GUI at all.
+     * @param roundsLimit       The number of rounds to run the game
+     * @param timeoutMinutes    The maximum number of minutes to wait for the game to complete
+     * @param commandedBotName  With the Commander window, the bot player whose side the watcher commands; it is played
+     *                          by CASPAR, the bot that follows unit orders. {@code null} picks the first bot. Every
+     *                          other bot is played by Princess, as before.
+     */
+    public QuickGameRunner(File gameFile, GUIType GUIType, int roundsLimit, int timeoutMinutes,
+          @Nullable String commandedBotName) {
         this.guiType = GUIType;
+        this.commandedBotName = commandedBotName;
         try {
             initialize();
             if (gameFile != null) {
@@ -171,7 +191,7 @@ public class QuickGameRunner {
                 }
             }
         });
-        GameThread gameThread = new GameThread(600, server, client, saveFile, guiType);
+        GameThread gameThread = new GameThread(600, server, client, saveFile, guiType, commandedBotName);
         gameThread.start();
         return roundCounter;
     }
@@ -192,6 +212,8 @@ public class QuickGameRunner {
         private final Map<String, AbstractClient> localBots = new HashMap<>();
         private MegaMekController controller;
         private final GUIType guiType;
+        private final String requestedCommandedBot;
+        private String commandedBotName;
 
         /**
          * GameThread
@@ -202,7 +224,9 @@ public class QuickGameRunner {
          * @param timeout Timeout in seconds
          * @param watcher The client that will watch the game
          */
-        public GameThread(int timeout, Server server, Client watcher, File saveFile, GUIType guiType) {
+        public GameThread(int timeout, Server server, Client watcher, File saveFile, GUIType guiType,
+              @Nullable String commandedBotName) {
+            this.requestedCommandedBot = commandedBotName;
             this.watcher = watcher;
             this.timeout = timeout;
             this.server = server;
@@ -276,9 +300,11 @@ public class QuickGameRunner {
             switch (guiType) {
                 case COMMANDER:
                     createController();
-                    gui = new CommanderGUI(watcher, controller);
+                    CommanderGUI commanderGUI = new CommanderGUI(watcher, controller);
+                    gui = commanderGUI;
                     controller.clientGUI = gui;
                     gui.initialize();
+                    commandCommandedSide(commanderGUI);
                     break;
                 case NONE:
                     break;
@@ -299,7 +325,9 @@ public class QuickGameRunner {
 
             for (var ghost : ghosts) {
                 var behavior = ((Game) server.getGame()).getBotSettings().get(ghost.getName());
-                BotClient botClient = BotFactory.createBot(AIType.PRINCESS, ghost.getName(), server.getHost(),
+                AIType botType = ghost.getName().equals(commandedBotName) ? AIType.CASPAR : AIType.PRINCESS;
+                logger.info("QuickGameRunner: {} is played by {}", ghost.getName(), botType);
+                BotClient botClient = BotFactory.createBot(botType, ghost.getName(), server.getHost(),
                       server.getPort(), behavior);
                 if (botClient.connect()) {
                     getLocalBots().put(botClient.getName(), botClient);
@@ -323,6 +351,29 @@ public class QuickGameRunner {
                 bot.sendDone(true);
             }
             sendAction(() -> getClient().sendDone(true));
+        }
+
+        /**
+         * Picks the side the Commander window commands - the requested bot, or else the first one - and puts the
+         * watcher on its team, so the server lets the watcher give that bot's units orders.
+         */
+        private void commandCommandedSide(CommanderGUI commanderGUI) {
+            var bots = server.getGame().getPlayersList().stream()
+                  .filter(Player::isBot)
+                  .sorted(Comparator.comparingInt(Player::getId)).toList();
+            Player commanded = bots.stream()
+                  .filter(bot -> bot.getName().equals(requestedCommandedBot))
+                  .findFirst()
+                  .orElse(bots.isEmpty() ? null : bots.get(0));
+            if (commanded == null) {
+                logger.warn("QuickGameRunner: no bot to command");
+                return;
+            }
+            commandedBotName = commanded.getName();
+            watcher.getLocalPlayer().setTeam(commanded.getTeam());
+            commanderGUI.setCommandedBot(commandedBotName);
+            logger.info("QuickGameRunner: the Commander window commands {} (team {})", commandedBotName,
+                  commanded.getTeam());
         }
 
         private void connectToServer() {
@@ -388,7 +439,10 @@ public class QuickGameRunner {
     public static void main(String[] args) {
         if (args.length < 1) {
             System.out.println(
-                  "Usage: QuickGameRunner <gameFile> [guiType] [rounds] [timeout]: GUITypes are 0=DEFAULT, 1=COMMANDER, 2=NONE");
+                  "Usage: QuickGameRunner <gameFile> [guiType] [rounds] [timeout] [commandedBot]: GUITypes are 0=DEFAULT, "
+                        + "1=COMMANDER, 2=NONE");
+            System.out.println(" - commandedBot: with the Commander window, the bot whose side you command; it is "
+                  + "played by CASPAR (default: the first bot)");
             System.out.println(
                   " - The game to be loaded need to have all the players with units set as bots in the save file");
             System.out.println(" - rounds is a limit of rounds to run the game until it stops");
@@ -410,7 +464,8 @@ public class QuickGameRunner {
         if (args.length > 3) {
             timeout = Integer.parseInt(args[3]);
         }
+        String commandedBot = (args.length > 4) ? args[4] : null;
         PreferenceManager.getClientPreferences().setAskForVictoryList(false);
-        new QuickGameRunner(gameFile, guiType1, rounds, timeout);
+        new QuickGameRunner(gameFile, guiType1, rounds, timeout, commandedBot);
     }
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2024-2026 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -49,10 +49,10 @@ import megamek.client.ui.util.FlatLafStyleBuilder;
 import megamek.client.ui.util.FontHandler;
 import megamek.client.ui.util.LocationBorder;
 import megamek.client.ui.util.UIUtil;
-import megamek.common.scenario.Scenario;
+import megamek.common.scenario.ScenarioSummary;
 
 /**
- * This panel displays a single {@link Scenario} object in a well-formatted manner for display in the
+ * This panel displays a single {@link ScenarioSummary} in a well-formatted manner for display in the
  * {@link ScenarioChooserDialog}.
  */
 public class ScenarioInfoPanel extends JPanel {
@@ -81,9 +81,9 @@ public class ScenarioInfoPanel extends JPanel {
         add(textDescription2);
     }
 
-    protected void updateFromPreset(final Scenario preset) {
-        lblTitle.setText(preset.getName());
-        String description = MMMarkdownRenderer.getRenderedHtml(preset.getDescription());
+    protected void updateFromPreset(final ScenarioSummary preset) {
+        lblTitle.setText(preset.name());
+        String description = MMMarkdownRenderer.getRenderedHtml(preset.description());
         // bring the paragraph top margin in line (and scale it)
         int margin = UIUtil.scaleForGUI(8);
         textDescription2.setText("<HTML><HEAD><STYLE>p { margin-top: %d; }</STYLE></HEAD><BODY>%s".formatted(margin,

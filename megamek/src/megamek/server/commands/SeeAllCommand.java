@@ -72,7 +72,7 @@ public class SeeAllCommand extends ServerCommand {
             return;
         }
 
-        if (server.isPassworded()
+        if (server.isPassworded() && !server.isAdmin(connId)
               && (args.length < 2 || !server.isPassword(args[1]))) {
             server.sendServerChat(connId, "The password is incorrect. Usage: /seeall <password> <id#>");
         } else {

@@ -41,20 +41,24 @@
 
 package megamek.server.commands;
 
+import java.util.List;
+
+import megamek.client.ui.Messages;
+import megamek.common.util.SaveGameFiles;
 import megamek.server.Server;
 
 /**
- * Saves the current game.
+ * Asks the sender's client to upload a saved game from its own savegames directory and load it on the server. The
+ * name may include folders and may be given without its extension. When the server has a password, it must be given
+ * as the last argument.
  *
  * @author Taharqa
  */
 public class LocalLoadGameCommand extends ServerCommand {
 
-    /** Creates a new instance of SaveGameCommand */
+    /** Creates a new instance of LocalLoadGameCommand */
     public LocalLoadGameCommand(Server server) {
-        super(server,
-              "localload",
-              "loads a game from the savegame directory of the client. ATTENTION: This will overwrite a savegame on the server of the same filename. Usage: /localload [filename]");
+        super(server, "localload", Messages.getString("LocalLoadGameCommand.help"));
     }
 
     /**
@@ -63,14 +67,24 @@ public class LocalLoadGameCommand extends ServerCommand {
     @Override
     public void run(int connId, String[] args) {
         if (!canRunRestrictedCommand(connId)) {
-            server.sendServerChat(connId,
-                  "Observers are restricted from loading games.");
+            server.sendServerChat(connId, Messages.getString("LoadGameCommand.restricted"));
             return;
         }
-        if (args.length > 1) {
-            server.sendLoadGame(connId, args[1]);
-        } else {
-            server.sendServerChat(connId, "you must provide a file name");
+        List<String> arguments = argumentsAfterServerPassword(connId, args,
+              Messages.getString("LocalLoadGameCommand.usage"));
+        if (arguments == null) {
+            return;
         }
+        if (arguments.isEmpty()) {
+            server.sendServerChat(connId, Messages.getString("LocalLoadGameCommand.noName"));
+            return;
+        }
+        String name = nameFrom(arguments);
+        // the client looks the file up in its own savegames directory; refuse names that would leave it
+        if (SaveGameFiles.resolveInside(SaveGameFiles.saveGameDirectory(), name) == null) {
+            server.sendServerChat(connId, Messages.getString("LoadGameCommand.outsideDirectory", name));
+            return;
+        }
+        server.sendLoadGame(connId, name);
     }
 }

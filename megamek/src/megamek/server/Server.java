@@ -50,6 +50,7 @@ import java.net.Socket;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.*;
 import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
@@ -76,6 +77,7 @@ import megamek.common.game.Game;
 import megamek.common.game.IGame;
 import megamek.common.icons.Camouflage;
 import megamek.common.loaders.MapSettings;
+import megamek.common.net.ScenarioListPacket;
 import megamek.common.net.connections.AbstractConnection;
 import megamek.common.net.enums.PacketCommand;
 import megamek.common.net.events.DisconnectedEvent;
@@ -90,6 +92,8 @@ import megamek.common.rolls.Roll;
 import megamek.common.util.EmailService;
 import megamek.common.util.SerializationHelper;
 import megamek.logging.MMLogger;
+import megamek.server.admin.AdminAccess;
+import megamek.server.admin.AdminLoginHandler;
 import megamek.server.commands.ServerCommand;
 import megamek.server.status.ServerStatus;
 import megamek.server.status.ServerStatusService;
@@ -99,7 +103,15 @@ import megamek.server.status.ServerStatusService;
  */
 public class Server implements Runnable {
     // server setup
-    private final String password;
+    /** The server password; it can be changed or removed while the server runs (see /serverPassword). */
+    private volatile String password;
+
+    /**
+     * Who is the server admin. Only a dedicated server has an admin login; see {@link #useAdminLogin}.
+     */
+    private volatile AdminAccess adminAccess = AdminAccess.none();
+
+    private volatile AdminLoginHandler adminLoginHandler = new AdminLoginHandler(this, adminAccess);
 
     private final IGameManager gameManager;
 
@@ -255,6 +267,7 @@ public class Server implements Runnable {
             LOGGER.info("s: connect {} disconnected.", conn.getId());
 
             connections.remove(conn);
+            adminLoginHandler.connectionClosed(conn.getId());
             synchronized (serverLock) {
                 connectionsPending.remove(conn);
                 connectionIds.remove(conn.getId());
@@ -284,6 +297,10 @@ public class Server implements Runnable {
                 case CLIENT_NAME:
                 case CLIENT_VERSIONS:
                 case CHAT:
+                case ADMIN_CHALLENGE_REQUEST:
+                case ADMIN_LOGIN:
+                case ADMIN_PASSWORD_CHANGE_REQUEST:
+                case ADMIN_PASSWORD_CHANGE:
                     // Some packets should be handled immediately
                     handle(rp.getConnectionId(), rp.getPacket());
                     break;
@@ -369,7 +386,9 @@ public class Server implements Runnable {
      * @return true if the user-supplied data matches the server password or no password is set.
      */
     public boolean passwordMatches(Object password) {
-        return StringUtility.isNullOrBlank(this.password) || this.password.equals(password);
+        String current = this.password;
+        return StringUtility.isNullOrBlank(current)
+              || ((password instanceof String guess) && secretsMatch(current, guess));
     }
 
     /**
@@ -495,6 +514,16 @@ public class Server implements Runnable {
     }
 
     /**
+     * Tells a joining player whether this server has a password. Whether a password exists is not secret (it is also
+     * reported to the public server list); the password itself is never shown.
+     *
+     * @return the line added to the welcome message
+     */
+    public String passwordStatusMessage() {
+        return Messages.getString(isPassworded() ? "Server.passwordStatus.set" : "Server.passwordStatus.none");
+    }
+
+    /**
      * @return true if the server has a password
      */
     public boolean isPassworded() {
@@ -527,7 +556,87 @@ public class Server implements Runnable {
      * @return true if the password matches
      */
     public boolean isPassword(Object guess) {
-        return password.equals(guess);
+        String current = password;
+        return (current != null) && (guess instanceof String text) && secretsMatch(current, text);
+    }
+
+    /**
+     * Changes or removes the server password while the server runs. The password is never logged.
+     *
+     * @param newPassword the new password, or {@code null}/blank to remove it
+     */
+    public void setPassword(@Nullable String newPassword) {
+        password = validatePassword(newPassword);
+        LOGGER.info("s: the server password was {}", (password == null) ? "removed" : "changed (redacted)");
+    }
+
+    /**
+     * Gives the server an admin login, as a dedicated server has. Until the owner saves a master password the admin
+     * password is the default one. The saved key is read again at every login, so a master password set with
+     * {@code -set_master_password} applies without a restart.
+     *
+     * @param store where the master password key is saved
+     */
+    public void useAdminLogin(AdminAccess.KeyStore store) {
+        adminAccess = new AdminAccess(store, System::currentTimeMillis);
+        adminLoginHandler = new AdminLoginHandler(this, adminAccess);
+    }
+
+    /**
+     * @return {@code true} if this server has an admin login (it is a dedicated server)
+     */
+    public boolean hasAdminLogin() {
+        return adminAccess.hasAdminLogin();
+    }
+
+    /**
+     * @return {@code true} if the admin password is still the default one, so anyone who knows it can take control
+     */
+    public boolean isDefaultAdminPassword() {
+        return adminAccess.isDefaultPassword();
+    }
+
+    /**
+     * @return the {@link PacketCommand#SCENARIO_LIST} answer for this connection: the scenarios the server can start,
+     *       and whether this player must give the server password to start one (the admin never does)
+     */
+    Packet scenarioListPacket(int connId) {
+        boolean passwordNeeded = isPassworded() && !isAdmin(connId);
+        return ScenarioListPacket.create(ScenarioFiles.describeAll(ScenarioFiles.scenarioDirectory()), passwordNeeded);
+    }
+
+    /**
+     * @return {@code true} if this connection logged in as the server admin. The admin passes every server password
+     *       check without giving the password.
+     */
+    public boolean isAdmin(int connId) {
+        return adminAccess.isAdmin(connId);
+    }
+
+    /**
+     * @return {@code true} if this connection may do what the server password guards: it is the admin, the server has
+     *       no password, or the guess is the server password
+     */
+    public boolean passwordAccepted(int connId, @Nullable Object guess) {
+        return isAdmin(connId) || passwordMatches(guess);
+    }
+
+    /**
+     * Compares two secrets so that response times do not help someone guessing. {@link MessageDigest#isEqual} always
+     * walks the whole of the expected secret, whatever the guess is, so the time depends only on the expected secret's
+     * length: not on the guess's length, nor on where the two differ.
+     */
+    private static boolean secretsMatch(String expected, String guess) {
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
+              guess.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * @return the network address of a connection, for the admin login lockout and its log lines
+     */
+    private @Nullable String addressOf(int connId) {
+        AbstractConnection connection = getConnection(connId);
+        return (connection == null) ? null : connection.getInetAddress();
     }
 
     /**
@@ -809,8 +918,10 @@ public class Server implements Runnable {
             player.setObserver(true);
         }
 
-        // send the player the messageOfTheDay
+        // send the player the messageOfTheDay, and whether the server has a password
         sendServerChat(connId, messageOfTheDay);
+        sendServerChat(connId, passwordStatusMessage());
+        adminLoginHandler.sendStatus(connId);
 
         // send info that the player has connected
         transmitPlayerConnect(player);
@@ -987,17 +1098,11 @@ public class Server implements Runnable {
      * send a packet to the connection tells it load a locally saved game
      *
      * @param connId The <code>int</code> connection id to send to
-     * @param sFile  The <code>String</code> filename to use
+     * @param sFile  The <code>String</code> filename to use, with or without its .sav / .sav.gz ending; the client
+     *               finds the file (see {@link megamek.common.util.SaveGameFiles})
      */
     public void sendLoadGame(int connId, String sFile) {
-        String sFinalFile = sFile;
-        if (!sFinalFile.endsWith(MMConstants.SAVE_FILE_EXT) && !sFinalFile.endsWith(MMConstants.SAVE_FILE_GZ_EXT)) {
-            sFinalFile = sFile + MMConstants.SAVE_FILE_EXT;
-        }
-        if (!sFinalFile.endsWith(".gz")) {
-            sFinalFile = sFinalFile + ".gz";
-        }
-        send(connId, new Packet(PacketCommand.LOAD_SAVEGAME, sFinalFile));
+        send(connId, new Packet(PacketCommand.LOAD_SAVEGAME, sFile));
     }
 
     /**
@@ -1136,77 +1241,58 @@ public class Server implements Runnable {
      *                    nameToIdMap
      */
     public void remapConnIds(Map<String, Integer> nameToIdMap, Map<Integer, String> idToNameMap) {
-        // Keeps track of connections without Ids
-        List<AbstractConnection> unassignedConnections = new ArrayList<>();
-
-        // Keep track of which ids are used
+        // Work from the connections that actually exist. Players of the old game who were not connected (ghosts,
+        // such as scenario factions nobody had claimed) have no connection and need no remapping.
+        Map<Integer, AbstractConnection> unmatchedConnections = new HashMap<>(connectionIds);
+        Map<Integer, AbstractConnection> remappedConnections = new HashMap<>();
         Set<Integer> usedPlayerIds = new HashSet<>();
-        Set<String> currentPlayerNames = new HashSet<>();
+        List<Integer> changedIds = new ArrayList<>();
+        Map<Integer, Integer> newIds = new HashMap<>();
 
+        // A connected player whose name is in the new game takes that player over
         for (Player p : getGame().getPlayersList()) {
-            currentPlayerNames.add(p.getName());
-        }
-
-        // Map the old connection ID to new value
-        Map<Integer, Integer> connIdRemapping = new HashMap<>();
-        for (Player p : getGame().getPlayersList()) {
-            // Check to see if this player was already connected
-            Integer oldId = nameToIdMap.get(p.getName());
-            if ((oldId != null) && (oldId != p.getId())) {
-                connIdRemapping.put(oldId, p.getId());
-            }
-
-            // If the old and new Ids match, make sure we remove ghost status
-            if ((oldId != null) && (oldId == p.getId())) {
-                p.setGhost(false);
-            }
-
-            // Check to see if this player's ID is taken
-            String oldName = idToNameMap.get(p.getId());
-            if ((oldName != null) && !oldName.equals(p.getName())) {
-                // If this name doesn't belong to a current player, unassign it
-                if (!currentPlayerNames.contains(oldName)) {
-                    unassignedConnections.add(connectionIds.get(p.getId()));
-                    // Make sure we don't add this to unassigned connections twice
-                    connectionIds.remove(p.getId());
-                }
-                // If it does belong to a current player, it'll get handled
-                // when that player comes up
-            }
-            // Keep track of what Ids are used
             usedPlayerIds.add(p.getId());
+            Integer oldId = nameToIdMap.get(p.getName());
+            AbstractConnection conn = (oldId == null) ? null : unmatchedConnections.remove(oldId);
+            if (conn == null) {
+                // nobody is connected under this name; the player waits as a ghost until someone is
+                continue;
+            }
+            newIds.put(oldId, p.getId());
+            conn.setId(p.getId());
+            remappedConnections.put(p.getId(), conn);
+            p.setGhost(false);
+            if (oldId != p.getId()) {
+                changedIds.add(p.getId());
+            }
         }
 
-        // Remap old connection Ids to new ones
-        for (Entry<Integer, Integer> currentConnect : connIdRemapping.entrySet()) {
-            Integer newId = currentConnect.getValue();
-            AbstractConnection conn = connectionIds.get(currentConnect.getKey());
-            conn.setId(newId);
-
-            // If this ID is used, make sure we reassign that connection
-            if (connectionIds.containsKey(newId)) {
-                unassignedConnections.add(connectionIds.get(newId));
+        // Everyone else who is connected joins the new game as an observer, under an id nobody uses. Without this, a
+        // connection whose old id is not in the new game would be left without a player.
+        int nextFreeId = 0;
+        for (Entry<Integer, AbstractConnection> unmatched : unmatchedConnections.entrySet()) {
+            while (usedPlayerIds.contains(nextFreeId)) {
+                nextFreeId++;
             }
-            // Map the new ID
-            connectionIds.put(newId, conn);
-
-            getGame().getPlayer(newId).setGhost(false);
-            send(newId, new Packet(PacketCommand.LOCAL_PN, newId));
-        }
-
-        // It's possible we have players not in the saved game, add 'em
-        for (AbstractConnection conn : unassignedConnections) {
-            int newId = 0;
-
-            while (usedPlayerIds.contains(newId)) {
-                newId++;
+            int newId = nextFreeId;
+            usedPlayerIds.add(newId);
+            String name = idToNameMap.get(unmatched.getKey());
+            if ((name == null) || name.isBlank()) {
+                name = MMConstants.DEFAULT_PLAYER_NAME;
             }
-
-            String name = idToNameMap.get(conn.getId());
+            AbstractConnection conn = unmatched.getValue();
+            newIds.put(unmatched.getKey(), newId);
             conn.setId(newId);
-            Player newPlayer = addNewPlayer(newId, name, false);
+            remappedConnections.put(newId, conn);
+            Player newPlayer = addNewPlayer(newId, correctDupeName(name), false);
             newPlayer.setObserver(true);
-            connectionIds.put(newId, conn);
+            changedIds.add(newId);
+        }
+
+        connectionIds.clear();
+        connectionIds.putAll(remappedConnections);
+        adminAccess.renumber(newIds);
+        for (int newId : changedIds) {
             send(newId, new Packet(PacketCommand.LOCAL_PN, newId));
         }
 
@@ -1481,6 +1567,21 @@ public class Server implements Runnable {
                     } else {
                         transmitPlayerUpdate(getPlayer(connId));
                     }
+                    break;
+                case ADMIN_CHALLENGE_REQUEST:
+                    adminLoginHandler.requestChallenge(connId, addressOf(connId));
+                    break;
+                case ADMIN_LOGIN:
+                    adminLoginHandler.login(connId, addressOf(connId), packet.getObject(0));
+                    break;
+                case ADMIN_PASSWORD_CHANGE_REQUEST:
+                    adminLoginHandler.requestChange(connId, addressOf(connId));
+                    break;
+                case ADMIN_PASSWORD_CHANGE:
+                    adminLoginHandler.change(connId, addressOf(connId), packet.getObject(0));
+                    break;
+                case SCENARIO_LIST_REQUEST:
+                    send(connId, scenarioListPacket(connId));
                     break;
                 case CHAT:
                     String chat = packet.getStringValue(0);

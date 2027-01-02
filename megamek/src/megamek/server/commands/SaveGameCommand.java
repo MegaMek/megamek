@@ -42,10 +42,14 @@
 package megamek.server.commands;
 
 import megamek.MMConstants;
+import megamek.client.ui.Messages;
+import megamek.common.util.SaveGameFiles;
 import megamek.server.Server;
 
 /**
- * Saves the current game.
+ * Saves the current game in the server's savegames directory. The name may include folders, such as
+ * {@code /save campaign/turn3}; missing folders are created. Names leading outside the savegames directory are
+ * refused.
  *
  * @author Ben
  */
@@ -53,8 +57,7 @@ public class SaveGameCommand extends ServerCommand {
 
     /** Creates a new instance of SaveGameCommand */
     public SaveGameCommand(Server server) {
-        super(server, "save",
-              "Saves the game to a file.  Usage: /save [filename]");
+        super(server, "save", Messages.getString("SaveGameCommand.help"));
     }
 
     /**
@@ -62,9 +65,13 @@ public class SaveGameCommand extends ServerCommand {
      */
     @Override
     public void run(int connId, String[] args) {
-        String fileName = MMConstants.DEFAULT_SAVEGAME_NAME;
-        if (args.length > 1) {
-            fileName = args[1];
+        String fileName = nameFrom(argumentsAfterCommand(args));
+        if (fileName.isEmpty()) {
+            fileName = MMConstants.DEFAULT_SAVEGAME_NAME;
+        }
+        if (SaveGameFiles.resolveInside(SaveGameFiles.saveGameDirectory(), fileName) == null) {
+            server.sendServerChat(connId, Messages.getString("SaveGameCommand.outsideDirectory", fileName));
+            return;
         }
         server.saveGame(fileName);
     }

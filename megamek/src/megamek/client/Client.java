@@ -52,7 +52,6 @@ import java.util.stream.Collectors;
 import java.util.zip.GZIPInputStream;
 
 import jakarta.annotation.Nullable;
-import megamek.MMConstants;
 import megamek.client.bot.AIType;
 import megamek.client.generator.skillGenerators.AbstractSkillGenerator;
 import megamek.client.generator.skillGenerators.ModifiedTotalWarfareSkillGenerator;
@@ -122,6 +121,7 @@ import megamek.common.units.IBuilding;
 import megamek.common.units.UnitLocation;
 import megamek.common.util.C3Util;
 import megamek.common.util.ImageUtil;
+import megamek.common.util.SaveGameFiles;
 import megamek.common.util.SerializationHelper;
 import megamek.common.util.StringUtil;
 import megamek.common.voting.Poll;
@@ -1437,7 +1437,14 @@ public class Client extends AbstractClient {
                 case LOAD_SAVEGAME:
                     String loadFile = packet.getStringValue(0);
                     try {
-                        sendLoadGame(new File(MMConstants.SAVEGAME_DIR, loadFile));
+                        // find() refuses names leading outside the savegames directory
+                        File localSave = SaveGameFiles.find(SaveGameFiles.saveGameDirectory(), loadFile);
+                        if (localSave == null) {
+                            LOGGER.error("No local saved game named {} in {}", loadFile,
+                                  SaveGameFiles.saveGameDirectory().getAbsolutePath());
+                        } else {
+                            sendLoadGame(localSave);
+                        }
                     } catch (Exception ex) {
                         LOGGER.error(ex, "Unable to load savegame file: {}", loadFile);
                     }

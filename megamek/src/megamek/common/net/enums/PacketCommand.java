@@ -328,7 +328,54 @@ public enum PacketCommand {
      * <p>Packet commands travel as their position in this list, so new commands must always be added at the end;
      * inserting one earlier would shift the handshake commands and break the version check against older builds.</p>
      */
-    PLAYER_REFUSED_DIFFERENT_VERSION;
+    PLAYER_REFUSED_DIFFERENT_VERSION,
+    /**
+     * A Client to Server packet asking to log in as the server admin. It carries nothing; the server answers with
+     * {@link #ADMIN_CHALLENGE}, or with {@link #ADMIN_STATUS} when it has no admin login or the address is locked out.
+     */
+    ADMIN_CHALLENGE_REQUEST,
+    /**
+     * A Server to Client packet with a one-time admin login challenge: the master password key's salt (Base64), its
+     * round count, and the challenge (Base64). See {@link megamek.common.net.AdminLoginProof}.
+     */
+    ADMIN_CHALLENGE,
+    /**
+     * A Client to Server packet answering {@link #ADMIN_CHALLENGE}: the answer (Base64). The master password itself
+     * is never sent.
+     */
+    ADMIN_LOGIN,
+    /**
+     * A Server to Client packet telling one client whether it is the server admin now, whether the server has an admin
+     * login at all (only a dedicated server does), and whether the admin password is still the default.
+     */
+    ADMIN_STATUS,
+    /**
+     * A Client to Server packet from the admin asking to change the admin password. It carries nothing; the server
+     * answers with {@link #ADMIN_PASSWORD_CHANGE_CHALLENGE}, or with {@link #ADMIN_STATUS} and a chat line when the
+     * sender is not the admin.
+     */
+    ADMIN_PASSWORD_CHANGE_REQUEST,
+    /**
+     * A Server to Client packet with a one-time change challenge: the current key's salt (Base64) and round count, the
+     * new key's salt (Base64) and round count, and the challenge (Base64).
+     */
+    ADMIN_PASSWORD_CHANGE_CHALLENGE,
+    /**
+     * A Client to Server packet answering {@link #ADMIN_PASSWORD_CHANGE_CHALLENGE}: the new master password key sealed
+     * with a key made from the current one (Base64). Neither password is sent.
+     */
+    ADMIN_PASSWORD_CHANGE,
+    /**
+     * A Client to Server packet asking for the scenarios the server can start, for the scenario chooser. It carries
+     * nothing; the server answers with {@link #SCENARIO_LIST}.
+     */
+    SCENARIO_LIST_REQUEST,
+    /**
+     * A Server to Client packet answering {@link #SCENARIO_LIST_REQUEST}: the scenarios' paths below the server's
+     * scenarios folder, their titles and their descriptions (three {@code String[]} of the same length), and whether
+     * this player must give the server password to start one ({@code boolean}).
+     */
+    SCENARIO_LIST;
     //endregion Enum Declarations
 
     //region Boolean Comparison Methods

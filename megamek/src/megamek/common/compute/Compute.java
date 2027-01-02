@@ -3696,8 +3696,6 @@ public class Compute {
         WeaponMounted weapon = (WeaponMounted) attacker.getEquipment(weaponAttackAction.getWeaponId());
         Mounted<?> lnk_guide;
 
-        ToHitData hitData = weaponAttackAction.toHit(game, allECMInfo);
-
         if (attacker instanceof ConvInfantry infantry) {
             infShootingStrength = infantry.getShootingStrength();
             infDamagePerTrooper = infantry.getDamagePerTrooper();
@@ -3711,6 +3709,8 @@ public class Compute {
         if (assumeHit) {
             fChance = 1.0f;
         } else {
+        	ToHitData hitData = weaponAttackAction.toHit(game, allECMInfo);
+
             if ((hitData.getValue() == TargetRoll.IMPOSSIBLE) || (hitData.getValue() == TargetRoll.AUTOMATIC_FAIL)) {
                 weaponAttackAction.setExpectedDamage(0.0f);
                 return 0.0f;

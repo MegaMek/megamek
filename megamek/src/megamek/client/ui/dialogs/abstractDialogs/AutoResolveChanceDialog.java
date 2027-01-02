@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2025-2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -86,7 +86,7 @@ public class AutoResolveChanceDialog extends AbstractDialog implements PropertyC
         splashImages.put(0, Configuration.miscImagesDir() + "/acar_splash_hd.png");
     }
 
-    private static class SimulationScore {
+    static class SimulationScore {
         private final AtomicInteger victories;
         private final AtomicInteger losses;
         private final AtomicInteger draws;
@@ -108,12 +108,12 @@ public class AutoResolveChanceDialog extends AbstractDialog implements PropertyC
         }
 
         public void addResult(VictoryResult victoryResult) {
-            if (victoryResult.getWinningTeam() == teamOfInterest) {
-                victories.incrementAndGet();
-            } else if (victoryResult.getWinningTeam() != teamOfInterest) {
-                losses.incrementAndGet();
-            } else {
+            if (victoryResult.isDraw()) {
                 draws.incrementAndGet();
+            } else if (victoryResult.getWinningTeam() == teamOfInterest) {
+                victories.incrementAndGet();
+            } else {
+                losses.incrementAndGet();
             }
             gamesRun.incrementAndGet();
         }

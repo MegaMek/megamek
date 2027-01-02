@@ -151,10 +151,21 @@ public final class Player extends TurnOrdered {
     //region Constructors
     public Player(int id,
                   String name) {
-        this.name = name;
+        this.name = PlainNames.clean(name);
         this.id = id;
     }
     //endregion Constructors
+
+    /**
+     * Received and loaded objects bypass the setters, so their names are cleaned here.
+     *
+     * @return this player
+     */
+    @Serial
+    private Object readResolve() {
+        name = PlainNames.clean(name);
+        return this;
+    }
 
     public Vector<Minefield> getMinefields() {
         return visibleMinefields;
@@ -295,7 +306,7 @@ public final class Player extends TurnOrdered {
     }
 
     public void setName(String name) {
-        this.name = name;
+        this.name = PlainNames.clean(name);
     }
 
     public String getEmail() {

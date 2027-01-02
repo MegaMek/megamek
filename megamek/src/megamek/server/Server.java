@@ -67,6 +67,7 @@ import megamek.Version;
 import megamek.client.ui.Messages;
 import megamek.client.ui.util.PlayerColour;
 import megamek.codeUtilities.StringUtility;
+import megamek.common.PlainNames;
 import megamek.common.Player;
 import megamek.common.board.Board;
 import megamek.common.commandLine.AbstractCommandLineParser.ParseException;
@@ -764,7 +765,8 @@ public class Server implements Runnable {
      */
     private void receivePlayerName(Packet packet, int connId) throws InvalidPacketDataException {
         final AbstractConnection conn = getPendingConnection(connId);
-        String name = packet.getStringValue(0);
+        // cleaned before it is compared with the names of the players already here
+        String name = PlainNames.clean(packet.getStringValue(0));
         boolean isBot = packet.getBooleanValue(1);
         boolean returning = false;
         String message;

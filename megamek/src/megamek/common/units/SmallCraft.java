@@ -170,12 +170,13 @@ public class SmallCraft extends Aero {
      *
      * @return this unit
      */
+    @Override
     @Serial
     protected Object readResolve() {
         if (craneOperations == null) {
             craneOperations = new CraneOperations();
         }
-        return this;
+        return super.readResolve();
     }
 
     @Override

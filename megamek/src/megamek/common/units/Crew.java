@@ -60,6 +60,7 @@ import megamek.common.options.OptionsConstants;
 import megamek.common.options.PilotOptions;
 import megamek.common.rolls.Roll;
 import megamek.common.util.CrewSkillSummaryUtil;
+import megamek.utilities.xml.MMXMLUtility;
 
 /**
  * Health status, skills, and miscellanea for an Entity crew.
@@ -1963,7 +1964,9 @@ public class Crew implements Serializable {
                 } else {
                     first = false;
                 }
-                output.append(row.getKey()).append("=").append(row.getValue());
+                output.append(MMXMLUtility.escape(row.getKey()))
+                      .append("=")
+                      .append(MMXMLUtility.escape(row.getValue()));
             }
 
             return output.toString();

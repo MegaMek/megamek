@@ -967,9 +967,9 @@ public class EntityListFile {
         int indentLvl = 2;
         for (String killed : kills.keySet()) {
             output.write(indentStr(indentLvl) + '<' + MULParser.ELE_KILL + ' ' + MULParser.ATTR_KILLED + "=\"");
-            output.write(killed.replace("\"", "&quot;"));
+            output.write(MMXMLUtility.escape(killed));
             output.write("\" " + MULParser.ATTR_KILLER + "=\"");
-            output.write(kills.get(killed));
+            output.write(MMXMLUtility.escape(kills.get(killed)));
             output.write("\"/>\n");
         }
     }
@@ -985,9 +985,9 @@ public class EntityListFile {
 
             // Start writing this entity to the file.
             output.write(indentStr(indentLvl) + '<' + MULParser.ELE_ENTITY + ' ' + MULParser.ATTR_CHASSIS + "=\"");
-            output.write(entity.getFullChassis().replace("\"", "&quot;"));
+            output.write(MMXMLUtility.escape(entity.getFullChassis()));
             output.write("\" " + MULParser.ATTR_MODEL + "=\"");
-            output.write(entity.getModel().replace("\"", "&quot;"));
+            output.write(MMXMLUtility.escape(entity.getModel()));
             output.write("\" " + MULParser.ATTR_TYPE + "=\"");
             output.write((entity instanceof FighterSquadron) ?
                   MULParser.VALUE_SQUADRON :
@@ -1042,7 +1042,7 @@ public class EntityListFile {
             }
             if (!entity.getExternalIdAsString().equals("-1")) {
                 output.write("\" " + MULParser.ATTR_EXT_ID + "=\"");
-                output.write(entity.getExternalIdAsString());
+                output.write(MMXMLUtility.escape(entity.getExternalIdAsString()));
             }
             if (entity.countQuirks() > 0) {
                 output.write("\" " + MULParser.ATTR_QUIRKS + "=\"");
@@ -1072,11 +1072,11 @@ public class EntityListFile {
             }
             if (!entity.getCamouflage().hasDefaultCategory()) {
                 output.write("\" " + MULParser.ATTR_CAMO_CATEGORY + "=\"");
-                output.write(entity.getCamouflage().getCategory());
+                output.write(MMXMLUtility.escape(entity.getCamouflage().getCategory()));
             }
             if (!entity.getCamouflage().hasDefaultFilename()) {
                 output.write("\" " + MULParser.ATTR_CAMO_FILENAME + "=\"");
-                output.write(entity.getCamouflage().getFilename());
+                output.write(MMXMLUtility.escape(entity.getCamouflage().getFilename()));
             }
             if (!entity.getCamouflage().hasDefaultCategory()) {
                 output.write("\" " + MULParser.ATTR_CAMO_ROTATION + "=\"");
@@ -1535,11 +1535,11 @@ public class EntityListFile {
             // Write the force hierarchy
             if (!entity.getForceString().isBlank()) {
                 output.write(indentStr(indentLvl + 1) + '<' + MULParser.ELE_FORCE + ' ' + MULParser.ATTR_FORCE + "=\"");
-                output.write(entity.getForceString());
+                output.write(MMXMLUtility.escape(entity.getForceString()));
                 output.write("\"/>\n");
             } else if ((entity.getGame() != null) && (entity.getForceId() != Force.NO_FORCE)) {
                 output.write(indentStr(indentLvl + 1) + '<' + MULParser.ELE_FORCE + ' ' + MULParser.ATTR_FORCE + "=\"");
-                output.write(entity.getGame().getForces().forceStringFor(entity));
+                output.write(MMXMLUtility.escape(entity.getGame().getForces().forceStringFor(entity)));
                 output.write("\"/>\n");
             }
 
@@ -1687,7 +1687,7 @@ public class EntityListFile {
                       ' ' +
                       MULParser.ATTR_FILENAME +
                       "=\"" +
-                      fileName +
+                      MMXMLUtility.escape(fileName) +
                       "\">\n");
 
                 output.write(indentStr(indentLvl + 2));
@@ -1714,15 +1714,17 @@ public class EntityListFile {
      */
     private static void writePilotAttributes(Writer output, final Entity entity, final Crew crew, int pos)
           throws IOException {
-        output.write("\" " + MULParser.ATTR_NAME + "=\"" + crew.getName(pos).replace("\"", "&quot;"));
+        output.write("\" " + MULParser.ATTR_NAME + "=\"" + MMXMLUtility.escape(crew.getName(pos)));
         output.write("\" " + MULParser.ATTR_NICK + "=\"");
-        output.write(crew.getNickname(pos).replace("\"", "&quot;"));
+        output.write(MMXMLUtility.escape(crew.getNickname(pos)));
         output.write("\" " + MULParser.ATTR_GENDER + "=\"" + crew.getGender(pos).name());
         output.write("\" " + MULParser.ATTR_CLAN_PILOT + "=\"" + crew.isClanPilot(pos));
         String armorKitName = crew.getArmorKitName(pos);
-        output.write("\" " + MULParser.ATTR_ARMOR_KIT + "=\"" + ((armorKitName == null) ? "" : armorKitName));
+        output.write("\" " + MULParser.ATTR_ARMOR_KIT + "=\""
+              + ((armorKitName == null) ? "" : MMXMLUtility.escape(armorKitName)));
         String sidearmName = crew.getSidearmName(pos);
-        output.write("\" " + MULParser.ATTR_SIDEARM + "=\"" + ((sidearmName == null) ? "" : sidearmName));
+        output.write("\" " + MULParser.ATTR_SIDEARM + "=\""
+              + ((sidearmName == null) ? "" : MMXMLUtility.escape(sidearmName)));
         if (crew.hasSmallArms(pos)) {
             output.write("\" " + MULParser.ATTR_SMALL_ARMS + "=\"" + crew.getSmallArms(pos));
         }
@@ -1780,17 +1782,17 @@ public class EntityListFile {
 
         if (!crew.getPortrait(pos).hasDefaultCategory()) {
             output.write("\" " + MULParser.ATTR_CAT_PORTRAIT + "=\"");
-            output.write(crew.getPortrait(pos).getCategory());
+            output.write(MMXMLUtility.escape(crew.getPortrait(pos).getCategory()));
         }
 
         if (!crew.getPortrait(pos).hasDefaultFilename()) {
             output.write("\" " + MULParser.ATTR_FILE_PORTRAIT + "=\"");
-            output.write(crew.getPortrait(pos).getFilename());
+            output.write(MMXMLUtility.escape(crew.getPortrait(pos).getFilename()));
         }
 
         if (!crew.getExternalIdAsString(pos).equals("-1")) {
             output.write("\" " + MULParser.ATTR_EXT_ID + "=\"");
-            output.write(crew.getExternalIdAsString(pos));
+            output.write(MMXMLUtility.escape(crew.getExternalIdAsString(pos)));
         }
 
         String extraData = crew.writeExtraDataToXMLLine(pos);

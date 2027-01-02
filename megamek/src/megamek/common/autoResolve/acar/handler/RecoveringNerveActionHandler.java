@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2025-2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -70,7 +70,9 @@ public class RecoveringNerveActionHandler extends AbstractActionHandler {
         var toHit = RecoveringNerveActionToHitData.compileToHit(game(), recoveringNerveAction);
         report.reportRecoveringNerveStart(formation, toHit.getValue());
         var roll = Compute.rollD6(2);
-        if (!roll.isTargetRollSuccess(toHit)) {
+        // as a morale check: the roll succeeds when it equals or exceeds the target number, and a success improves
+        // morale by one level (IO:BF p.174)
+        if (roll.isTargetRollSuccess(toHit)) {
             var newMoraleStatus = Formation.MoraleStatus.values()[formation.moraleStatus().ordinal() - 1];
             formation.setMoraleStatus(newMoraleStatus);
             report.reportMoraleStatusChange(newMoraleStatus, roll);

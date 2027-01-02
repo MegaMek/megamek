@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2025-2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -148,7 +148,8 @@ public class StandardUnitAttackHandler extends AbstractActionHandler {
                     dmg -= elementDamage;
                     totalDamageApplied += elementDamage;
                 }
-                if (elementStructure > 0 && elementArmor == 0) {
+                // what is left of the hit once the armor is gone carries through to the structure
+                if ((dmg > 0) && (element.getCurrentArmor() == 0)) {
                     var elementDamage = Math.min(dmg, elementStructure);
                     element.setCurrentStructure(elementStructure - elementDamage);
                     totalDamageApplied += elementDamage;
@@ -196,7 +197,12 @@ public class StandardUnitAttackHandler extends AbstractActionHandler {
     private int[] calculateDamage(StandardUnitAttack attack,
           SBFUnit attackingUnit) {
 
-        return attackingUnit.getElements().stream().mapToInt(e -> getDamage(e, attack.getRange())).toArray();
+        // each weapon critical hit on the unit takes 1 point off its damage at every range (IO:BF p.171), as
+        // SBFUnit.getCurrentDamage() does for a formation of several units
+        int weaponCrits = attackingUnit.getDamageCrits();
+        return attackingUnit.getElements().stream()
+              .mapToInt(e -> Math.max(0, getDamage(e, attack.getRange()) - weaponCrits))
+              .toArray();
     }
 
     private enum ArcSelection {

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2025-2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -39,9 +39,8 @@ import java.util.Map;
 import java.util.Objects;
 
 import megamek.common.Player;
-import megamek.common.alphaStrike.conversion.ASConverter;
 import megamek.common.autoResolve.acar.SimulationContext;
-import megamek.common.copy.CrewRefBreak;
+import megamek.common.copy.EntityRefBreak;
 import megamek.common.force.Force;
 import megamek.common.force.Forces;
 import megamek.common.game.Game;
@@ -189,23 +188,14 @@ public class MMSetupForces extends SetupForces {
     private List<Entity> setupPlayerForces(List<Entity> inGameObjects, Player player) {
         var entities = new ArrayList<Entity>();
         for (var unit : inGameObjects) {
-            var entity = ASConverter.getUndamagedEntity(unit);
-            // Set the TempID for auto reporting
+            // a copy of the unit as it is now, so its damage, ammunition, refits, crew and deployment round are kept
+            // and the battle's results do not touch the original
+            var entity = new EntityRefBreak(unit).copy();
             if (Objects.isNull(entity)) {
+                LOGGER.error("Could not copy {} for the auto resolve, it is left out of the battle", unit);
                 continue;
             }
-            entity.setId(unit.getId());
-            entity.setExternalIdAsString(unit.getExternalIdAsString());
             entity.setOwner(player);
-            entity.setNCrew(unit.getNCrew());
-            entity.setNMarines(unit.getNMarines());
-            // Calculate deployment round
-            int deploymentRound = entity.getDeployRound();
-            entity.setDeployRound(deploymentRound);
-
-            entity.setForceString(unit.getForceString());
-            var newCrewRef = new CrewRefBreak(unit.getCrew()).copy();
-            entity.setCrew(newCrewRef);
             entities.add(entity);
         }
         return entities;

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2025-2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -128,10 +128,12 @@ public class AttackToHitData extends TargetRoll {
     private static void processMorale(AttackToHitData toHit, SimulationContext game, StandardUnitAttack attack) {
         var target = game.getFormation(attack.getTargetId()).orElseThrow();
         switch (target.moraleStatus()) {
-            case SHAKEN -> toHit.addModifier(1, I18n.getText("acar.shaken"));
-            case UNSTEADY -> toHit.addModifier(2, I18n.getText("acar.unsteady"));
-            case BROKEN -> toHit.addModifier(3, I18n.getText("acar.broken"));
-            case ROUTED -> toHit.addModifier(4, I18n.getText("acar.routed"));
+            // a demoralized target is easier to hit (IO:BF p.170, Target Modifiers). Strategic BattleForce has no
+            // Unsteady level; it sits between Shaken and Broken, and is treated as Shaken here
+            case SHAKEN -> toHit.addModifier(-1, I18n.getText("acar.shaken"));
+            case UNSTEADY -> toHit.addModifier(-1, I18n.getText("acar.unsteady"));
+            case BROKEN -> toHit.addModifier(-2, I18n.getText("acar.broken"));
+            case ROUTED -> toHit.addModifier(-3, I18n.getText("acar.routed"));
             default -> toHit.doNothing();
         }
     }

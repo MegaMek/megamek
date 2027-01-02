@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2025 The MegaMek Team. All Rights Reserved.
+ * Copyright (C) 2025-2027 The MegaMek Team. All Rights Reserved.
  *
  * This file is part of MegaMek.
  *
@@ -167,7 +167,8 @@ public class MovementPhase extends PhaseHandler {
         }
 
         // 6. Check if formation is damaged and role wants to drop to cover
-        if (activeFormation.getMemory().getBoolean("wasDamagedAtRound").orElse(false) && role.dropToCoverIfDamaged()) {
+        // "wasDamagedAtRound" holds the round number, so it is compared with the past round, as above
+        if ((lastTurnItTookDamage == pastRound) && role.dropToCoverIfDamaged()) {
             // Attempt to find a tile that provides cover within movement range
 
             var coverCoords = findCoverTile(activeFormation, totalMP);
@@ -232,7 +233,9 @@ public class MovementPhase extends PhaseHandler {
     }
 
     private Coords findCoverTile(Formation activeFormation, int totalMP) {
-        var coord = activeFormation.getEntity().getPosition();
+        // the formation's own place on the board: a formation of several units has no single entity, and an entity
+        // has no position of its own in the simulation
+        var coord = activeFormation.getPosition().coords();
         var direction = Compute.randomInt(2) == 0 ? -1 : 1;
         if (totalMP > 0) {
             return new Coords(coord.getX() + ((int) (totalMP / 3.0 * 2.0)) * direction, 0);

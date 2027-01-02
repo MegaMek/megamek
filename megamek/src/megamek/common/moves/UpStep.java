@@ -71,6 +71,9 @@ class UpStep implements PhasePass {
                     moveStep.setMp((entity instanceof ProtoMek) ? 4 : 5);
                 } else {
                     moveStep.setMp(1);
+                    // On WIGE up, set climbMode so that subsequent
+                    // steps avoid dropping altitude in calculations
+                    moveStep.setClimbMode(true);                 
                 }
             } else {
                 if (entity instanceof ProtoMek) {

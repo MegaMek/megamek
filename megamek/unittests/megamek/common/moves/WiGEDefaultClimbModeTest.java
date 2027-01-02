@@ -67,6 +67,11 @@ class WiGEDefaultClimbModeTest extends GameBoardTestCase {
               hex 0104 1 "" ""
               hex 0105 0 "" ""
               end""");
+        initializeBoard("FLAT_WOODS", """
+                size 1 2
+                hex 0101 0 "" ""
+                hex 0102 0 "woods:1" ""
+                end""");
     }
 
     private boolean savedDefaultClimbMode;
@@ -160,5 +165,24 @@ class WiGEDefaultClimbModeTest extends GameBoardTestCase {
 
         GUIP.setMoveDefaultClimbMode(false);
         assertFalse(ClimbingHelper.getDefaultClimbMode(mek));
+    }
+
+    @Test
+    void climbingAboveElevationOneEnablesKeepElevationOverWoods() {
+        setBoard("FLAT_WOODS");
+        MovePath path = newRoundPathFor(glider(), MoveStepType.UP, MoveStepType.UP, MoveStepType.FORWARDS);
+
+        assertTrue(path.isMoveLegal(), "climbing above woods should hold altitude instead of dropping into them");
+        assertMovePathElevations(path, 2, 3, 3);
+    }
+
+    @Test
+    void newRoundAboveElevationOneKeepsClimbModeOn() {
+        ProtoMek glider = glider();
+        getMovePathFor(glider, 3, EntityMovementMode.WIGE);
+        glider.newRound(2);
+
+        assertTrue(ClimbingHelper.getDefaultClimbMode(glider));
+        assertTrue(glider.climbMode(), "a WIGE starting a round above elevation 1 should keep its altitude");
     }
 }

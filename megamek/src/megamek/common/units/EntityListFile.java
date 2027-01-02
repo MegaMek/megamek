@@ -47,7 +47,6 @@ import java.util.Base64;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Hashtable;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -841,7 +840,7 @@ public class EntityListFile {
         ArrayList<Entity> salvage = new ArrayList<>();
         ArrayList<Entity> retreated = new ArrayList<>();
         ArrayList<Entity> devastated = new ArrayList<>();
-        Hashtable<String, String> kills = new Hashtable<>();
+        List<KillCredit> kills = new ArrayList<>();
 
         // Sort entities into player's, enemies, and allies and add to survivors,
         // salvage, and allies.
@@ -850,7 +849,7 @@ public class EntityListFile {
                 living.add(entity);
             } else if (entity.getOwner().isEnemyOf(localPlayer)) {
                 if (!entity.canEscape()) {
-                    kills.put(entity.getDisplayName(), MULParser.VALUE_NONE);
+                    addKill(kills, KillCredit.of(entity, null));
                 }
                 salvage.add(entity);
             } else {
@@ -877,11 +876,7 @@ public class EntityListFile {
             Entity entity = graveyard.nextElement();
             if (entity.getOwner().isEnemyOf(localPlayer)) {
                 Entity killer = client.getGame().getEntityFromAllSources(entity.getKillerId());
-                if (killer != null && !killer.getExternalIdAsString().equals("-1")) {
-                    kills.put(entity.getDisplayName(), killer.getExternalIdAsString());
-                } else {
-                    kills.put(entity.getDisplayName(), MULParser.VALUE_NONE);
-                }
+                addKill(kills, KillCredit.of(entity, killer));
             }
             salvage.add(entity);
         }
@@ -892,11 +887,7 @@ public class EntityListFile {
             Entity entity = devastation.nextElement();
             if (!entity.isRemovedByWind() && entity.getOwner().isEnemyOf(localPlayer)) {
                 Entity killer = client.getGame().getEntityFromAllSources(entity.getKillerId());
-                if (killer != null && !killer.getExternalIdAsString().equals("-1")) {
-                    kills.put(entity.getDisplayName(), killer.getExternalIdAsString());
-                } else {
-                    kills.put(entity.getDisplayName(), MULParser.VALUE_NONE);
-                }
+                addKill(kills, KillCredit.of(entity, killer));
             }
             devastated.add(entity);
         }
@@ -963,13 +954,21 @@ public class EntityListFile {
         return teamAsLiving && (owner.getTeam() == localPlayer.getTeam());
     }
 
-    private static void writeKills(Writer output, Hashtable<String, String> kills) throws IOException {
+    /** The game can list the same unit more than once, so a later credit replaces an earlier one for that unit. */
+    private static void addKill(List<KillCredit> kills, KillCredit kill) {
+        kills.removeIf(kill::isSameVictimAs);
+        kills.add(kill);
+    }
+
+    private static void writeKills(Writer output, List<KillCredit> kills) throws IOException {
         int indentLvl = 2;
-        for (String killed : kills.keySet()) {
+        for (KillCredit kill : kills) {
             output.write(indentStr(indentLvl) + '<' + MULParser.ELE_KILL + ' ' + MULParser.ATTR_KILLED + "=\"");
-            output.write(killed.replace("\"", "&quot;"));
+            output.write(kill.victimName().replace("\"", "&quot;"));
+            output.write("\" " + MULParser.ATTR_KILLED_ID + "=\"");
+            output.write(String.valueOf(kill.victimId()));
             output.write("\" " + MULParser.ATTR_KILLER + "=\"");
-            output.write(kills.get(killed));
+            output.write(kill.killerId());
             output.write("\"/>\n");
         }
     }

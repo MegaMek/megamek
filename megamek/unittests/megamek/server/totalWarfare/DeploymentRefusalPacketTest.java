@@ -425,7 +425,7 @@ class DeploymentRefusalPacketTest extends GameBoardTestCase {
         Path file = tempDir.resolve("victory.mul");
         MULParser reloaded = saveAndReloadVictory(file);
         assertEquals(wind, Files.readString(file).contains(MULParser.ATTR_REMOVED_BY_WIND));
-        assertEquals(wind, reloaded.getKills().isEmpty());
+        assertEquals(wind, reloaded.getKillCredits().isEmpty());
         assertEquals(1, reloaded.getDevastated().size());
         Entity wreck = reloaded.getDevastated().getFirst();
         assertEquals(wind, wreck.isRemovedByWind());

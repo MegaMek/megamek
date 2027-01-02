@@ -22100,14 +22100,7 @@ public class TWGameManager extends AbstractGameManager {
      * @param reports the report vector to add messages to
      */
     private void handleGyroCriticalHit(Entity en, int loc, Vector<Report> reports) {
-        int actualGyroHits = en.getHitCriticalSlots(CriticalSlot.TYPE_SYSTEM, Mek.SYSTEM_GYRO, loc);
-
-        // Special case: LandAirMek crashes when airborne with gyro destroyed (3+ hits for HD, 2+ for standard)
-        boolean isGyroDestroyed = (en.getGyroType() == Mek.GYRO_HEAVY_DUTY)
-              ? (actualGyroHits >= 3)
-              : (actualGyroHits >= 2);
-
-        if (isGyroDestroyed && en instanceof LandAirMek && en.isAirborneVTOLorWIGE()) {
+        if (en instanceof LandAirMek lam && lam.isAirborneVTOLorWIGE() && lam.isGyroDestroyed()) {
             crashAirMek(en,
                   new PilotingRollData(en.getId(), TargetRoll.AUTOMATIC_FAIL, 1, "gyro destroyed"),
                   reports);
@@ -22120,6 +22113,7 @@ public class TWGameManager extends AbstractGameManager {
         }
 
         // Delegate to gyro-type-specific handler
+        int actualGyroHits = en.getHitCriticalSlots(CriticalSlot.TYPE_SYSTEM, Mek.SYSTEM_GYRO, loc);
         if (en.getGyroType() == Mek.GYRO_HEAVY_DUTY) {
             handleHeavyDutyGyroHit(en, actualGyroHits);
         } else {

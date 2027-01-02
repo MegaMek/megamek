@@ -745,23 +745,17 @@ public class LandAirMek extends BipedMek implements IAero, IBomber {
             return super.addEntityBonuses(roll);
         }
 
-        // In fighter mode a destroyed gyro gives +6 to the control roll.
+        // Flight uses the LAM control modifiers, not the ground PSR modifiers.
         int gyroHits = getBadCriticalSlots(CriticalSlot.TYPE_SYSTEM, Mek.SYSTEM_GYRO, Mek.LOC_CENTER_TORSO);
-        if (gyroHits > 0) {
-            if (getGyroType() == Mek.GYRO_HEAVY_DUTY) {
-                if (gyroHits == 1) {
-                    roll.addModifier(1, "HD Gyro damaged once");
-                } else if (gyroHits == 2) {
-                    roll.addModifier(3, "HD Gyro damaged twice");
-                } else {
-                    roll.addModifier(6, "Gyro destroyed");
-                }
+        if (isGyroDestroyed(gyroHits)) {
+            roll.addModifier(6, "Gyro destroyed");
+        } else if (gyroHits > 0) {
+            if (getGyroType() != Mek.GYRO_HEAVY_DUTY) {
+                roll.addModifier(3, "Gyro damaged");
+            } else if (gyroHits == 1) {
+                roll.addModifier(1, "HD Gyro damaged once");
             } else {
-                if (gyroHits == 1) {
-                    roll.addModifier(3, "Gyro damaged");
-                } else {
-                    roll.addModifier(6, "Gyro destroyed");
-                }
+                roll.addModifier(3, gyroHits == 2 ? "HD Gyro damaged twice" : "HD Gyro damaged three times");
             }
         }
 

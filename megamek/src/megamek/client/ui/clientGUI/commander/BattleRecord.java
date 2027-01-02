@@ -44,6 +44,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import javax.imageio.ImageIO;
@@ -98,7 +99,7 @@ public final class BattleRecord {
      * @param ended the phase that ended
      */
     public void phaseEnded(GamePhase ended) {
-        if (!ended.isMovement() && !ended.isFiring()) {
+        if ((!ended.isMovement() && !ended.isFiring()) || writer.isShutdown()) {
             return;
         }
         Game current = game.get();
@@ -114,7 +115,12 @@ public final class BattleRecord {
             number = frames.size();
             frames.add(null);
         }
-        writer.execute(() -> save(picture, number));
+        try {
+            writer.execute(() -> save(picture, number));
+        } catch (RejectedExecutionException closedMeanwhile) {
+            // the window closed while this picture was being drawn; its slot stays empty and is skipped
+            LOGGER.debug("Battle record closed; the picture after {} is not kept", ended);
+        }
     }
 
     private void save(BufferedImage picture, int number) {
@@ -218,10 +224,21 @@ public final class BattleRecord {
     }
 
     /**
-     * Stops the record's thread and deletes its pictures.
+     * Stops the record's thread and deletes its pictures, once the pictures and any GIF export already asked for
+     * are done. Calling it again does nothing.
      */
-    public void dispose() {
+    public synchronized void dispose() {
+        if (writer.isShutdown()) {
+            return;
+        }
+        // The clean-up is the record thread's last task, so pictures still being saved and a GIF still being
+        // exported finish first. Deleting here instead pulled the pictures out from under an export that was
+        // running when the window closed ("Scenario Completed" right after Export GIF), which then failed.
+        writer.execute(this::deletePictures);
         writer.shutdown();
+    }
+
+    private void deletePictures() {
         Path kept;
         synchronized (this) {
             kept = folder;

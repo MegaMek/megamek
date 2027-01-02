@@ -32,6 +32,7 @@
  */
 package megamek.client.ui.clientGUI.commander;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -453,6 +454,25 @@ class CommanderWindowTest {
         record.exportGif(gif).get(60, java.util.concurrent.TimeUnit.SECONDS);
         assertTrue(BattleRecord.finalReportHtml(client) != null);
         record.dispose();
+    }
+
+    @Test
+    void closingTheWindowDuringAGifExportLetsTheExportFinish() throws Exception {
+        BattleRecord record = new BattleRecord(client::getGame);
+        for (int turn = 0; turn < 6; turn++) {
+            record.phaseEnded(megamek.common.enums.GamePhase.MOVEMENT);
+            record.phaseEnded(megamek.common.enums.GamePhase.FIRING);
+        }
+        java.io.File gif = java.io.File.createTempFile("commander", ".gif");
+        gif.deleteOnExit();
+        var export = record.exportGif(gif);
+        // "Scenario Completed" right after Export GIF: the window disposes the record while the export runs
+        record.dispose();
+        assertEquals(12, export.get(60, java.util.concurrent.TimeUnit.SECONDS),
+              "the export writes every picture even though the record was disposed meanwhile");
+        assertTrue(gif.length() > 0, "the GIF was written");
+        record.dispose();
+        record.phaseEnded(megamek.common.enums.GamePhase.MOVEMENT);
     }
 
     @Test
